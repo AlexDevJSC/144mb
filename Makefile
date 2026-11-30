@@ -1596,6 +1596,8 @@ check-nt-loader-ownership: $(BUILD_DIR)/loader-ownership-test $(BUILD_DIR)/guest
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/msimg32.dll"
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/guest_companion.dll"
 	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership"
+	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/unlisted.dll"
+	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership" "$(sha256sum "$(BUILD_DIR)/guest_companion.dll" | cut -d' ' -f1)"
 
 .PHONY: check-nt-verified-installer
 check: check-nt-verified-installer
@@ -1603,3 +1605,12 @@ check-nt-verified-installer: $(BUILD_DIR)/ntnative-provision
 	python3 -W error::ResourceWarning tests/nt_verified_installer_test.py "$(BUILD_DIR)/ntnative-provision"
 
 $(BUILD_DIR)/loader-ownership-test: src/runtime/host_profile_policy.h
+
+# Model 5 provider set admission: host parser and exact-byte PE fixture.
+.PHONY: check-nt-provider-lock
+check: check-nt-provider-lock
+$(BUILD_DIR)/provider-lock-test: tests/provider_lock_test.c src/runtime/provider_lock.h src/runtime/host_profile_policy.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" -lcrypto -o "$@"
+check-nt-provider-lock: $(BUILD_DIR)/provider-lock-test
+	"$(BUILD_DIR)/provider-lock-test"
+$(BUILD_DIR)/pe-external-host $(BUILD_DIR)/pe-async-supervisor-host $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/loader-ownership-test: src/runtime/provider_lock.h
