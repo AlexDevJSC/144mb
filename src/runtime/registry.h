@@ -8,4 +8,13 @@ int32_t NT_MS_ABI nt_RegOpenKeyExW(uintptr_t base, const uint16_t *subkey, uint3
 int32_t NT_MS_ABI nt_RegQueryValueExW(uintptr_t key, const uint16_t *name, uint32_t *reserved,
                                       uint32_t *type, unsigned char *data, uint32_t *size);
 int32_t NT_MS_ABI nt_RegCloseKey(uintptr_t key);
+int32_t NT_MS_ABI nt_RegCreateKeyExW(uintptr_t base,const uint16_t *subkey,uint32_t reserved,
+    uint16_t *class_name,uint32_t options,uint32_t access,const void *security,uintptr_t *result,uint32_t *disposition);
+int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32_t reserved,
+    uint32_t type,const unsigned char *data,uint32_t size);
+int32_t NT_MS_ABI nt_RegDeleteValueW(uintptr_t handle,const uint16_t *name);
+int32_t NT_MS_ABI nt_RegEnumKeyExW(uintptr_t handle,uint32_t index,uint16_t *name,uint32_t *size,
+    uint32_t *reserved,uint16_t *class_name,uint32_t *class_size,struct nt_file_time *last_write);
+int32_t NT_MS_ABI nt_RegEnumValueW(uintptr_t handle,uint32_t index,uint16_t *name,uint32_t *name_size,
+    uint32_t *reserved,uint32_t *type,unsigned char *data,uint32_t *size);
 #endif

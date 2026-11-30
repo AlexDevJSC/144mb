@@ -231,3 +231,7 @@ make check-nt-environment check-host-profile-policy
 ```
 
 Solo perfiles ordinarios offline; no backing FS4 ni modificación de ACL. Política GPU D3D12 y DLL native-only opcionales. [Contrato y límites](docs/nt-environment-provisioning.md).
+
+### Registro invitado y propiedad de módulos PE
+
+`make check-nt-registry-mutation`; creación/escritura/borrado/enumeración HKCU W, HKLM de solo lectura y rechazo de acceso remoto no implementado. `ntnative-registry convert-wine ~/.wine/user.reg --hive HKCU --key-prefix 'Software\Demo'` produce reglas TOML para revisión. `make check-nt-loader-ownership` comprueba que un módulo nativo no mezcla exportaciones de una DLL externa. [Alcance](docs/nt-subsystem-blockers.md).

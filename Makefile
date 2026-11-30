@@ -253,7 +253,7 @@ $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-nls.o: src/runtime/nls.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-gdi_memory.o: src/runtime/gdi_ext.h
 $(BUILD_DIR)/runtime-gdi_memory.o: src/runtime/desktop.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-registry.o: src/runtime/registry.h
-$(BUILD_DIR)/runtime-registry.o: src/runtime/winbase.h
+$(BUILD_DIR)/runtime-registry.o: src/runtime/winbase.h src/runtime/winfile.h src/runtime/fs4_remote.h src/runtime/registry_mutation.inc
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-raw_input.o: src/runtime/raw_input.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-display_config.o: src/runtime/display_config.h
 $(BUILD_DIR)/runtime-display_config.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
@@ -1579,3 +1579,19 @@ $(BUILD_DIR)/runtime-d3d12_linux.o $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/pe
 check-pe-dll-graph: check-nt-dll-native-only
 check-nt-dll-native-only: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-loader-static.exe $(BUILD_DIR)/guest_companion.dll
 	@status=0; SDL_VIDEODRIVER=offscreen NT_HOST_DLL_NATIVE_ONLY=guest_companion.dll "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/guest-loader-static.exe" || status=$$?; test $$status -eq 3
+
+# Real runtime registry and loader ownership checks (not mocks).
+.PHONY: check-nt-registry-mutation check-nt-loader-ownership
+check: check-nt-registry-mutation
+check-nt-registry-mutation: $(BUILD_DIR)/registry-mutation-test $(BUILD_DIR)/ntnative-registry
+	"$(BUILD_DIR)/registry-mutation-test"
+	python3 -W error::ResourceWarning tests/nt_wine_registry_test.py "$(BUILD_DIR)/ntnative-registry"
+$(BUILD_DIR)/registry-mutation-test: tests/registry_mutation_test.c $(RUNTIME_OBJECTS) src/runtime/registry.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+check-pe-dll-graph: check-nt-loader-ownership
+$(BUILD_DIR)/loader-ownership-test: tests/loader_ownership_test.c src/pe/image.c src/pe/dll_graph.c $(RUNTIME_OBJECTS) $(PE_IMAGE_HEADERS) src/pe/dll_graph.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime -Isrc/pe $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+check-nt-loader-ownership: $(BUILD_DIR)/loader-ownership-test $(BUILD_DIR)/guest_companion.dll
+	mkdir -p "$(BUILD_DIR)/loader-ownership"
+	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/msimg32.dll"
+	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership"

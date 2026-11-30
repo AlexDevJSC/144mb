@@ -2,6 +2,11 @@
 #define _GNU_SOURCE
 #include "registry.h"
 #include "winbase.h"
+#include "winfile.h"
+#include "fs4_remote.h"
+#include <strings.h>
+#include <sys/random.h>
+#include <sys/file.h>
 
 #include <errno.h>
 #include <limits.h>
@@ -16,6 +21,10 @@ struct key { uintptr_t handle; char *path; uint32_t access; };
 static struct key keys[MAX_KEYS];
 static uintptr_t next_handle = 0x7a000001;
 static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool registry_subpath(const char *s);
+static bool registry_leaf(const uint16_t *name,char leaf[512]);
+static int32_t registry_guard(const char *key,int operation,int *fd);
+static int32_t registry_find_type(const char *key,const char *leaf,uint32_t *kind);
 
 static const char *predefined(uintptr_t handle)
 {
@@ -39,6 +48,8 @@ static int32_t copy_key(uintptr_t handle, uint32_t access, char path[PATH_MAX])
 {
     const char *root = predefined(handle);
     if (root != NULL) {
+        if ((access & 6u) && strcmp(root,"C:\\Registry\\HKLM")==0)
+            return NT_ERROR_ACCESS_DENIED;
         strcpy(path, root);
         return NT_ERROR_SUCCESS;
     }
@@ -57,8 +68,9 @@ int32_t NT_MS_ABI nt_RegOpenKeyExW(uintptr_t base, const uint16_t *subkey, uint3
 {
     if (result == NULL || options != 0)
         return NT_ERROR_INVALID_PARAMETER;
-    /* Read-only guest hive. WOW64 view flags have no effect in this AMD64 runtime. */
-    const uint32_t allowed = 0x20319;
+    if (nt_fs4_remote_mode()) return NT_ERROR_NOT_SUPPORTED;
+    /* HKCU read/write subset; HKLM is read-only. WOW64 view flags are not separate. */
+    const uint32_t allowed = 0x2031f;
     if ((access & ~allowed) != 0 || (access & 0x300) == 0x300)
         return NT_ERROR_ACCESS_DENIED;
     const uint32_t effective = access & ~0x300u;
@@ -75,6 +87,7 @@ int32_t NT_MS_ABI nt_RegOpenKeyExW(uintptr_t base, const uint16_t *subkey, uint3
             nt_WideCharToMultiByte(65001, 0x80, subkey, -1, path + prefix + 1,
                                    (int32_t)(PATH_MAX - prefix - 1), NULL, NULL) == 0)
             return NT_ERROR_INVALID_PARAMETER;
+        if (!registry_subpath(path+prefix+1)) return NT_ERROR_INVALID_NAME;
     } else if (predefined(base) != NULL) {
         *result = base;
         return NT_ERROR_SUCCESS;
@@ -115,31 +128,27 @@ int32_t NT_MS_ABI nt_RegCloseKey(uintptr_t handle)
 
 static int read_value(const char *path, unsigned char content[MAX_VALUE + 1], uint32_t *length)
 {
-    const int fd = nt_runtime_open_guest_file_readonly(path);
-    if (fd < 0)
-        return errno;
-    size_t total = 0;
-    int error = 0;
-    while (total < MAX_VALUE + 1) {
-        const ssize_t count = read(fd, content + total, MAX_VALUE + 1 - total);
-        if (count > 0) {
-            total += (size_t)count;
-        } else if (count == 0) {
-            break;
-        } else if (errno != EINTR) {
-            error = errno;
-            break;
+    uint16_t wide[PATH_MAX];
+    if (!nt_MultiByteToWideChar(65001,8,path,-1,wide,PATH_MAX))
+        return NT_ERROR_INVALID_NAME;
+    uintptr_t handle=nt_CreateFileW(wide,0x80000000u,7,NULL,3,0x80,0);
+    if(handle==UINTPTR_MAX) return (int)nt_GetLastError();
+    uint32_t total=0; int error=0;
+    while(total<MAX_VALUE+1) {
+        uint32_t got=0;
+        if(!nt_ReadFile(handle,content+total,MAX_VALUE+1-total,&got,NULL)) {
+            error=(int)nt_GetLastError(); break;
         }
+        if(!got) break;
+        total+=got;
     }
-    close(fd);
-    if (total > MAX_VALUE)
-        return EFBIG;
-    content[total] = 0;
-    *length = (uint32_t)total;
+    if(!nt_CloseHandle(handle) && !error) error=(int)nt_GetLastError();
+    if(total>MAX_VALUE) return NT_ERROR_NOT_SUPPORTED;
+    content[total]=0; *length=total;
     return error;
 }
 
-int32_t NT_MS_ABI nt_RegQueryValueExW(uintptr_t handle, const uint16_t *name, uint32_t *reserved,
+static int32_t registry_query_value(uintptr_t handle, const uint16_t *name, uint32_t *reserved,
                                       uint32_t *type, unsigned char *data, uint32_t *size)
 {
     if (reserved != NULL || (data != NULL && size == NULL))
@@ -148,39 +157,19 @@ int32_t NT_MS_ABI nt_RegQueryValueExW(uintptr_t handle, const uint16_t *name, ui
     const int32_t status = copy_key(handle, 1, path);
     if (status != NT_ERROR_SUCCESS)
         return status;
-    if (name != NULL && (nt_runtime_wide_length(name, 512) == 512 ||
-        nt_WideCharToMultiByte(65001, 0x80, name, -1, leaf, sizeof(leaf), NULL, NULL) == 0 ||
-        strpbrk(leaf, "\\/:*?\"<>|") != NULL || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0))
-        return NT_ERROR_INVALID_NAME;
-
-    const struct { const char *suffix; uint32_t type; } formats[] = {
-        {".sz", REG_SZ}, {".dword", REG_DWORD}, {".bin", REG_BINARY}
-    };
-    unsigned char *content = malloc(MAX_VALUE + 1);
-    if (content == NULL)
-        return NT_ERROR_NOT_ENOUGH_MEMORY;
-    uint32_t length = 0, kind = 0;
-    int error = ENOENT;
-    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
-        char filename[PATH_MAX];
-        if (snprintf(filename, sizeof(filename), "%s\\%s%s", path, leaf, formats[i].suffix) >=
-            (int)sizeof(filename)) {
-            free(content);
-            return NT_ERROR_INVALID_NAME;
-        }
-        error = read_value(filename, content, &length);
-        if (error == 0) {
-            kind = formats[i].type;
-            break;
-        }
-        if (error != ENOENT && error != ENOTDIR)
-            break;
-    }
-    if (kind == 0) {
-        free(content);
-        return error == ENOENT || error == ENOTDIR ? NT_ERROR_FILE_NOT_FOUND :
-               error == EFBIG ? NT_ERROR_NOT_SUPPORTED : NT_ERROR_ACCESS_DENIED;
-    }
+    if (!registry_leaf(name,leaf)) return NT_ERROR_INVALID_NAME;
+    uint32_t length=0,kind=0;
+    int32_t error=registry_find_type(path,leaf,&kind);
+    if(error) return error;
+    if(!kind) return NT_ERROR_FILE_NOT_FOUND;
+    const char *suffix=kind==REG_SZ?".sz":kind==REG_DWORD?".dword":".bin";
+    char filename[PATH_MAX];
+    int written=snprintf(filename,sizeof(filename),"%s\\%s%s",path,leaf,suffix);
+    if(written<0 || (size_t)written>=sizeof(filename)) return NT_ERROR_INVALID_NAME;
+    unsigned char *content=malloc(MAX_VALUE+1);
+    if(!content) return NT_ERROR_NOT_ENOUGH_MEMORY;
+    error=read_value(filename,content,&length);
+    if(error) {free(content);return error;}
     uint16_t *wide = NULL;
     uint32_t number;
     const void *bytes = content;
@@ -222,4 +211,21 @@ int32_t NT_MS_ABI nt_RegQueryValueExW(uintptr_t handle, const uint16_t *name, ui
     free(wide);
     free(content);
     return fits ? NT_ERROR_SUCCESS : 234; /* ERROR_MORE_DATA */
+}
+
+#include "registry_mutation.inc"
+
+int32_t NT_MS_ABI nt_RegQueryValueExW(uintptr_t handle,const uint16_t *name,uint32_t *reserved,
+    uint32_t *type,unsigned char *data,uint32_t *size)
+{
+    if(reserved || (data && !size)) return NT_ERROR_INVALID_PARAMETER;
+    if(nt_fs4_remote_mode()) return NT_ERROR_NOT_SUPPORTED;
+    char path[PATH_MAX]; int guard=-1;
+    int32_t status=copy_key(handle,1,path);
+    if(status) return status;
+    status=registry_guard(path,LOCK_SH,&guard);
+    if(status) return status;
+    status=registry_query_value(handle,name,reserved,type,data,size);
+    close(guard);
+    return status;
 }

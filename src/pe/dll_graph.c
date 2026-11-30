@@ -70,6 +70,7 @@ static bool valid_module_name(const char *input, char output[MAX_DLL_NAME])
 
 static bool reserved_module(const char *name)
 {
+    if (nt_runtime_module_declared(name)) return true;
     static const char *const reserved[] = {
         "ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll",
         "gdi32.dll", "advapi32.dll", "ole32.dll", "shell32.dll",

@@ -89,7 +89,7 @@ caso o tipos y valores duplicados. 128 reglas, entrada 256 KiB y valor 64 KiB.
 `--replace` permite actualizar un valor existente del mismo tipo; cambiar tipo
 se rechaza. Plan no escribe; verify retorna 1 si falta/difiere. Apply usa lock
 de sesión y drive, publicación individual atómica, no transacción de conjunto;
-no usar con perfil activo ni FS4. No se implementa todavía RegSetValueExW.
+no usar con perfil activo ni FS4. La fase 4 añade RegSetValueExW y otras APIs HKCU; este aprovisionador sigue siendo offline. Véase [contrato](nt-subsystem-blockers.md).
 
 ```sh
 ntnative-registry plan --app-id demo --rules registry.toml

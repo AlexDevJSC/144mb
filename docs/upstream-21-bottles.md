@@ -140,3 +140,7 @@ PASS. CI completa y KDE físico pendientes; no se cambia porcentaje Core4.
 ## Tercera fase
 
 Los siete bloqueos se abordan con implementaciones limitadas y pruebas adicionales en [Mantenimiento y aprovisionamiento](nt-environment-provisioning.md). Sigue **implementación parcial**: snapshots FS4, conversión Wine completa, API de escritura del registro, MSI/COM, proveedores gráficos y overrides completos siguen pendientes.
+
+## Cuarta fase
+
+Escritura HKCU, enumeración y conversión selectiva Wine; reserva de módulo nativo completo en el cargador. Véase [contratos y bloqueos](nt-subsystem-blockers.md). Bottles sigue parcial.
