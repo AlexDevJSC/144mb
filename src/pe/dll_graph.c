@@ -141,7 +141,11 @@ static int open_dll_case_insensitive(int directory_fd, const char *name)
     char candidate[MAX_DLL_NAME] = {0};
     bool ambiguous = false;
     struct dirent *item;
-    while ((item = readdir(listing)) != NULL) {
+    int listing_error = 0;
+    for (;;) {
+        errno = 0;
+        item = readdir(listing);
+        if (!item) { listing_error = errno; break; }
         const size_t length = strnlen(item->d_name, MAX_DLL_NAME);
         if (length == 0 || length >= MAX_DLL_NAME || strcasecmp(item->d_name, name) != 0)
             continue;
@@ -155,6 +159,7 @@ static int open_dll_case_insensitive(int directory_fd, const char *name)
         memcpy(candidate, item->d_name, length + 1);
     }
     closedir(listing);
+    if (listing_error) { errno = listing_error; return -1; }
     if (ambiguous) {
         errno = EEXIST;
         return -1;
