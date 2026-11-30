@@ -189,3 +189,16 @@ ntnative-open --app-id demo --deps deps.toml programa.exe
 ```
 
 Manifiestos TOML de confianza, SHA256, caché offline, ZIP/CAB, publicación sin sobrescritura y verificación previa al arranque. No ejecutar como root o sobre almacenamiento FS4 mediado; no se ejecutan instaladores automáticamente. El motor está para pruebas; Winetricks sigue parcial por catálogo productivo y contratos pendientes. [Contrato y límites](docs/upstream-22-winetricks.md).
+
+### Gestión de perfiles (NT-Application, revisión 21/Bottles)
+
+```sh
+make check-nt-profiles
+ntnative-profile create demo /ruta/app.exe --template gaming
+ntnative-profile clone demo demo-test
+ntnative-profile doctor demo
+ntnative-profile history demo
+ntnative-open --profile demo
+```
+
+Importación/exportación, historial y restauración de configuración, sin copiar datos ni permisos. Estado parcial: snapshots de datos, GUI y otras capacidades pendientes. [Contrato y límites](docs/upstream-21-bottles.md).

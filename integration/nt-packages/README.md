@@ -62,3 +62,7 @@ Estado: para pruebas. `ntnative-open` es el lanzador host integrado en Make/RPM 
 ## 22 — Winetricks
 
 Motor de recetas para pruebas; integración Winetricks parcial. `ntnative-deps` gestiona dependencias PE AMD64 declarativas, caché verificada, adquisición explícita, ZIP/CAB, y comprobación previa al lanzamiento. No instala redistribuibles sin manifiesto revisado ni ejecuta scripts remotos. `make check-nt-dependencies check-nt-dependencies-pe` desde la raíz (el segundo requiere MinGW). [Contrato y alcance](../../docs/upstream-22-winetricks.md).
+
+## 21 — Bottles
+
+Implementación parcial. `ntnative-profile` gestiona el catálogo existente: plantillas, importación/exportación, clonación de configuración, historial SHA256 y restauración, diagnóstico y entrada Desktop Entry. No copia estado, C: ni backing FS4. `make check-nt-profiles`. [Contrato y pendientes](../../docs/upstream-21-bottles.md).

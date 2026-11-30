@@ -62,7 +62,10 @@
   "bottles": {
     "package": "NT-Application",
     "url": "https://github.com/bottlesdevs/Bottles",
-    "policy": "study environment management; license review"
+    "policy": "Gestor de configuraciones sobre catálogo UMU: plantillas, import/export, clone, historial SHA256, restore, doctor y Desktop Entry. Reusar dependencias Winetricks, runtime y sandbox. Snapshots de datos FS4, GUI, playtime y diagnóstico avanzado pendientes.",
+    "reviewed_revision": "f373047004561a5609e083a6f884fde8391d4cf6",
+    "review": "docs/upstream-21-bottles.md",
+    "status": "implementación parcial"
   },
   "winetricks": {
     "package": "NT-Application",
