@@ -13,7 +13,7 @@ import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
-KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies"}
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only"}
 MAX_CONFIG = 65536
 
 
@@ -83,8 +83,17 @@ def parse_config(obj, base):
             fail(f"{key} must be a boolean")
     if "io_priority" in cfg and (type(cfg["io_priority"]) is not int or not 0 <= cfg["io_priority"] <= 7):
         fail("io_priority must be an integer 0..7")
-    if "dependencies" in cfg:
-        cfg["dependencies"] = absolute(cfg["dependencies"], base)
+    for key in ("dependencies", "registry_rules"):
+        if key in cfg:
+            cfg[key] = absolute(cfg[key], base)
+    if "gpu_preference" in cfg and cfg["gpu_preference"] not in ("auto", "amd", "intel", "nvidia", "cpu"):
+        fail("invalid gpu_preference")
+    if "dll_native_only" in cfg:
+        modules = cfg["dll_native_only"]
+        if type(modules) is not list or len(modules) > 16 or any(type(m) is not str or not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", m, re.ASCII) or ".." in m for m in modules) or len(set(modules)) != len(modules):
+            fail("dll_native_only requires up to 16 unique lowercase DLL basenames")
+    if "runtime" in cfg and ("gpu_preference" in cfg or "dll_native_only" in cfg or "registry_rules" in cfg):
+        fail("new profile policy requires the current native runtime")
     cfg["exe"] = absolute(cfg["exe"], base)
     cfg["args"] = args
     return cfg
@@ -224,6 +233,10 @@ def build_plan(cfg, env, create, grants=()):
     for key, var in (("performance", "NT_HOST_PERFORMANCE"), ("inhibit_idle", "NT_HOST_INHIBIT_IDLE"), ("io_priority", "NT_HOST_IO_PRIORITY")):
         if key in cfg:
             env[var] = str(int(cfg[key]))
+    if "gpu_preference" in cfg:
+        env["NT_HOST_GPU_PREFERENCE"] = cfg["gpu_preference"]
+    if "dll_native_only" in cfg:
+        env["NT_HOST_DLL_NATIVE_ONLY"] = ",".join(cfg["dll_native_only"])
     # -- prevents guest arguments from being interpreted as host flags.
     command = [str(runner), *grants, "--", str(exe), *cfg.get("args", [])]
     return command, env
@@ -244,6 +257,21 @@ def dependency_gate(cfg, plan):
         # Never acquire or install dependencies during a launch.
         fail("dependency verification failed; run ntnative-deps plan/install explicitly" +
              (": " + result.stderr.strip()[:500] if result.stderr else ""))
+    return json.loads(result.stdout)
+
+
+def registry_gate(cfg, plan):
+    if "registry_rules" not in cfg:
+        return None
+    if not cfg.get("app_id"):
+        fail("registry_rules require an explicit app_id")
+    tool = Path(__file__).resolve().with_name("ntnative-registry")
+    info = tool.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022 or not os.access(tool, os.X_OK):
+        fail("trusted NT registry provisioner unavailable")
+    result = subprocess.run([str(tool), "plan" if plan else "verify", "--app-id", cfg["app_id"], "--rules", str(cfg["registry_rules"])], capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        fail("registry verification failed; provision explicitly with ntnative-registry apply")
     return json.loads(result.stdout)
 
 
@@ -296,6 +324,7 @@ def main(argv=None):
             if a.deps:
                 cfg["dependencies"] = a.deps.absolute()
         dependencies = dependency_gate(cfg, a.plan)
+        registry = registry_gate(cfg, a.plan)
         cmd, env = build_plan(cfg, os.environ, not a.plan, grants)
         if a.plan:
             # Never log guest arguments by default (may contain tokens).
@@ -303,7 +332,7 @@ def main(argv=None):
                               "explicit_grants": len(grants) // 2,
                               "app_id": cfg.get("app_id"), "store": cfg.get("store"),
                               "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
-                              "offline": True, "dependencies": dependencies}, ensure_ascii=False))
+                              "offline": True, "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
             return 0
         os.execve(cmd[0], cmd, env)
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:

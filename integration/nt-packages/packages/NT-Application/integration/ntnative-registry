@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Provision values in the existing NT guest registry representation."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import stat
+import subprocess
+import sys
+import tomllib
+from contextlib import contextmanager
+
+MAX_RULES=128
+MAX_VALUE=65536
+MAX_INPUT=256*1024
+DIR=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+FILE=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
+FORMATS={'sz':'.sz','dword':'.dword','binary':'.bin'}
+NAME=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_. -]{0,119}',re.ASCII)
+
+
+def need(ok,msg):
+    if not ok: raise ValueError(msg)
+
+
+def tool(name):
+    p=Path(__file__).resolve().with_name(name); s=p.lstat()
+    need(stat.S_ISREG(s.st_mode) and s.st_uid in (0,os.geteuid()) and not s.st_mode&0o022 and os.access(p,os.X_OK),'untrusted tool: '+name)
+    return p
+
+
+def part(v,default=False):
+    if default and v=='': return v
+    need(type(v) is str and NAME.fullmatch(v) and not v.endswith((' ','.')) and v.split('.')[0].upper() not in ('CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]),'invalid registry name')
+    return v
+
+
+def rules(path):
+    with os.fdopen(os.open(path,FILE),'rb') as f:
+        need(stat.S_ISREG(os.fstat(f.fileno()).st_mode),'rules must be regular'); data=f.read(MAX_INPUT+1)
+    need(len(data)<=MAX_INPUT,'rules too large')
+    obj=tomllib.loads(data.decode('utf-8'))
+    need(set(obj)=={'schema','values'} and type(obj['schema']) is int and obj['schema']==1 and type(obj['values']) is list and 0<len(obj['values'])<=MAX_RULES,'invalid rules schema')
+    result=[]; seen=set()
+    for r in obj['values']:
+        need(type(r) is dict and set(r)=={'hive','key','name','type','value'},'invalid rule keys')
+        need(r['hive'] in ('HKCU','HKLM') and type(r['key']) is str and len(r['key'])<=2048,'unsupported hive/key')
+        key=[part(v) for v in r['key'].split('\\')] if r['key'] else []
+        name=part(r['name'],True); typ=r['type']; v=r['value']
+        need(type(typ) is str and typ in FORMATS,'unsupported value type')
+        if typ=='sz':
+            need(type(v) is str and '\0' not in v,'invalid REG_SZ'); raw=v.encode('utf-8')
+        elif typ=='dword':
+            need(type(v) is int and 0<=v<=0xffffffff,'invalid REG_DWORD'); raw=str(v).encode('ascii')
+        else:
+            need(type(v) is str and len(v)<=MAX_VALUE*2 and re.fullmatch(r'(?:[0-9a-fA-F]{2})*',v),'invalid REG_BINARY'); raw=bytes.fromhex(v)
+        need(len(raw)<=MAX_VALUE,'value too large')
+        full=('Registry',r['hive'],*key)
+        identity=tuple(x.lower() for x in (*full,name))
+        need(identity not in seen,'duplicate registry value'); seen.add(identity)
+        result.append((full,name,typ,raw))
+    return result
+
+
+def match(fd,name):
+    hits=[n for n in os.listdir(fd) if n.casefold()==name.casefold()]
+    need(len(hits)<=1,'ambiguous case-insensitive name: '+name)
+    return hits[0] if hits else None
+
+
+@contextmanager
+def key_dir(api,root,parts,create):
+    fd=os.dup(root)
+    try:
+        for name in parts:
+            actual=match(fd,name)
+            if actual is None:
+                if not create: yield None; return
+                os.mkdir(name,0o700,dir_fd=fd); os.fsync(fd); actual=name
+            new=os.open(actual,DIR,dir_fd=fd)
+            try:
+                api['check_private'](new)
+                need(not (set(os.listxattr(new))-{'security.selinux'}),'managed registry directory')
+            except BaseException: os.close(new); raise
+            os.close(fd); fd=new
+        yield fd
+    finally: os.close(fd)
+
+
+def read_existing(fd,name,typ,raw):
+    existing=[]
+    for k,suffix in FORMATS.items():
+        actual=match(fd,name+suffix)
+        if actual is not None: existing.append((k,actual))
+    need(len(existing)<=1,'ambiguous registry value type')
+    if not existing: return 'missing',name+FORMATS[typ]
+    k,actual=existing[0]; need(k==typ,'registry type change is not supported')
+    with os.fdopen(os.open(actual,FILE,dir_fd=fd),'rb') as f:
+        s=os.fstat(f.fileno()); need(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.geteuid() and not s.st_mode&0o077 and not (set(os.listxattr(f.fileno()))-{'security.selinux'}),'unsafe registry value')
+        data=f.read(MAX_VALUE+1)
+    need(len(data)<=MAX_VALUE,'existing value too large')
+    return ('matching' if data==raw else 'different'),actual
+
+
+def statuses(api,fd,items):
+    result=[]
+    for path,name,typ,raw in items:
+        with key_dir(api,fd,path,False) as key:
+            state='missing' if key is None else read_existing(key,name,typ,raw)[0]
+        result.append({'hive':path[1],'key':'\\'.join(path[2:]),'name':name,'type':typ,'status':state})
+    return result
+
+
+def write_value(api,fd,name,raw,replace):
+    if not replace: api['publish'](fd,name,raw); return
+    temp='.reg-'+secrets.token_hex(16)
+    try:
+        with os.fdopen(os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=fd),'wb') as f:
+            f.write(raw); f.flush(); os.fsync(f.fileno())
+        os.replace(temp,name,src_dir_fd=fd,dst_dir_fd=fd); os.fsync(fd)
+    finally:
+        try: os.unlink(temp,dir_fd=fd)
+        except FileNotFoundError: pass
+
+
+def wine_unescape(value):
+    """Strict subset of Wine registry escapes; never interpret as shell."""
+    out=[]; i=0
+    while i<len(value):
+        c=value[i]; i+=1
+        if c!='\\': out.append(c); continue
+        need(i<len(value),'trailing registry escape')
+        c=value[i]; i+=1
+        need(c in '\\"nrt','unsupported Wine registry escape')
+        out.append({'n':'\n','r':'\r','t':'\t'}.get(c,c))
+    return ''.join(out)
+
+
+WINE_QUOTED=r'"((?:[^"\\]|\\.)*)"'
+
+
+def convert_wine(path,hive,prefix):
+    """Convert explicitly selected Wine keys into existing TOML rules.
+
+    Unsupported values in scope are errors, never silently dropped.
+    Other sections are ignored, including their unsupported types.
+    """
+    need(type(prefix) is str and prefix and len(prefix)<=2048,'select a nonempty key prefix')
+    for component in prefix.split('\\'): part(component)
+    with os.fdopen(os.open(path,FILE),'rb') as f:
+        need(stat.S_ISREG(os.fstat(f.fileno()).st_mode),'Wine registry must be regular')
+        data=f.read(8*1024*1024+1)
+    need(len(data)<=8*1024*1024,'Wine registry exceeds 8 MiB')
+    lines=data.decode('utf-8-sig').splitlines()
+    need(lines and lines[0].strip()=='WINE REGISTRY Version 2','expected Wine registry version 2')
+    values=[]; seen=set(); selected=False; key=None; i=1
+    while i<len(lines):
+        line=lines[i].strip(); i+=1
+        if not line or line.startswith(('#',';')): continue
+        if line.startswith('['):
+            section=re.fullmatch(r'\[((?:[^\]\\]|\\.)*)\](?:\s+\d+)?',line)
+            need(section is not None,'invalid Wine registry section')
+            # Wine doubles path separators, so unescape only supported syntax.
+            key=wine_unescape(section.group(1)); folded=key.casefold(); target=prefix.casefold()
+            selected=folded==target or folded.startswith(target+'\\')
+            if selected:
+                for component in key.split('\\'): part(component)
+            continue
+        if not selected: continue
+        # Wine wraps binary values with a literal trailing backslash.
+        while line.endswith('\\'):
+            need(i<len(lines),'unterminated registry continuation')
+            line=line[:-1]+lines[i].strip(); i+=1
+            need(len(line)<=MAX_VALUE*3+4096,'registry value too large')
+        match=re.fullmatch(r'(@|'+WINE_QUOTED+r')=(.*)',line)
+        need(match is not None,'invalid Wine value in selected section')
+        name='' if match.group(1)=='@' else wine_unescape(match.group(2))
+        part(name,True); raw=match.group(3)
+        string_match=re.fullmatch(WINE_QUOTED,raw)
+        if string_match:
+            typ='sz'; v=wine_unescape(string_match.group(1)); need('\0' not in v and len(v.encode('utf-8'))<=MAX_VALUE,'invalid SZ')
+        elif re.fullmatch(r'dword:[0-9a-fA-F]{8}',raw): typ='dword'; v=int(raw[6:],16)
+        elif raw.startswith('hex:') and re.fullmatch(r'(?:[0-9a-fA-F]{2}(?:,[0-9a-fA-F]{2})*)?',raw[4:]):
+            typ='binary'; v=raw[4:].replace(',','').lower(); need(len(v)<=MAX_VALUE*2,'binary too large')
+        else: raise ValueError('unsupported Wine value type in selected section: '+key)
+        identity=(key.casefold(),name.casefold()); need(identity not in seen,'duplicate Wine value'); seen.add(identity)
+        values.append({'hive':hive,'key':key,'name':name,'type':typ,'value':v})
+        need(len(values)<=MAX_RULES,'selection exceeds 128 values; choose a narrower key prefix')
+    need(values,'selection has no supported values')
+    def literal(v):
+        return json.dumps(v,ensure_ascii=False).replace('\x7f','\\u007f') if isinstance(v,str) else str(v)
+    result='schema = 1\n'+''.join('\n[[values]]\n'+''.join(k+' = '+literal(v)+'\n' for k,v in item.items()) for item in values)
+    need(len(result.encode('utf-8'))<=MAX_INPUT,'converted manifest too large')
+    # Round trip before output, no mutation or partial manifest on error.
+    need(len(tomllib.loads(result)['values'])==len(values),'manifest round trip failed')
+    return result
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='action',required=True)
+    for action in ('plan','verify','apply'):
+        c=sub.add_parser(action); c.add_argument('--app-id',required=True); c.add_argument('--rules',type=Path,required=True)
+        if action=='apply': c.add_argument('--offline-confirm',action='store_true',required=True); c.add_argument('--replace',action='store_true')
+    c=sub.add_parser('convert-wine'); c.add_argument('file',type=Path); c.add_argument('--hive',choices=('HKCU','HKLM'),required=True); c.add_argument('--key-prefix',required=True)
+    a=p.parse_args(argv)
+    try:
+        if a.action=='convert-wine':
+            print(convert_wine(a.file,a.hive,a.key_prefix),end=''); return 0
+        env=runpy.run_path(str(tool('ntnative-environment'))); api=runpy.run_path(str(tool('ntnative-deps'))); env['offline'](api)
+        app=api['ident'](a.app_id); items=rules(a.rules)
+        if a.action=='apply':
+            with env['idle_guard'](app),api['drive'](app,True) as fd:
+                prior=statuses(api,fd,items)
+                need(a.replace or all(r['status']!='different' for r in prior),'existing value differs; use --replace for same-type updates')
+                for path,name,typ,raw in items:
+                    with key_dir(api,fd,path,True) as key:
+                        state,actual=read_existing(key,name,typ,raw)
+                        if state!='matching':
+                            need(state!='different' or a.replace,'value changed')
+                            write_value(api,key,actual,raw,state=='different')
+                result=statuses(api,fd,items)
+        else:
+            try:
+                with api['drive'](app) as fd: result=statuses(api,fd,items)
+            except FileNotFoundError:
+                result=[{'hive':path[1],'key':'\\'.join(path[2:]),'name':name,'type':typ,'status':'missing'} for path,name,typ,raw in items]
+        print(json.dumps(result)); return 1 if a.action!='plan' and any(r['status']!='matching' for r in result) else 0
+    except (OSError,ValueError,TypeError,UnicodeError,subprocess.SubprocessError) as e:
+        print('ntnative-registry: '+str(e),file=sys.stderr); return 2
+
+
+if __name__=='__main__': sys.exit(main())

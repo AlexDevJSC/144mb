@@ -380,3 +380,75 @@ int32_t NT_MS_ABI nt_CoCreateInstance(const void *class_id, void *outer, uint32_
         return H(0x80004002);
     return make_object(FACTORY, NULL, out);
 }
+
+
+/* The native WIC provider is permanently resident. This factory is a native
+ * COM object, not activation of arbitrary PE DllGetClassObject callbacks. */
+static const guid iid_class_factory = {1,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+struct native_class_factory {
+    const nt_guest_proc *vtable;
+    atomic_uint refs;
+    guid cls;
+};
+static atomic_uint class_server_locks;
+static uint32_t NT_MS_ABI class_factory_addref(struct native_class_factory *factory)
+{
+    return atomic_fetch_add(&factory->refs,1)+1;
+}
+static uint32_t NT_MS_ABI class_factory_release(struct native_class_factory *factory)
+{
+    uint32_t left=atomic_fetch_sub(&factory->refs,1)-1;
+    if(!left) free(factory);
+    return left;
+}
+static result NT_MS_ABI class_factory_query(struct native_class_factory *factory,const guid *iid,void **out)
+{
+    if(!out) return H(0x80004003);
+    *out=NULL;
+    if(!same_id(iid,&iid_unknown) && !same_id(iid,&iid_class_factory)) return H(0x80004002);
+    class_factory_addref(factory);
+    *out=factory;
+    return 0;
+}
+static result NT_MS_ABI class_factory_create(struct native_class_factory *factory,void *outer,
+                                            const guid *iid,void **out)
+{
+    return nt_CoCreateInstance(&factory->cls,outer,1,iid,out);
+}
+static result NT_MS_ABI class_factory_lock(struct native_class_factory *factory,int32_t lock)
+{
+    (void)factory;
+    unsigned current=atomic_load(&class_server_locks);
+    for(;;) {
+        if(lock && current==UINT_MAX) return H(0x8007000e);
+        if(!lock && !current) return H(0x8000ffff);
+        unsigned next=lock ? current+1 : current-1;
+        if(atomic_compare_exchange_weak(&class_server_locks,&current,next)) return 0;
+    }
+}
+static const nt_guest_proc class_factory_vtable[]={
+    (nt_guest_proc)class_factory_query,(nt_guest_proc)class_factory_addref,
+    (nt_guest_proc)class_factory_release,(nt_guest_proc)class_factory_create,
+    (nt_guest_proc)class_factory_lock
+};
+
+int32_t NT_MS_ABI nt_CoGetClassObject(const void *class_id,uint32_t context,
+                                     const void *server,const void *iid,void **out)
+{
+    if(!out) return H(0x80004003);
+    *out=NULL;
+    if(!class_id || !iid) return H(0x80070057);
+    if(!nt_runtime_com_initialized()) return H(0x800401f0);
+    if(server) return H(0x80004001);
+    if(!(context&1) || (!same_id(class_id,&cls_factory) && !same_id(class_id,&cls_factory2)))
+        return H(0x80040154);
+    if(!same_id(iid,&iid_unknown) && !same_id(iid,&iid_class_factory))
+        return H(0x80004002);
+    struct native_class_factory *factory=calloc(1,sizeof(*factory));
+    if(!factory) return H(0x8007000e);
+    factory->vtable=class_factory_vtable;
+    atomic_init(&factory->refs,1);
+    memcpy(&factory->cls,class_id,sizeof(factory->cls));
+    *out=factory;
+    return 0;
+}

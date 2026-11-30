@@ -795,6 +795,7 @@ static const struct runtime_export shell32_exports[] = {
 static const struct runtime_export ole32_exports[] = {
 #ifdef NT_HAVE_WIC
     EXPORT("CoCreateInstance", nt_CoCreateInstance),
+    EXPORT("CoGetClassObject", nt_CoGetClassObject),
 #endif
     EXPORT("CoTaskMemFree", crt_free),
     WIN_EXPORT(CoInitializeEx),
@@ -815,7 +816,12 @@ static const struct runtime_export advapi32_exports[] = {
     WIN_EXPORT(SetFileSecurityW),
     WIN_EXPORT(RegOpenKeyExW),
     WIN_EXPORT(RegQueryValueExW),
-    WIN_EXPORT(RegCloseKey)
+    WIN_EXPORT(RegCloseKey),
+    WIN_EXPORT(RegCreateKeyExW),
+    WIN_EXPORT(RegSetValueExW),
+    WIN_EXPORT(RegDeleteValueW),
+    WIN_EXPORT(RegEnumKeyExW),
+    WIN_EXPORT(RegEnumValueW)
 };
 
 static const struct runtime_export bcrypt_exports[] = {
@@ -1077,6 +1083,15 @@ static const char *contract_host(const char *name)
             return aliases[i].host;
     }
     return name;
+}
+
+bool nt_runtime_module_declared(const char *name)
+{
+    if (!name) return false;
+    name=contract_host(name);
+    for (size_t i=0;i<MODULE_COUNT;++i)
+        if (nt_module_name_equal(name,modules[i].name)) return true;
+    return false;
 }
 
 static size_t module_index(const char *name)

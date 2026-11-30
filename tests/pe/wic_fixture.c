@@ -25,6 +25,18 @@ static int test_bitmap(void)
         FAILED(CoCreateInstance(&CLSID_WICImagingFactory2, NULL, CLSCTX_INPROC_SERVER,
                                 &IID_IWICImagingFactory, (void **)&factory)) || !factory)
         return 13;
+    IClassFactory *classes = NULL;
+    IWICImagingFactory *via_factory = NULL;
+    if (FAILED(CoGetClassObject(&CLSID_WICImagingFactory2, CLSCTX_INPROC_SERVER, NULL,
+                                &IID_IClassFactory, (void **)&classes)) || !classes)
+        return 19;
+    if (FAILED(IClassFactory_LockServer(classes, TRUE)) ||
+        FAILED(IClassFactory_CreateInstance(classes, NULL, &IID_IWICImagingFactory,
+                                            (void **)&via_factory)) || !via_factory ||
+        FAILED(IClassFactory_LockServer(classes, FALSE)))
+        return 20;
+    IWICImagingFactory_Release(via_factory);
+    IClassFactory_Release(classes);
     if (FAILED(IWICImagingFactory_CreateDecoderFromFilename(factory, path, NULL, GENERIC_READ,
                       WICDecodeMetadataCacheOnDemand, &decoder)) || !decoder)
         return 14;

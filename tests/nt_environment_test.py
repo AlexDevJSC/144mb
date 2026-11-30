@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS=Path(sys.argv.pop(1)).resolve()
+PROBE=None
+if len(sys.argv)>1 and sys.argv[1].startswith("--probe="):
+    PROBE=Path(sys.argv.pop(1).split("=",1)[1]).resolve()
+
+
+@unittest.skipIf(os.geteuid()==0,"host tools reject root; run regression as unprivileged user")
+class Environment(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name); self.home=self.root/'home'; self.home.mkdir(mode=0o700)
+        self.bin=self.root/'bin'; self.bin.mkdir()
+        for name in ('open','profile','session','deps','environment','registry','provision'):
+            shutil.copyfile(TOOLS/('ntnative-'+name),self.bin/('ntnative-'+name)); (self.bin/('ntnative-'+name)).chmod(0o755)
+        runner=self.bin/'pe-isolated-run'; runner.write_text('#!/usr/bin/env python3\nimport os,json\nprint(json.dumps({"gpu":os.getenv("NT_HOST_GPU_PREFERENCE"),"dll":os.getenv("NT_HOST_DLL_NATIVE_ONLY")}))\n'); runner.chmod(0o755)
+        self.env={'HOME':str(self.home),'PATH':os.environ['PATH'],'LC_ALL':'C.UTF-8'}
+        self.exe=self.root/'test.exe'; self.exe.write_bytes(b'not executed')
+        self.rules=self.root/'rules.toml'; self.rules.write_text('schema=1\n[[values]]\nhive="HKCU"\nkey="Software\\\\Demo"\nname="Text"\ntype="sz"\nvalue="hola"\n[[values]]\nhive="HKLM"\nkey="Software"\nname="Number"\ntype="dword"\nvalue=4294967295\n[[values]]\nhive="HKCU"\nkey=""\nname=""\ntype="binary"\nvalue="00aaff"\n')
+        self.state=self.home/'.local/state'; self.config=self.home/'.config'
+    def call(self,tool,*args,code=0,env=None):
+        p=subprocess.run([str(self.bin/('ntnative-'+tool)),*map(str,args)],env=env or self.env,text=True,capture_output=True,timeout=12)
+        self.assertEqual(p.returncode,code,p.stderr+' '+p.stdout); return p.stdout
+    def drive(self,app): return self.state/'nt-native-apps'/app/'nt-native-linux'/'C:'
+    def reg(self,action,app='demo',*args,code=0,env=None): return self.call('registry',action,'--app-id',app,'--rules',self.rules,*args,code=code,env=env)
+    def test_registry_and_provision(self):
+        p=json.loads(self.reg('plan')); self.assertEqual([x['status'] for x in p],['missing']*3); self.assertFalse(self.state.exists())
+        self.reg('verify',code=1)
+        self.reg('apply','demo','--offline-confirm'); drive=self.drive('demo')
+        self.assertEqual((drive/'Registry/HKCU/Software/Demo/Text.sz').read_bytes(),b'hola')
+        self.assertEqual((drive/'Registry/HKLM/Software/Number.dword').read_bytes(),b'4294967295')
+        self.assertEqual((drive/'Registry/HKCU/.bin').read_bytes(),b'\0\xaa\xff')
+        if PROBE is not None:
+            p=subprocess.run([str(PROBE),str(drive)],env=self.env,text=True,capture_output=True,timeout=10)
+            self.assertEqual(p.returncode,0,p.stderr+p.stdout)
+        self.reg('verify'); self.reg('apply','demo','--offline-confirm')
+        self.rules.write_text(self.rules.read_text().replace('hola','adios'))
+        self.reg('apply','demo','--offline-confirm',code=2); self.reg('apply','demo','--offline-confirm','--replace')
+        self.assertEqual((drive/'Registry/HKCU/Software/Demo/Text.sz').read_bytes(),b'adios')
+        cfg=self.root/'demo.toml'; cfg.write_text(f'[nt]\napp_id="demo"\nexe={json.dumps(str(self.exe))}\nregistry_rules={json.dumps(str(self.rules))}\ngpu_preference="amd"\ndll_native_only=["example.dll"]\n')
+        self.call('profile','import','demo',cfg)
+        plan=json.loads(self.call('open','--plan','--profile','demo')); self.assertEqual(plan['gpu_preference'],'amd')
+        self.assertEqual(json.loads(self.call('open','--profile','demo')),{'gpu':'amd','dll':'example.dll'})
+        self.rules.write_text(self.rules.read_text().replace('adios','updated'))
+        self.call('open','--profile','demo',code=2)
+        self.call('provision','plan','demo'); self.call('provision','apply','demo','--offline-confirm',code=2)
+        self.call('provision','apply','demo','--offline-confirm','--replace-registry'); self.reg('verify')
+    def test_backup_restore_and_integrity(self):
+        self.reg('apply','demo','--offline-confirm'); drive=self.drive('demo'); (drive/'data').mkdir(mode=0o700); (drive/'data/save').write_bytes(b'1234')
+        self.call('environment','backup','demo','snap','--offline-confirm'); self.call('environment','verify','snap')
+        (drive/'data/save').write_bytes(b'5678'); self.call('environment','restore-new','snap','restored','--offline-confirm')
+        self.assertEqual((self.drive('restored')/'data/save').read_bytes(),b'1234'); self.assertEqual((drive/'data/save').read_bytes(),b'5678')
+        self.call('environment','restore-new','snap','restored','--offline-confirm',code=2)
+        saved=self.state/'nt-native-snapshots/snap/C:/data/save'; saved.write_bytes(b'bad')
+        self.call('environment','verify','snap',code=2); self.call('environment','restore-new','snap','bad','--offline-confirm',code=2); self.assertFalse(self.drive('bad').exists())
+    def test_refusals(self):
+        self.reg('apply','demo','--offline-confirm'); drive=self.drive('demo')
+        target=drive/'Registry/HKCU/Software/Demo/Text.sz'; os.link(target,drive/'hardlink')
+        self.call('environment','backup','demo','bad','--offline-confirm',code=2); (drive/'hardlink').unlink()
+        (drive/'link').symlink_to(self.exe); self.call('environment','backup','demo','bad','--offline-confirm',code=2); (drive/'link').unlink()
+        os.setxattr(target,'user.ntnative.security.sd',b'fake'); self.call('environment','backup','demo','bad','--offline-confirm',code=2); self.reg('apply','demo','--offline-confirm',code=2); os.removexattr(target,'user.ntnative.security.sd')
+        self.call('environment','backup','demo','bad','--offline-confirm',code=2,env=dict(self.env,NT_FS_SUPERVISED='1'))
+        sessions=self.state/'nt-native-linux/sessions/demo'; fd=os.open(sessions,os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX); self.call('environment','backup','demo','bad','--offline-confirm',code=2); self.reg('apply','demo','--offline-confirm',code=2)
+        finally: os.close(fd)
+        self.assertFalse((self.state/'nt-native-snapshots/bad').exists())
+        self.rules.write_text(self.rules.read_text().replace('Software\\\\Demo','..\\\\Demo')); self.reg('plan',code=2)
+    def test_wine_data_only(self):
+        wine=self.root/'wine'; wine.mkdir(mode=0o700); c=wine/'drive_c'; c.mkdir(mode=0o700); (c/'save.dat').write_bytes(b'save'); (wine/'user.reg').write_text('not imported'); (wine/'dosdevices').mkdir(); (wine/'dosdevices/c:').symlink_to(c)
+        report=json.loads(self.call('environment','inspect-wine',wine)); self.assertFalse(report['wine_registry_imported'])
+        self.call('environment','import-wine-files',wine,'wine-data','--offline-confirm'); self.assertEqual((self.drive('wine-data')/'save.dat').read_bytes(),b'save'); self.assertFalse((self.drive('wine-data')/'user.reg').exists())
+        (c/'escape').symlink_to(self.exe); self.call('environment','import-wine-files',wine,'bad-wine','--offline-confirm',code=2)
+        self.assertFalse(self.drive('bad-wine').exists())
+
+
+if __name__=='__main__': unittest.main()

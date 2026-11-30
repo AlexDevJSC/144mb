@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: MIT */
+#define _GNU_SOURCE
+#include "ntnative/runtime.h"
+#include "registry.h"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <uchar.h>
+#include <unistd.h>
+
+int main(void)
+{
+    char root[]="/tmp/nt-registry-write-XXXXXX";
+    assert(mkdtemp(root));
+    assert(nt_runtime_set_file_root(root));
+    const uintptr_t hkcu=0x80000001u,hklm=0x80000002u;
+    uintptr_t key=0,read_only=0,child=0; uint32_t disp=0;
+    assert(nt_RegCreateKeyExW(hklm,u"Software",0,NULL,0,3,NULL,&key,&disp)==5);
+    assert(nt_RegCreateKeyExW(hkcu,u"..\\Escape",0,NULL,0,3,NULL,&key,&disp)==123);
+    assert(nt_RegCreateKeyExW(hkcu,u"Software\\Demo",0,NULL,0,15,NULL,&key,&disp)==0 && disp==1);
+    assert(nt_RegCreateKeyExW(key,u"Child",0,NULL,0,1,NULL,&child,&disp)==0 && disp==1);
+    assert(nt_RegCloseKey(child)==0);
+    uint32_t v=42,type=0,size=4,out=0;
+    assert(nt_RegSetValueExW(key,u"Number",0,4,(const unsigned char*)&v,4)==0);
+    assert(nt_RegQueryValueExW(key,u"Number",NULL,&type,(unsigned char*)&out,&size)==0 && type==4 && size==4 && out==42);
+    v=99;
+    assert(nt_RegSetValueExW(key,u"Number",0,4,(const unsigned char*)&v,4)==0);
+    assert(nt_RegSetValueExW(key,u"Number",0,3,(const unsigned char*)&v,4)==50);
+    const char16_t greeting[]=u"hola";
+    assert(nt_RegSetValueExW(key,NULL,0,1,(const unsigned char*)greeting,sizeof(greeting))==0);
+    assert(nt_RegOpenKeyExW(hkcu,u"Software\\Demo",0,1,&read_only)==0);
+    assert(nt_RegSetValueExW(read_only,u"Number",0,4,(const unsigned char*)&v,4)==5);
+    assert(nt_RegDeleteValueW(read_only,u"Number")==5);
+    assert(nt_RegCloseKey(read_only)==0);
+    uint16_t name[32];uint32_t count=32;
+    assert(nt_RegEnumKeyExW(key,0,name,&count,NULL,NULL,NULL,NULL)==0 && count==5 && !memcmp(name,u"Child",12));
+    count=32;assert(nt_RegEnumKeyExW(key,1,name,&count,NULL,NULL,NULL,NULL)==259);
+    unsigned seen=0;
+    for(uint32_t i=0;i<2;++i) {
+        count=32;size=0;
+        assert(nt_RegEnumValueW(key,i,name,&count,NULL,&type,NULL,&size)==0);
+        if(type==4 && count==6 && size==4) seen|=1;
+        if(type==1 && count==0 && size==sizeof(greeting)) seen|=2;
+    }
+    assert(seen==3);
+    count=32;assert(nt_RegEnumValueW(key,2,name,&count,NULL,NULL,NULL,NULL)==259);
+    assert(nt_RegDeleteValueW(key,u"Number")==0);
+    assert(nt_RegQueryValueExW(key,u"Number",NULL,NULL,NULL,NULL)==2);
+    assert(nt_RegCloseKey(key)==0);
+    assert(nt_runtime_set_file_root(NULL));
+    /* New process-independent handle state; reopen the same on-disk hive. */
+    assert(nt_runtime_set_file_root(root));
+    assert(nt_RegOpenKeyExW(hkcu,u"Software\\Demo",0,1,&key)==0);
+    uint16_t text[16]; size=sizeof(text);
+    assert(nt_RegQueryValueExW(key,NULL,NULL,&type,(unsigned char*)text,&size)==0 && type==1 && size==sizeof(greeting) && !memcmp(text,greeting,size));
+    assert(nt_RegCloseKey(key)==0);
+    assert(nt_runtime_set_file_root(NULL));
+    puts("PASS HKCU registry create/set/delete/enumerate/reopen; HKLM and read-only handles denied");
+    return 0;
+}

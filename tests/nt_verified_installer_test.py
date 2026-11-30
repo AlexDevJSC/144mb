@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+import hashlib, pathlib, runpy, struct, sys, tempfile, unittest
+API=runpy.run_path(str(pathlib.Path(sys.argv.pop(1)).resolve()))
+
+def image(dll=False,machine=0x8664):
+    # Header-only synthetic PE admission fixture; never executed.
+    data=bytearray(512); data[:2]=b'MZ';struct.pack_into('<I',data,60,64)
+    data[64:68]=b'PE\0\0';struct.pack_into('<HH',data,68,machine,1)
+    struct.pack_into('<HHH',data,84,112,2|(0x2000 if dll else 0),0x20b)
+    return bytes(data)
+
+class Installer(unittest.TestCase):
+    def test_hash_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=pathlib.Path(tmp)/'setup.exe'; source.write_bytes(image())
+            digest=hashlib.sha256(source.read_bytes()).hexdigest()
+            with API['verified_installer'](source,digest) as p:
+                self.assertEqual(p.read_bytes(),source.read_bytes()); self.assertNotEqual(p,source)
+                self.assertEqual(p.stat().st_mode&0o777,0o400)
+                cmd=API['installer_command']('/trusted/ntnative-open',{'app_id':'demo','runtime':'a'*40},p,['/S','$(touch bad)'])
+                self.assertEqual(cmd,['/trusted/ntnative-open','--app-id','demo','--runtime','a'*40,'--',str(p),'/S','$(touch bad)'])
+            self.assertFalse(p.exists())
+            with self.assertRaises(ValueError):
+                with API['verified_installer'](source,'0'*64): pass
+    def test_reject_dll_x86_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=pathlib.Path(tmp)/'setup.exe'
+            for payload in (image(dll=True),image(machine=0x14c),b'x'*512):
+                source.write_bytes(payload)
+                with self.assertRaises(ValueError):
+                    with API['verified_installer'](source,hashlib.sha256(payload).hexdigest()): pass
+            link=pathlib.Path(tmp)/'link.exe';link.symlink_to(source)
+            with self.assertRaises(OSError):
+                with API['verified_installer'](link,'0'*64): pass
+if __name__=='__main__': unittest.main()
