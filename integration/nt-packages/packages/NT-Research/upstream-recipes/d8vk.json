@@ -1,0 +1,6 @@
+{
+  "name": "d8vk",
+  "url": "https://github.com/AlpyneDreams/d8vk",
+  "policy": "historical reference; avoid duplicate D3D8 provider",
+  "command": "python3 tools/source_layout.py import d8vk /path/to/checkout <commit> vendor/d8vk"
+}

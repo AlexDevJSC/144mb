@@ -1,0 +1,52 @@
+# NT Native Linux — paquete de integración 0.1 experimental
+
+Base de trabajo para Fedora KDE x86-64, repositorio AlexDevJSC/144mb, revisión de referencia `7ed68166981d1f42291f0deedccc332209d237d6` (consultada, no modificada). No existe NT-Wine: el código upstream se asigna a sus dominios NT y se recompone para conservar la cohesión original. Un solo runtime por proceso invitado. Los adaptadores host son experimentales y no implementan automáticamente API Win32.
+
+## Compilar
+
+```sh
+make check                 # compila las dependencias presentes y ejecuta pruebas
+make strict                # exige todos los adaptadores; falla si falta una dependencia
+bash packaging/fedora/dependencies.sh  # muestra propuesta de paquetes, no instala
+# bash packaging/fedora/dependencies.sh --install  # instalación explícita y con sudo
+```
+
+`build/libntintegration.so` y `build/libnt_*.a` contienen únicamente adaptadores compilados. `build/ntintegration-features.h` indica qué símbolos existen; `build/build-report.json` enumera SKIP y errores. La cabecera `include/ntintegration.h` expone interfaces host C, NO funciones con ABI Microsoft x64. No enlazar dos motores de objetos/seguridad/registro para un mismo proceso. Los adaptadores no están conectados a las exportaciones PE de 144mb. No llamar desde código no confiable sin pasar por el supervisor y validar argumentos. `make check` prueba un subconjunto, no todas las funciones. `make strict` comprueba disponibilidad/compilación, no acredita paridad Windows.
+
+## Paquetes y fuentes upstream
+
+`modules.json` lista cada adaptador y su alcance. `upstream-sources.json` contiene el inventario de fuentes; cada receta indica URL, licencia/política y comando. No incluye binarios ni copias completas de Wine, ReactOS, Proton, DXVK o VKD3D-Proton. El importador copia **código real** desde un checkout local al commit elegido, retiene licencias, guarda hashes, distribuye los ficheros y permite reconstruir un árbol exacto para compilar con las herramientas upstream. No convierte código ni aplica parches automáticamente. Los nombres internos de Wine permanecen; son ABI y herramientas upstream, no el nombre de un paquete NT-Wine.
+
+Ejemplo de uso con Wine (seleccionar y registrar un commit aprobado):
+
+```sh
+git clone https://github.com/wine-mirror/wine.git ../upstream-wine
+SHA=$(git -C ../upstream-wine rev-parse HEAD)
+python3 tools/source_layout.py import wine ../upstream-wine "$SHA" vendor/wine
+python3 tools/source_layout.py assemble vendor/wine build/wine-source
+# El árbol ya está reconstruido. El build Wine completo exige su propia toolchain,
+# configure, dependencias y pruebas; no se ejecuta ni instala por defecto.
+```
+
+La disposición en disco separa cada archivo por dominio (incluyendo Wine Server, NTDLL, kernelbase y DLLs Win32). El build recompone rutas upstream, porque los includes, generadores, Makefile y enlaces internos de Wine requieren dicha estructura. No separar binarios interdependientes como runtimes distintos. Los ficheros sin clasificación específica van a NT-API o NT-Build. Cada submódulo se registra como ausente y la reconstrucción se bloquea si faltan submódulos: importarlos y verificar el árbol real antes de cualquier build de Proton, DXVK o VKD3D. ReactOS se conserva como referencia en NT-Research, no se compila junto al núcleo MIT. Los parches deben evaluarse, aplicarse a una rama versionada y probarse antes de importarlos como un nuevo SHA. No copiar código propietario (dgVoodoo2 es referencia funcional). No introducir bypass de anticheat ni drivers Windows.
+
+## Integración con 144mb
+
+```sh
+bash tools/integrate_repo.sh /ruta/a/144mb
+make -C /ruta/a/144mb/integration/nt-packages check
+```
+
+Copia a un subdirectorio nuevo sin modificar el Makefile original ni sustituir componentes. Consultar `integration/144mb-map.tsv`. Para integrar de verdad, enlazar el adaptador elegido en una rama, definir ownership de objetos y errores, crear un fixture PE y una prueba diferencial Windows, ejecutar CI y validar en Fedora físico. Mantener el broker/FS4 como autoridad para su dominio hasta demostrar equivalencia del reemplazo. El registro SQLite es un KV experimental, no debe sustituir el registro Wine en producción. La ABI NTSYNC se debe obtener de los headers del Fedora de destino: este kit únicamente abre el dispositivo; referencia https://docs.kernel.org/userspace-api/ntsync.html. Los scripts de KDE, systemd y sandbox no se instalan de forma automática.
+
+## Próximas integraciones (aún no hechas)
+
+1. Importación de un SHA real de Wine, compilación base reproducible y pruebas upstream, antes de modificar la distribución lógica.
+2. Seleccionar parches Proton y ReactOS de licencia compatible; resolver dependencias y conservar una autoridad por recurso.
+3. Conectar un único backend de NTSYNC con el Object Manager y sus derechos; comparar WaitAny/WaitAll y abandono de mutexes contra Windows.
+4. Puente de FileSystem4 y seguridad canónica hacia el runtime elegido. Ninguna apertura directa debe eludir el broker ni las ACL.
+5. Integrar DXVK y VKD3D-Proton construidos como PE, misma versión DXGI, backend RADV; validar Present, resize y recuperación.
+6. Integrar audio/entrada/COM/red/registro según contratos y dependencias del cliente objetivo.
+7. Aceptación KDE/Wayland/SELinux/Bubblewrap y compatibilidad real de aplicaciones. WoW Forever requiere inspección del cliente real antes de establecer prioridades de DLL/arquitectura.
+
+No se ha hecho commit/push al repositorio, ni se ha probado la ejecución de un EXE con el kit. Las pruebas de layout usan un repositorio git sintético. Se conservan las licencias upstream (Wine LGPL y excepciones, ReactOS mixto GPL/LGPL y otras, DXVK Zlib, demás según fuentes). La licencia MIT solo cubre los archivos originales del kit.

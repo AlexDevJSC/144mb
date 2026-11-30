@@ -1,0 +1,6 @@
+{
+  "name": "winetricks",
+  "url": "https://github.com/Winetricks/winetricks",
+  "policy": "review dependency recipes and licensing; no automatic downloads",
+  "command": "python3 tools/source_layout.py import winetricks /path/to/checkout <commit> vendor/winetricks"
+}

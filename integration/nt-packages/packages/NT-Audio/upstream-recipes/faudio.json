@@ -1,0 +1,6 @@
+{
+  "name": "faudio",
+  "url": "https://github.com/FNA-XNA/FAudio",
+  "policy": "prefer system library; source optional",
+  "command": "python3 tools/source_layout.py import faudio /path/to/checkout <commit> vendor/faudio"
+}

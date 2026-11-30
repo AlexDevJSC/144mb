@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=NT Native Linux (experimental)
+Comment=Open a compatible PE using the existing isolated NT loader
+Exec=ntnative-open %f
+Terminal=true
+NoDisplay=true
+MimeType=application/vnd.microsoft.portable-executable;application/x-ms-dos-executable;application/x-msdownload;

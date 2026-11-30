@@ -1,0 +1,6 @@
+{
+  "name": "gamescope",
+  "url": "https://github.com/ValveSoftware/gamescope",
+  "policy": "optional external compositor; no mandatory layer",
+  "command": "python3 tools/source_layout.py import gamescope /path/to/checkout <commit> vendor/gamescope"
+}

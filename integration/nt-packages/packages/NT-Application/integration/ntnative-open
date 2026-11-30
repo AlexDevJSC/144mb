@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+(( $# >= 1 )) || { echo 'Usage: ntnative-open /path/app.exe [args...]' >&2; exit 2; }
+exe=$(realpath -e -- "$1"); shift
+[[ -f "$exe" ]] || exit 2
+# Existing audited sandbox. Do not silently run PE in unconfined Wine.
+command -v pe-isolated-run >/dev/null || { echo 'Existing NT launcher not installed' >&2; exit 3; }
+exec pe-isolated-run "$exe" "$@"

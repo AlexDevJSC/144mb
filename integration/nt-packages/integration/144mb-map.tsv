@@ -1,0 +1,13 @@
+Package	Existing source ownership (proposed)	Integration rule
+NT-Core	src/pe/; src/runtime/threads.c; guest_thread.c; process.c; child_process.c; virtual_memory.c; section_memory.c; object_broker.c; src/supervisor/	Compare, replace only complete contracts; never run two object managers in one process
+NT-FileSystem	src/runtime/guest_files.c; fs4_remote.c; dos83*; junctions*	Keep FS4 authority; bridge new file opens through authorized mediator
+NT-Security	src/runtime/nt_acl_engine.c; nt_acl_policy.c; nt_acl_storage.c; crypto.c	Reuse canonical ACL, no new independent SID authority
+NT-Registry	src/runtime/registry.c	SQLite backend is experimental; never share a Wine registry and SQLite authority for same process
+NT-Io	src/runtime/guest_files.c; sync.c	Complete IOCP contract before changing async implementation
+NT-Graphics	src/runtime/d3d12_linux.c; dxgi_linux.c; d3dcompiler.c; dxcompiler.c	One DXGI and D3D12 provider per runtime
+NT-Desktop	src/runtime/desktop.c; menus.c; dialogs.c; shell.c; gdi_memory.c	Translate guest HWND to compositor objects; no duplicated window authority
+NT-Network	src/runtime/winsock.c	Convert errno and address semantics; authorized network only
+NT-Input	src/runtime/raw_input.c	Bridge events and device identity
+NT-Audio	src/runtime/fluid.c	Preserve soundfont path policy and guest ABI
+NT-QA	tests/; scripts/; pe-import-audit	Use common fixtures and Windows differential tests
+NT-Application	src/tools/pe_isolated_run.c; packaging/fedora/	Separate profile for each app's state, shared runtime; no unsandboxed fallback

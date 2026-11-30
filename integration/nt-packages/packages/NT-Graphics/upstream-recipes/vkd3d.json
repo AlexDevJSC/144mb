@@ -1,0 +1,6 @@
+{
+  "name": "vkd3d",
+  "url": "https://gitlab.winehq.org/wine/vkd3d",
+  "policy": "alternative host library; no duplicate D3D12 provider",
+  "command": "python3 tools/source_layout.py import vkd3d /path/to/checkout <commit> vendor/vkd3d"
+}

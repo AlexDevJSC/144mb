@@ -1,0 +1,12 @@
+[Unit]
+Description=NT Native object broker (opt-in existing service)
+[Service]
+Type=simple
+RuntimeDirectory=ntnative
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/nt-object-broker --socket %t/ntnative/objects.sock
+UMask=0077
+NoNewPrivileges=true
+Restart=no
+[Install]
+WantedBy=default.target

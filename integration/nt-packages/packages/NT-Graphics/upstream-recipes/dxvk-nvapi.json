@@ -1,0 +1,6 @@
+{
+  "name": "dxvk-nvapi",
+  "url": "https://github.com/jp7677/dxvk-nvapi",
+  "policy": "optional NVIDIA-specific backend; not required for AMD",
+  "command": "python3 tools/source_layout.py import dxvk-nvapi /path/to/checkout <commit> vendor/dxvk-nvapi"
+}

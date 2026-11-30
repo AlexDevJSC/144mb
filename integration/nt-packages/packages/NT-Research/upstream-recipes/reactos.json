@@ -1,0 +1,6 @@
+{
+  "name": "reactos",
+  "url": "https://github.com/reactos/reactos",
+  "policy": "reference only; per-file licensing review; do not merge kernel/GPL code by default",
+  "command": "python3 tools/source_layout.py import reactos /path/to/checkout <commit> vendor/reactos"
+}

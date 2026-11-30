@@ -1,0 +1,6 @@
+{
+  "name": "dosbox-staging",
+  "url": "https://github.com/dosbox-staging/dosbox-staging",
+  "policy": "optional DOS support; not NT PE execution",
+  "command": "python3 tools/source_layout.py import dosbox-staging /path/to/checkout <commit> vendor/dosbox-staging"
+}

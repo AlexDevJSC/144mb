@@ -1,0 +1,6 @@
+{
+  "name": "gamemode",
+  "url": "https://github.com/FeralInteractive/gamemode",
+  "policy": "optional resource management; no automatic privileges",
+  "command": "python3 tools/source_layout.py import gamemode /path/to/checkout <commit> vendor/gamemode"
+}

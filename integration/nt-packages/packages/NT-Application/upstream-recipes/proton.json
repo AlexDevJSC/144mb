@@ -1,0 +1,6 @@
+{
+  "name": "proton",
+  "url": "https://github.com/ValveSoftware/Proton",
+  "policy": "reference and reviewed patch selection; preserve submodule revisions",
+  "command": "python3 tools/source_layout.py import proton /path/to/checkout <commit> vendor/proton"
+}

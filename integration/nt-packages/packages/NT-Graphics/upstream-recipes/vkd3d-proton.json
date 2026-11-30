@@ -1,0 +1,6 @@
+{
+  "name": "vkd3d-proton",
+  "url": "https://github.com/HansKristian-Work/vkd3d-proton",
+  "policy": "build PE graphics DLLs; match DXVK DXGI; LGPL plus dependencies",
+  "command": "python3 tools/source_layout.py import vkd3d-proton /path/to/checkout <commit> vendor/vkd3d-proton"
+}

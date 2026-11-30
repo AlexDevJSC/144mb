@@ -1,0 +1,6 @@
+{
+  "name": "ge-proton",
+  "url": "https://github.com/GloriousEggroll/proton-ge-custom",
+  "policy": "review individual compatibility patches",
+  "command": "python3 tools/source_layout.py import ge-proton /path/to/checkout <commit> vendor/ge-proton"
+}

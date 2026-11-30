@@ -1,0 +1,6 @@
+{
+  "name": "umu-launcher",
+  "url": "https://github.com/Open-Wine-Components/umu-launcher",
+  "policy": "reference for runtime launch outside Steam",
+  "command": "python3 tools/source_layout.py import umu-launcher /path/to/checkout <commit> vendor/umu-launcher"
+}

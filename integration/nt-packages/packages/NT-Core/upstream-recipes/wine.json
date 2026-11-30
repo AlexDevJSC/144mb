@@ -1,0 +1,6 @@
+{
+  "name": "wine",
+  "url": "https://github.com/wine-mirror/wine",
+  "policy": "distribute across NT domains; LGPL and per-file licenses; one coherent source build",
+  "command": "python3 tools/source_layout.py import wine /path/to/checkout <commit> vendor/wine"
+}

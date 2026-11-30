@@ -1,0 +1,6 @@
+{
+  "name": "bottles",
+  "url": "https://github.com/bottlesdevs/Bottles",
+  "policy": "study environment management; license review",
+  "command": "python3 tools/source_layout.py import bottles /path/to/checkout <commit> vendor/bottles"
+}

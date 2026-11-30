@@ -1,0 +1,55 @@
+python3 tools/build.py --test
+BUILD NT-Core pidfd
+BUILD NT-Core memfd
+BUILD NT-Core virtual_memory
+BUILD NT-Core futex
+BUILD NT-Core eventfd
+BUILD NT-Core timerfd
+BUILD NT-Core ntsync
+BUILD NT-Io epoll
+SKIP NT-Io io_uring missing liburing
+BUILD NT-FileSystem openat2
+BUILD NT-FileSystem ofd_locks
+BUILD NT-FileSystem inotify
+BUILD NT-FileSystem fanotify
+SKIP NT-FileSystem fuse3 missing fuse3
+BUILD NT-Security landlock
+SKIP NT-Security selinux missing libselinux
+SKIP NT-Security seccomp missing libseccomp
+BUILD NT-Security openssl
+BUILD NT-Registry sqlite
+BUILD NT-Core icu
+SKIP NT-Core libffi missing libffi
+SKIP NT-Core libunwind missing libunwind
+BUILD NT-Core userfaultfd
+BUILD NT-Network sockets
+BUILD NT-Network curl
+SKIP NT-Graphics vulkan missing vulkan
+SKIP NT-Graphics spirv_tools missing SPIRV-Tools
+SKIP NT-Desktop wayland missing wayland-client
+SKIP NT-Input sdl missing sdl2
+SKIP NT-Audio pipewire missing libpipewire-0.3
+SKIP NT-Audio faudio missing FAudio
+SKIP NT-Audio fluidsynth missing fluidsynth
+SKIP NT-Multimedia gstreamer missing gstreamer-1.0
+SKIP NT-Multimedia ffmpeg missing libavformat libavcodec libavutil
+SKIP NT-Desktop freetype missing freetype2
+SKIP NT-Desktop harfbuzz missing harfbuzz
+SKIP NT-Desktop fontconfig missing fontconfig
+SKIP NT-Devices libusb missing libusb-1.0
+SKIP NT-Devices cups missing cups
+PASS eventfd + epoll
+PASS memfd shared views, size seals, mmap/W^X
+PASS openat2 confinement + OFD locks
+PASS pidfd identity
+PASS futex mismatch and wake
+PASS timerfd + inotify
+SKIP ntsync: device unavailable
+SKIP Landlock unavailable
+PASS SQLite typed persistence and buffer sizing
+PASS OpenSSL SHA256
+PASS ICU UTF16->UTF8
+wine 7549dec8afc7fc0f6dba1b035dabecf9a10a48bc 8 files; submodules missing: 0
+Reassembled wine 7549dec8afc7fc0f6dba1b035dabecf9a10a48bc 8 files
+PASS source layout, exact reassembly, license file, symlink, executable mode, tamper rejection (synthetic git source)
+Compiled: 19 Missing: 20 Errors: 0
