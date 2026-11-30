@@ -795,6 +795,7 @@ static const struct runtime_export shell32_exports[] = {
 static const struct runtime_export ole32_exports[] = {
 #ifdef NT_HAVE_WIC
     EXPORT("CoCreateInstance", nt_CoCreateInstance),
+    EXPORT("CoGetClassObject", nt_CoGetClassObject),
 #endif
     EXPORT("CoTaskMemFree", crt_free),
     WIN_EXPORT(CoInitializeEx),

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Explicit, declarative NT application provisioning; never execute installers or shell."""
+"""Explicit, declarative NT application provisioning; explicit verified EXE installation; no shell or MSI engine."""
 import argparse
+from contextlib import contextmanager
+import hashlib
+import re
+import struct
+import tempfile
 import json
 import os
 import stat
@@ -11,14 +16,71 @@ import subprocess
 import sys
 
 
+MAX_INSTALLER=512*1024*1024
+
+
+@contextmanager
+def verified_installer(path,digest):
+    """Stage a private, content-verified AMD64 EXE. No shell, no DLL or MSI."""
+    if not re.fullmatch(r'[0-9a-f]{64}',digest): raise ValueError('expected lowercase SHA256')
+    if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.exe',path.name,re.ASCII|re.IGNORECASE) or '..' in path.name:
+        raise ValueError('installer basename must be a simple .exe')
+    with tempfile.TemporaryDirectory(prefix='ntnative-installer-') as tmp:
+        target=Path(tmp)/path.name
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC),'rb') as source:
+            info=os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 64<=info.st_size<=MAX_INSTALLER: raise ValueError('installer must be bounded regular file')
+            actual=hashlib.sha256(); total=0
+            with target.open('xb') as dest:
+                while chunk:=source.read(1024*1024):
+                    total+=len(chunk)
+                    if total>MAX_INSTALLER: raise ValueError('installer too large')
+                    actual.update(chunk); dest.write(chunk)
+                dest.flush(); os.fsync(dest.fileno())
+            if total!=info.st_size or actual.hexdigest()!=digest: raise ValueError('installer SHA256 or length mismatch')
+        target.chmod(0o400)
+        with target.open('rb') as stream:
+            dos=stream.read(64)
+            if len(dos)!=64 or dos[:2]!=b'MZ': raise ValueError('not a PE executable')
+            off=struct.unpack_from('<I',dos,60)[0]
+            if off<64 or off>total-26: raise ValueError('invalid PE offset')
+            stream.seek(off); coff=stream.read(26)
+            machine,sections=struct.unpack_from('<HH',coff,4)
+            opt,flags=struct.unpack_from('<HH',coff,20)
+            if (coff[:4]!=b'PE\0\0' or machine!=0x8664 or not 0<sections<=96 or opt<112 or
+                off+24+opt+40*sections>total or not flags&2 or flags&0x2000 or struct.unpack_from('<H',coff,24)[0]!=0x20b):
+                raise ValueError('expected AMD64 PE32+ executable (not DLL)')
+        yield target
+
+
+def installer_command(tool,cfg,target,arguments):
+    if len(arguments)>256 or any(type(a) is not str or '\0' in a or len(a)>32767 for a in arguments):
+        raise ValueError('invalid installer arguments')
+    command=[str(tool),'--app-id',cfg['app_id']]
+    if cfg.get('runtime'): command+=['--runtime',cfg['runtime']]
+    return command+['--',str(target),*arguments]
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); a=p.parse_args()
     try:
         helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
         env=runpy.run_path(str(helper))
         tool=env['tool']; deps=runpy.run_path(str(tool('ntnative-deps'))); env['offline'](deps)
         launch=runpy.run_path(str(tool('ntnative-open'))); cfg=launch['catalog_profile'](a.profile)
+        if a.action=='install-exe':
+            if not a.offline_confirm or not a.file or not a.sha256 or a.online or a.replace_registry:
+                raise ValueError('install-exe requires --file, --sha256, --offline-confirm; no online or registry replacement')
+            with env['idle_guard'](cfg['app_id']):
+                # Explicitly provision dependencies first if declared. Never
+                # execute network-acquired scripts or use Wine as a fallback.
+                launch['dependency_gate'](cfg,False); launch['registry_gate'](cfg,False)
+                with verified_installer(a.file,a.sha256) as target:
+                    cmd=installer_command(tool('ntnative-open'),cfg,target,a.argument)
+                    proc=subprocess.run(cmd,timeout=3600)
+                    return proc.returncode if proc.returncode>=0 else 128-proc.returncode
+        if a.file or a.sha256 or a.argument: raise ValueError('installer options require install-exe')
         if 'dependencies' not in cfg and 'registry_rules' not in cfg: raise ValueError('profile declares no provisioning steps')
         if a.action=='plan' and (a.online or a.replace_registry): raise ValueError('plan is read-only and offline')
         if a.action=='apply' and not a.offline_confirm: raise ValueError('apply requires --offline-confirm')

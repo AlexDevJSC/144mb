@@ -8,4 +8,7 @@
 int32_t NT_MS_ABI nt_CoCreateInstance(const void *class_id, void *outer, uint32_t context,
                                       const void *iid, void **object);
 
+int32_t NT_MS_ABI nt_CoGetClassObject(const void *class_id,uint32_t context,
+    const void *server,const void *iid,void **out);
+
 #endif

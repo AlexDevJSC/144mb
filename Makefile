@@ -1595,3 +1595,8 @@ check-nt-loader-ownership: $(BUILD_DIR)/loader-ownership-test $(BUILD_DIR)/guest
 	mkdir -p "$(BUILD_DIR)/loader-ownership"
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/msimg32.dll"
 	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership"
+
+.PHONY: check-nt-verified-installer
+check: check-nt-verified-installer
+check-nt-verified-installer: $(BUILD_DIR)/ntnative-provision
+	python3 -W error::ResourceWarning tests/nt_verified_installer_test.py "$(BUILD_DIR)/ntnative-provision"

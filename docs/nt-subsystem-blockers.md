@@ -60,3 +60,24 @@ with strict flags against stub declarations (syntax only, not runtime test).
 `make check-nt-registry-mutation`, `make check-pe-dll-graph`,
 `make -j2 check check-pe` in CI. Full local checkout unavailable (DNS),
 MinGW not installed. No claim of complete subsystem compatibility.
+
+## COM native class factory and explicit EXE installation
+
+The existing WIC native provider now exports CoGetClassObject and implements
+IUnknown/IClassFactory with refcount, CreateInstance and LockServer accounting.
+The existing WIC PE fixture now exercises actual class factory activation.
+Other CLSIDs, external COM activation/registration, RPC, apartment/marshalling
+remain unsupported. No external DLL is executed via unreviewed host callbacks.
+
+ntnative-provision install-exe ID --file setup.exe --sha256 HASH
+--offline-confirm [--argument=...] stages a single regular AMD64 PE32+ EXE
+up to 512 MiB in a private temporary directory, validates the SHA256 and
+header, verifies declared profile dependencies, then invokes ntnative-open
+with the same app ID and optional installed runtime pin. No shell, external
+grants, automatic downloads, MSI or fallback to Wine. Args literal, timeout
+one hour, returns launcher status. Only a single EXE (no sidecar files).
+Same-UID processes and untracked direct launches remain outside the
+cooperative offline lock contract. Successful exit is not proof of installation;
+requires runtime API coverage and explicit post-install testing.
+Two local Python tests pass (synthetic PE admission and argv, not actual
+installer execution). COM fixture and full build remain CI validation.

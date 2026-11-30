@@ -235,3 +235,5 @@ Solo perfiles ordinarios offline; no backing FS4 ni modificación de ACL. Polít
 ### Registro invitado y propiedad de módulos PE
 
 `make check-nt-registry-mutation`; creación/escritura/borrado/enumeración HKCU W, HKLM de solo lectura y rechazo de acceso remoto no implementado. `ntnative-registry convert-wine ~/.wine/user.reg --hive HKCU --key-prefix 'Software\Demo'` produce reglas TOML para revisión. `make check-nt-loader-ownership` comprueba que un módulo nativo no mezcla exportaciones de una DLL externa. [Alcance](docs/nt-subsystem-blockers.md).
+
+`ntnative-provision install-exe ID --file setup.exe --sha256 HASH --offline-confirm` executes an explicit verified AMD64 installer through the native runtime. No MSI engine or installation-success guarantee. `make check-nt-verified-installer`.
