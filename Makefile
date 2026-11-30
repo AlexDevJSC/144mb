@@ -1371,12 +1371,12 @@ check-pe-isolated: check-pe-preflight $(BUILD_DIR)/pe-isolated-run
 	    $(BUILD_DIR)/profile-fixture.exe $(BUILD_DIR)/folder-fixture.exe \
 	    $(BUILD_DIR)/child-parent-fixture.exe $(BUILD_DIR)/child-fixture.exe $(BUILD_DIR)/command-fixture.exe
 
-$(BUILD_DIR)/pe-isolated-run: src/tools/pe_isolated_run.c src/tools/guest_profile.c src/pe/image.c src/pe/dll_graph.c $(RUNTIME_OBJECTS) integration/nt-packages/packages/NT-Core/src/host_ioprio.c integration/nt-packages/include/nt_host_ioprio.h \
+$(BUILD_DIR)/pe-isolated-run: src/tools/pe_isolated_run.c src/tools/guest_profile.c src/pe/image.c src/pe/dll_graph.c $(RUNTIME_OBJECTS) integration/nt-packages/packages/NT-Core/src/host_ioprio.c integration/nt-packages/include/nt_host_ioprio.h integration/nt-packages/packages/NT-Core/src/host_session.c integration/nt-packages/include/nt_host_session.h \
     $(PE_IMAGE_HEADERS) src/tools/guest_profile.h src/runtime/compat.h src/runtime/desktop.h src/runtime/desktop_resources.h \
     src/runtime/user_folders.h src/runtime/winbase.h src/runtime/winfile.h src/runtime/sync.h \
     src/runtime/child_process.h src/runtime/dxcompiler_path.h src/pe/dll_graph.h include/ntnative/guest_thread.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(PE_INCLUDES) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
-	    -Iintegration/nt-packages/include src/tools/pe_isolated_run.c src/tools/guest_profile.c src/pe/image.c src/pe/dll_graph.c integration/nt-packages/packages/NT-Core/src/host_ioprio.c $(RUNTIME_OBJECTS) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+	    -Iintegration/nt-packages/include src/tools/pe_isolated_run.c src/tools/guest_profile.c src/pe/image.c src/pe/dll_graph.c integration/nt-packages/packages/NT-Core/src/host_ioprio.c integration/nt-packages/packages/NT-Core/src/host_session.c $(RUNTIME_OBJECTS) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
 
 $(BUILD_DIR)/nt-counter-import.exe: tests/pe/import_fixture.c include/ntnative/counter.h | $(BUILD_DIR)
@@ -1494,3 +1494,16 @@ check-host-ioprio: $(BUILD_DIR)/host-ioprio-test
 
 $(BUILD_DIR)/host-ioprio-test: tests/host_ioprio_test.c integration/nt-packages/packages/NT-Core/src/host_ioprio.c integration/nt-packages/include/nt_host_ioprio.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) -Iintegration/nt-packages/include tests/host_ioprio_test.c integration/nt-packages/packages/NT-Core/src/host_ioprio.c $(LDLIBS) -o "$@"
+
+# Test-only D-Bus ABI double; never installed. Real pidfd/fork lifetime tested.
+.PHONY: check-host-session
+check: check-host-session
+check-host-session: $(BUILD_DIR)/host-session-test $(BUILD_DIR)/host-session-fake/libsystemd.so.0
+	timeout 45s python3 tests/host_session_test.py "$(BUILD_DIR)/host-session-test" "$(BUILD_DIR)/host-session-fake"
+
+$(BUILD_DIR)/host-session-test: tests/host_session_test.c integration/nt-packages/packages/NT-Core/src/host_session.c integration/nt-packages/include/nt_host_session.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) -Iintegration/nt-packages/include tests/host_session_test.c integration/nt-packages/packages/NT-Core/src/host_session.c -ldl $(LDLIBS) -o "$@"
+
+$(BUILD_DIR)/host-session-fake/libsystemd.so.0: tests/host_session_fake_bus.c | $(BUILD_DIR)
+	mkdir -p "$(BUILD_DIR)/host-session-fake"
+	$(CC) $(CPPFLAGS) $(WARN_CFLAGS) $(CFLAGS) -fPIC -shared $(LDFLAGS) "$<" -o "$@"

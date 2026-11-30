@@ -53,4 +53,4 @@ La versión inicial del kit no había sido subida ni probado un EXE con el kit. 
 
 ## 24 — GameMode
 
-`NT_HOST_IO_PRIORITY=2` activa una prioridad de E/S best effort opcional en el lanzador host; se conserva una política explícita y no hay privilegios extra. `make check-host-ioprio` desde la raíz prueba el contrato. [Revisión y alcance](../../docs/upstream-24-gamemode.md).
+Estado: para pruebas. `NT_HOST_IO_PRIORITY=2`, `NT_HOST_PERFORMANCE=1` y `NT_HOST_INHIBIT_IDLE=1` habilitan hints host opcionales; se conserva una política explícita y no hay privilegios extra. `make check-host-ioprio check-host-session` desde la raíz prueba el contrato y el ciclo de vida con doble D-Bus. [Revisión y alcance](../../docs/upstream-24-gamemode.md).

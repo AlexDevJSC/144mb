@@ -164,5 +164,5 @@ la CI del repositorio y la aceptación física Fedora deben evaluarse por separa
 
 Opcional, solo para el lanzamiento: `NT_HOST_IO_PRIORITY=2 build/pe-isolated-run /ruta/programa.exe`.
 El valor es 0–7 (0 es la prioridad best effort mayor); ausente no cambia nada.
-No se necesita GameMode ni se cambia el planificador NT. `make check-host-ioprio`.
+Opcionalmente `NT_HOST_PERFORMANCE=1` solicita el perfil performance al servicio del host y `NT_HOST_INHIBIT_IDLE=1` solicita inhibición de pantalla de la sesión. Las cookies se liberan al terminar el lanzador, sin exponer D-Bus al PE. No se necesita GameMode ni se cambia el planificador NT. `make check-host-ioprio check-host-session`. Estado de la selección GameMode: para pruebas; servicios reales Fedora/KDE pendientes.
 [Contrato y límites](docs/upstream-24-gamemode.md).
