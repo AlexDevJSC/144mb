@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "graphics_linux.h"
 #include "sync.h"
+#include "host_profile_policy.h"
+#include <stdlib.h>
 
 #include <vkd3d_utils.h>
 
@@ -62,13 +64,18 @@ LUID nt_vulkan_adapter_luid(uint32_t index)
 
 static uint32_t default_adapter(const struct nt_vulkan_adapters *adapters)
 {
+    const char *preference = getenv("NT_HOST_GPU_PREFERENCE");
+    if (!nt_host_gpu_valid(preference))
+        return UINT32_MAX;
+    const bool automatic = preference == NULL || strcmp(preference, "auto") == 0;
     for (uint32_t i = 0; i < adapters->count; ++i) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(adapters->devices[i], &props);
-        if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)
+        const bool cpu = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        if ((automatic && !cpu) || (!automatic && nt_host_gpu_match(preference, props.vendorID, cpu) == 1))
             return i;
     }
-    return 0;
+    return automatic ? 0 : UINT32_MAX;
 }
 
 int32_t NT_MS_ABI nt_D3D12CreateDevice(void *adapter, uint32_t minimum_level,
@@ -100,6 +107,10 @@ int32_t NT_MS_ABI nt_D3D12CreateDevice(void *adapter, uint32_t minimum_level,
             return NT_DXGI_ERROR_UNSUPPORTED;
         }
         uint32_t index = default_adapter(&available);
+        if (index >= available.count) {
+            nt_vulkan_adapters_close(&available);
+            return NT_DXGI_ERROR_UNSUPPORTED;
+        }
         info.instance = available.instance;
         info.vk_physical_device = available.devices[index];
         info.adapter_luid = nt_vulkan_adapter_luid(index);

@@ -136,3 +136,7 @@ inerte Linux, no PE ejecutado. Se corrige además el retorno ignorado de read()
 en tests/host_session_test.c que bloqueaba CI #224 bajo -Werror; GCC con
 -D_FORTIFY_SOURCE=2 -O2 -Wall -Wextra -Wpedantic -Werror compila y prueba básica
 PASS. CI completa y KDE físico pendientes; no se cambia porcentaje Core4.
+
+## Tercera fase
+
+Los siete bloqueos se abordan con implementaciones limitadas y pruebas adicionales en [Mantenimiento y aprovisionamiento](nt-environment-provisioning.md). Sigue **implementación parcial**: snapshots FS4, conversión Wine completa, API de escritura del registro, MSI/COM, proveedores gráficos y overrides completos siguen pendientes.

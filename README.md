@@ -218,3 +218,16 @@ ntnative-profile desktop demo --track --install --icon applications-games
 ```
 
 Seguimiento opt-in de duración del lanzador, cola por ID, parada por pidfd y journal local. Configuraciones versionadas, sin cambios a datos FS4. [Alcance y límites](docs/upstream-21-bottles.md). GUI física pendiente.
+
+### Mantenimiento y aprovisionamiento de perfiles
+
+```sh
+ntnative-environment backup demo snapshot-1 --offline-confirm
+ntnative-environment restore-new snapshot-1 demo-restored --offline-confirm
+ntnative-registry apply --app-id demo --rules registry.toml --offline-confirm
+ntnative-provision plan demo
+ntnative-provision apply demo --offline-confirm
+make check-nt-environment check-host-profile-policy
+```
+
+Solo perfiles ordinarios offline; no backing FS4 ni modificación de ACL. Política GPU D3D12 y DLL native-only opcionales. [Contrato y límites](docs/nt-environment-provisioning.md).

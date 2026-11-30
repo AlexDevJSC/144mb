@@ -1450,7 +1450,7 @@ check-stage4-quantum: $(BUILD_DIR)/stage4-quantum-host
 benchmark: $(BUILD_DIR)/counter-bench
 	$(BUILD_DIR)/counter-bench
 
-install: $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
+install: $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-registry $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
 	install -D -m 0755 "$(BUILD_DIR)/nt-native-probe" "$(DESTDIR)$(BINDIR)/nt-native-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-isolated-run" "$(DESTDIR)$(BINDIR)/pe-isolated-run"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-open" "$(DESTDIR)$(BINDIR)/ntnative-open"
@@ -1458,6 +1458,9 @@ install: $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library $(BUILD_DIR
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-profile" "$(DESTDIR)$(BINDIR)/ntnative-profile"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-session" "$(DESTDIR)$(BINDIR)/ntnative-session"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-library" "$(DESTDIR)$(BINDIR)/ntnative-library"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-environment" "$(DESTDIR)$(BINDIR)/ntnative-environment"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-registry" "$(DESTDIR)$(BINDIR)/ntnative-registry"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-provision" "$(DESTDIR)$(BINDIR)/ntnative-provision"
 	install -D -m 0755 "$(BUILD_DIR)/nt-vulkan-probe" "$(DESTDIR)$(BINDIR)/nt-vulkan-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-import-audit" "$(DESTDIR)$(BINDIR)/pe-import-audit"
 	install -D -m 0755 "$(BUILD_DIR)/nt-dos83-mediator" "$(DESTDIR)$(BINDIR)/nt-dos83-mediator"
@@ -1553,3 +1556,26 @@ $(BUILD_DIR)/ntnative-library: integration/nt-packages/packages/NT-Application/i
 	install -m 0755 "$<" "$@"
 check-nt-bottles-lifecycle: $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open
 	python3 -W error::ResourceWarning tests/nt_bottles_lifecycle_test.py "$(BUILD_DIR)"
+
+# NT-Application provisioning and limited offline environment maintenance.
+.PHONY: check-nt-environment check-host-profile-policy check-nt-dll-native-only
+all: $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-registry $(BUILD_DIR)/ntnative-provision
+check: check-nt-environment check-host-profile-policy
+$(BUILD_DIR)/ntnative-environment: integration/nt-packages/packages/NT-Application/integration/ntnative-environment | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+$(BUILD_DIR)/ntnative-registry: integration/nt-packages/packages/NT-Application/integration/ntnative-registry | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+$(BUILD_DIR)/ntnative-provision: integration/nt-packages/packages/NT-Application/integration/ntnative-provision | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+check-nt-environment: $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-registry $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/nt-registry-provision-probe
+	python3 -W error::ResourceWarning tests/nt_environment_test.py "$(BUILD_DIR)" "--probe=$(BUILD_DIR)/nt-registry-provision-probe"
+$(BUILD_DIR)/nt-registry-provision-probe: tests/nt_registry_provision_probe.c $(RUNTIME_OBJECTS) src/runtime/registry.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+$(BUILD_DIR)/host-profile-policy-test: tests/host_profile_policy_test.c src/runtime/host_profile_policy.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" -o "$@"
+check-host-profile-policy: $(BUILD_DIR)/host-profile-policy-test
+	"$(BUILD_DIR)/host-profile-policy-test"
+$(BUILD_DIR)/runtime-d3d12_linux.o $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/pe-async-supervisor-host $(BUILD_DIR)/pe-isolated-run: src/runtime/host_profile_policy.h
+check-pe-dll-graph: check-nt-dll-native-only
+check-nt-dll-native-only: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-loader-static.exe $(BUILD_DIR)/guest_companion.dll
+	@status=0; SDL_VIDEODRIVER=offscreen NT_HOST_DLL_NATIVE_ONLY=guest_companion.dll "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/guest-loader-static.exe" || status=$$?; test $$status -eq 3

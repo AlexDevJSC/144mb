@@ -52,7 +52,7 @@ incomplete and must not be represented as general Windows compatibility.
 
 %files
 %license LICENSE
-%doc README.md docs/architecture.md docs/validation.md docs/isolated-loader.md docs/vulkan-d3d12.md docs/squadron-compatibility.md docs/kernel-user.md docs/upstream-23-umu-launcher.md docs/upstream-22-winetricks.md docs/upstream-21-bottles.md
+%doc README.md docs/architecture.md docs/validation.md docs/isolated-loader.md docs/vulkan-d3d12.md docs/squadron-compatibility.md docs/kernel-user.md docs/upstream-23-umu-launcher.md docs/upstream-22-winetricks.md docs/upstream-21-bottles.md docs/nt-environment-provisioning.md
 %{_bindir}/nt-native-probe
 %{_bindir}/pe-isolated-run
 %{_bindir}/ntnative-open
@@ -60,6 +60,9 @@ incomplete and must not be represented as general Windows compatibility.
 %{_bindir}/ntnative-profile
 %{_bindir}/ntnative-session
 %{_bindir}/ntnative-library
+%{_bindir}/ntnative-environment
+%{_bindir}/ntnative-registry
+%{_bindir}/ntnative-provision
 %{_bindir}/nt-vulkan-probe
 %{_bindir}/pe-import-audit
 %{_bindir}/nt-dos83-mediator

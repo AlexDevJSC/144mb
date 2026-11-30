@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Explicit, declarative NT application provisioning; never execute installers or shell."""
+import argparse
+import json
+import os
+import stat
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); a=p.parse_args()
+    try:
+        helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
+        if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
+        env=runpy.run_path(str(helper))
+        tool=env['tool']; deps=runpy.run_path(str(tool('ntnative-deps'))); env['offline'](deps)
+        launch=runpy.run_path(str(tool('ntnative-open'))); cfg=launch['catalog_profile'](a.profile)
+        if 'dependencies' not in cfg and 'registry_rules' not in cfg: raise ValueError('profile declares no provisioning steps')
+        if a.action=='plan' and (a.online or a.replace_registry): raise ValueError('plan is read-only and offline')
+        if a.action=='apply' and not a.offline_confirm: raise ValueError('apply requires --offline-confirm')
+        # Prevalidate both contracts before writing; individual stages remain separate.
+        plan={'dependencies':launch['dependency_gate'](cfg,True),'registry':launch['registry_gate'](cfg,True)}
+        if a.action=='plan': print(json.dumps(plan)); return 0
+        if plan['registry'] and not a.replace_registry and any(x['status']=='different' for x in plan['registry']): raise ValueError('registry changes require --replace-registry')
+        if 'dependencies' in cfg:
+            with env['idle_guard'](cfg['app_id']):
+                path=cfg['dependencies']; deps['install'](deps['manifest'](path),path,cfg['app_id'],a.online)
+        if 'registry_rules' in cfg:
+            cmd=[str(tool('ntnative-registry')),'apply','--app-id',cfg['app_id'],'--rules',str(cfg['registry_rules']),'--offline-confirm']
+            if a.replace_registry: cmd.append('--replace')
+            result=subprocess.run(cmd,capture_output=True,text=True,timeout=60)
+            if result.returncode: raise ValueError('registry stage failed; prior dependency files may remain: '+result.stderr.strip()[:500])
+        print(json.dumps({'dependencies':launch['dependency_gate'](cfg,False),'registry':launch['registry_gate'](cfg,False)})); return 0
+    except (OSError,ValueError,TypeError,subprocess.SubprocessError) as e:
+        print('ntnative-provision: '+str(e),file=sys.stderr); return 2
+
+
+if __name__=='__main__': sys.exit(main())
