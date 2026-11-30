@@ -23,6 +23,9 @@ class Installer(unittest.TestCase):
             self.assertFalse(p.exists())
             with self.assertRaises(ValueError):
                 with API['verified_installer'](source,'0'*64): pass
+    def test_locked_profile_cannot_silently_drop_policy(self):
+        with self.assertRaises(ValueError):
+            API['installer_command']('/trusted/ntnative-open',{'app_id':'demo','provider_lock':'1:fixture'},pathlib.Path('/tmp/setup.exe'),[])
     def test_reject_dll_x86_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             source=pathlib.Path(tmp)/'setup.exe'
