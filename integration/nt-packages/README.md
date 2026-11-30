@@ -66,3 +66,7 @@ Motor de recetas para pruebas; integración Winetricks parcial. `ntnative-deps` 
 ## 21 — Bottles
 
 Implementación parcial. `ntnative-profile` gestiona el catálogo existente: plantillas, importación/exportación, clonación de configuración, historial SHA256 y restauración, diagnóstico y entrada Desktop Entry. No copia estado, C: ni backing FS4. `make check-nt-profiles`. [Contrato y pendientes](../../docs/upstream-21-bottles.md).
+
+### 21 — Segunda fase
+
+`ntnative-session run/stop/history/stats/status ID`, `ntnative-library list/health/analyze/gui`, `ntnative-profile checkpoint/labels/restore-label/diff/bulk-template` y acceso directo con `--icon --install --track`. KDialog opcional de Fedora. `make check-nt-bottles-lifecycle`. No copia datos FS4; integración aún parcial, ver límites y validación en el documento de Bottles.

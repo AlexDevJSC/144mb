@@ -27,6 +27,8 @@ int main(int argc, char **argv)
     assert(fcntl(200, F_GETFD) >= 0); close(200);
     if (argc == 4 && !strcmp(argv[3], "exec")) { execl("/bin/cat", "cat", (char *)NULL); return 1; }
     /* Keep owner alive until tester closes stdin or kills this process. */
-    char c; (void)read(STDIN_FILENO, &c, 1);
+    char c; ssize_t got;
+    do { got = read(STDIN_FILENO, &c, 1); } while (got < 0 && errno == EINTR);
+    if (got < 0) return 1;
     return 0;
 }

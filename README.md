@@ -202,3 +202,19 @@ ntnative-open --profile demo
 ```
 
 Importación/exportación, historial y restauración de configuración, sin copiar datos ni permisos. Estado parcial: snapshots de datos, GUI y otras capacidades pendientes. [Contrato y límites](docs/upstream-21-bottles.md).
+
+### Biblioteca, sesiones y versionado (Bottles, segunda fase)
+
+```sh
+make check-nt-bottles-lifecycle
+ntnative-session run demo --queue-timeout 60
+ntnative-session stats demo
+ntnative-library list
+ntnative-library health
+ntnative-library analyze /ruta/app.exe
+ntnative-library gui # requiere kdialog opcional
+ntnative-profile checkpoint demo stable
+ntnative-profile desktop demo --track --install --icon applications-games
+```
+
+Seguimiento opt-in de duración del lanzador, cola por ID, parada por pidfd y journal local. Configuraciones versionadas, sin cambios a datos FS4. [Alcance y límites](docs/upstream-21-bottles.md). GUI física pendiente.
