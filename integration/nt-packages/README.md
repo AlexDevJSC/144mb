@@ -11,7 +11,7 @@ bash packaging/fedora/dependencies.sh  # muestra propuesta de paquetes, no insta
 # bash packaging/fedora/dependencies.sh --install  # instalación explícita y con sudo
 ```
 
-`build/libntintegration.so` y `build/libnt_*.a` contienen únicamente adaptadores compilados. `build/ntintegration-features.h` indica qué símbolos existen; `build/build-report.json` enumera SKIP y errores. La cabecera `include/ntintegration.h` expone interfaces host C, NO funciones con ABI Microsoft x64. No enlazar dos motores de objetos/seguridad/registro para un mismo proceso. Los adaptadores no están conectados a las exportaciones PE de 144mb. No llamar desde código no confiable sin pasar por el supervisor y validar argumentos. `make check` prueba un subconjunto, no todas las funciones. `make strict` comprueba disponibilidad/compilación, no acredita paridad Windows.
+`build/libntintegration.so` y `build/libnt_*.a` contienen únicamente adaptadores compilados. `build/ntintegration-features.h` indica qué símbolos existen; `build/build-report.json` enumera SKIP y errores. La cabecera `include/ntintegration.h` expone interfaces host C, NO funciones con ABI Microsoft x64. No enlazar dos motores de objetos/seguridad/registro para un mismo proceso. Los adaptadores no están conectados a las exportaciones PE de 144mb. La política host I/O de NT-Core sí se conecta al lanzador Linux (no al ABI PE). No llamar desde código no confiable sin pasar por el supervisor y validar argumentos. `make check` prueba un subconjunto, no todas las funciones. `make strict` comprueba disponibilidad/compilación, no acredita paridad Windows.
 
 ## Paquetes y fuentes upstream
 
@@ -49,4 +49,8 @@ Copia a un subdirectorio nuevo sin modificar el Makefile original ni sustituir c
 6. Integrar audio/entrada/COM/red/registro según contratos y dependencias del cliente objetivo.
 7. Aceptación KDE/Wayland/SELinux/Bubblewrap y compatibilidad real de aplicaciones. WoW Forever requiere inspección del cliente real antes de establecer prioridades de DLL/arquitectura.
 
-No se ha hecho commit/push al repositorio, ni se ha probado la ejecución de un EXE con el kit. Las pruebas de layout usan un repositorio git sintético. Se conservan las licencias upstream (Wine LGPL y excepciones, ReactOS mixto GPL/LGPL y otras, DXVK Zlib, demás según fuentes). La licencia MIT solo cubre los archivos originales del kit.
+La versión inicial del kit no había sido subida ni probado un EXE con el kit. Las pruebas de layout usan un repositorio git sintético. Se conservan las licencias upstream (Wine LGPL y excepciones, ReactOS mixto GPL/LGPL y otras, DXVK Zlib, demás según fuentes). La licencia MIT solo cubre los archivos originales del kit.
+
+## 24 — GameMode
+
+`NT_HOST_IO_PRIORITY=2` activa una prioridad de E/S best effort opcional en el lanzador host; se conserva una política explícita y no hay privilegios extra. `make check-host-ioprio` desde la raíz prueba el contrato. [Revisión y alcance](../../docs/upstream-24-gamemode.md).

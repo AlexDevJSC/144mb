@@ -82,7 +82,10 @@
   "gamemode": {
     "package": "NT-Core",
     "url": "https://github.com/FeralInteractive/gamemode",
-    "policy": "optional resource management; no automatic privileges"
+    "policy": "Reviewed: original NT-Core best-effort I/O pre-exec adapter; no GameMode daemon, no privilege escalation; global power/scheduler changes deferred.",
+    "reviewed_revision": "a74b8106a2236d1f2696aa44c93bc4c8ef13b42e",
+    "review": "docs/upstream-24-gamemode.md",
+    "status": "selected host feature implemented; full upstream not imported"
   },
   "wine-staging": {
     "package": "NT-Research",

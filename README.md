@@ -159,3 +159,10 @@ make check-nt-packages-strict  # falla si falta un adaptador o dependencia
 La integración no descarga ni instala dependencias automáticamente. Los informes
 incluidos en `integration/nt-packages/validation/` son evidencia histórica local;
 la CI del repositorio y la aceptación física Fedora deben evaluarse por separado.
+
+### Perfil host de E/S (NT-Core, revisión 24/GameMode)
+
+Opcional, solo para el lanzamiento: `NT_HOST_IO_PRIORITY=2 build/pe-isolated-run /ruta/programa.exe`.
+El valor es 0–7 (0 es la prioridad best effort mayor); ausente no cambia nada.
+No se necesita GameMode ni se cambia el planificador NT. `make check-host-ioprio`.
+[Contrato y límites](docs/upstream-24-gamemode.md).

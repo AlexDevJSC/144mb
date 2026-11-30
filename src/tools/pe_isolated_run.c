@@ -15,6 +15,7 @@
 #include "dxcompiler_path.h"
 #include "child_process.h"
 #include "thread_broker_ipc.h"
+#include "nt_host_ioprio.h"
 #include "ntnative/guest_boundary_runtime.h"
 
 #include <dirent.h>
@@ -577,6 +578,11 @@ static bool append_guest_argument(char **end, const char *limit, const char *val
 static int run_isolated(const char *path, const char *const folders[NT_USER_FOLDER_COUNT],
                         int argument_count, char **arguments)
 {
+    int host_io_level;
+    if (nt_host_io_parse(getenv("NT_HOST_IO_PRIORITY"), &host_io_level) < 0) {
+        fputs("NT_HOST_IO_PRIORITY must be an ASCII digit 0..7 (or unset)\n", stderr);
+        return 2;
+    }
     char absolute[PATH_MAX], runner[PATH_MAX], socket_path[PATH_MAX];
     if (realpath(path, absolute) == NULL) {
         perror("Cannot resolve executable paths");
@@ -813,6 +819,12 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     ADD("--"); ADD("/runner"); ADD("--worker"); ADD(inside); ADD(command);
     args[n] = NULL;
 #undef ADD
+    /* Trusted pre-exec resource hint; never exported to the guest. */
+    const int io_result = nt_host_io_apply(host_io_level);
+    if (io_result == NT_HOST_IO_ERROR)
+        fprintf(stderr, "NT host I/O priority not verified: %s\n", strerror(errno));
+    else if (io_result == NT_HOST_IO_PRESERVED)
+        fputs("NT host I/O priority: existing policy preserved\n", stderr);
     execv("/usr/bin/bwrap", args);
     const int error = errno;
     close(profile);

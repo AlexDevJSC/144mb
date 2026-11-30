@@ -349,5 +349,14 @@
     "pkg_config": "cups",
     "description": "Enumera destinos impresión; no spooler Win32 completo.",
     "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "host_ioprio",
+    "path": "packages/NT-Core/src/host_ioprio.c",
+    "header": "int nt_host_io_parse(const char *value, int *level);\nint nt_host_io_apply(int level);",
+    "pkg_config": null,
+    "description": "GameMode-inspired host-only pre-exec best effort I/O; no guest PID, explicit priority preserved. Contract in include/nt_host_ioprio.h.",
+    "test": null
   }
 ]
