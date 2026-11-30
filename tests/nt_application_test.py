@@ -13,7 +13,7 @@ import unittest
 SOURCE = Path(sys.argv.pop(1)).resolve()
 RUNNER = '''#!/usr/bin/env python3
 import json, os, sys
-print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY")}))
+print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY"),"provider_lock":os.getenv("NT_HOST_PROVIDER_LOCK")}))
 sys.exit(37)
 '''
 
@@ -88,6 +88,18 @@ class Launch(unittest.TestCase):
             self.run_launcher("--plan", "--config", self.config(extra), expect=2)
         self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_DLL_EXTERNAL_ALLOW="../bad.dll"), expect=2)
         self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_DLL_EXTERNAL_ALLOW="", NT_FS_SERVICE="1"), expect=2)
+
+    def test_provider_lock(self):
+        lock = "1:fixture:" + "a"*40 + ":guest_companion.dll=" + "b"*64
+        cfg = self.config('provider_lock = "' + lock + '"\n')
+        p = json.loads(self.run_launcher("--plan", "--config", cfg).stdout)
+        self.assertEqual(p["provider_lock"], lock)
+        r = json.loads(self.run_launcher("--config", cfg, expect=37).stdout)
+        self.assertEqual(r["provider_lock"], lock)
+        for bad in ("", lock.replace("1:", "2:", 1), lock + ",", lock.replace("guest_", "../"), lock + ",guest_companion.dll=" + "b"*64):
+            self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_PROVIDER_LOCK=bad), expect=2)
+        self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_PROVIDER_LOCK=lock, NT_FS_SERVICE="1"), expect=2)
+        self.run_launcher("--plan", "--config", self.config('provider_lock = "' + lock + '"\nruntime = "' + "a"*40 + '"\n'), expect=2)
 
     def test_explicit_grants(self):
         r = json.loads(self.run_launcher("--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", self.exe, expect=37).stdout)
