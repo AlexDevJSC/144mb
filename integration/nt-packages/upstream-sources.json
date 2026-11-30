@@ -82,7 +82,10 @@
   "gamemode": {
     "package": "NT-Core",
     "url": "https://github.com/FeralInteractive/gamemode",
-    "policy": "optional resource management; no automatic privileges"
+    "policy": "Integración de capacidades seleccionadas: I/O local, Core4 para prioridad/afinidad, leases PowerProfiles y ScreenSaver con guardian pidfd. Sin daemon GameMode, sysfs, privilegios ni scripts arbitrarios.",
+    "reviewed_revision": "a74b8106a2236d1f2696aa44c93bc4c8ef13b42e",
+    "review": "docs/upstream-24-gamemode.md",
+    "status": "para pruebas"
   },
   "wine-staging": {
     "package": "NT-Research",
