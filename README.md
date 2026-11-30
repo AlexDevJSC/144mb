@@ -177,3 +177,15 @@ build/ntnative-open --list-runtimes
 ```
 
 Sin `--app-id` conserva el perfil histórico. Con perfil, usa estado y configuración privados por aplicación. El catálogo local y las revisiones instaladas se seleccionan explícitamente sin descargas ni scripts remotos. Las sesiones supervisadas FS4 no admiten override de perfil o revisión. [Contrato, ejemplos y límites](docs/upstream-23-umu-launcher.md). Estado: para pruebas.
+
+### Gestión de dependencias (NT-Application, revisión 22/Winetricks)
+
+```sh
+make check-nt-dependencies
+ntnative-deps audit programa.exe --manifest deps.toml
+ntnative-deps plan --app-id demo --manifest deps.toml
+ntnative-deps install --app-id demo --manifest deps.toml
+ntnative-open --app-id demo --deps deps.toml programa.exe
+```
+
+Manifiestos TOML de confianza, SHA256, caché offline, ZIP/CAB, publicación sin sobrescritura y verificación previa al arranque. No ejecutar como root o sobre almacenamiento FS4 mediado; no se ejecutan instaladores automáticamente. El motor está para pruebas; Winetricks sigue parcial por catálogo productivo y contratos pendientes. [Contrato y límites](docs/upstream-22-winetricks.md).

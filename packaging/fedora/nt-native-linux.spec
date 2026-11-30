@@ -9,6 +9,7 @@ Requires:       bubblewrap
 Requires:       fuse3
 Requires:       python3
 Requires:       fluidsynth-libs
+Requires:       libarchive
 
 BuildRequires:  binutils
 BuildRequires:  gcc
@@ -25,6 +26,8 @@ BuildRequires:  pkgconfig(libvkd3d)
 BuildRequires:  pkgconfig(libvkd3d-utils)
 BuildRequires:  pkgconfig(vulkan)
 BuildRequires:  fluidsynth-libs
+BuildRequires:  libarchive
+BuildRequires:  openssl
 BuildRequires:  dejavu-sans-fonts
 BuildRequires:  mingw64-gcc
 BuildRequires:  mingw64-binutils
@@ -49,10 +52,11 @@ incomplete and must not be represented as general Windows compatibility.
 
 %files
 %license LICENSE
-%doc README.md docs/architecture.md docs/validation.md docs/isolated-loader.md docs/vulkan-d3d12.md docs/squadron-compatibility.md docs/kernel-user.md docs/upstream-23-umu-launcher.md
+%doc README.md docs/architecture.md docs/validation.md docs/isolated-loader.md docs/vulkan-d3d12.md docs/squadron-compatibility.md docs/kernel-user.md docs/upstream-23-umu-launcher.md docs/upstream-22-winetricks.md
 %{_bindir}/nt-native-probe
 %{_bindir}/pe-isolated-run
 %{_bindir}/ntnative-open
+%{_bindir}/ntnative-deps
 %{_bindir}/nt-vulkan-probe
 %{_bindir}/pe-import-audit
 %{_bindir}/nt-dos83-mediator

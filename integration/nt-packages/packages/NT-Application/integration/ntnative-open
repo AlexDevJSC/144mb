@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
-KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority"}
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies"}
 MAX_CONFIG = 65536
 
 
@@ -79,6 +80,8 @@ def read_config(path):
             fail(f"{key} must be a boolean")
     if "io_priority" in cfg and (type(cfg["io_priority"]) is not int or not 0 <= cfg["io_priority"] <= 7):
         fail("io_priority must be an integer 0..7")
+    if "dependencies" in cfg:
+        cfg["dependencies"] = absolute(cfg["dependencies"], path.parent)
     cfg["exe"] = absolute(cfg["exe"], path.parent)
     cfg["args"] = args
     return cfg
@@ -223,6 +226,24 @@ def build_plan(cfg, env, create, grants=()):
     return command, env
 
 
+def dependency_gate(cfg, plan):
+    if "dependencies" not in cfg:
+        return None
+    if not cfg.get("app_id"):
+        fail("dependencies require an explicit app_id")
+    tool = Path(__file__).resolve().with_name("ntnative-deps")
+    info = tool.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022 or not os.access(tool, os.X_OK):
+        fail("trusted NT dependency manager unavailable")
+    cmd = [str(tool), "plan" if plan else "verify", "--app-id", cfg["app_id"], "--manifest", str(cfg["dependencies"])]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        # Never acquire or install dependencies during a launch.
+        fail("dependency verification failed; run ntnative-deps plan/install explicitly" +
+             (": " + result.stderr.strip()[:500] if result.stderr else ""))
+    return json.loads(result.stdout)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", type=Path)
@@ -232,6 +253,7 @@ def main(argv=None):
     p.add_argument("--list-profiles", action="store_true")
     p.add_argument("--app-id", type=app_id)
     p.add_argument("--runtime", type=revision)
+    p.add_argument("--deps", type=Path, help="verify an explicit dependency manifest before launch")
     p.add_argument("--plan", action="store_true", help="resolve offline; do not create profiles or execute")
     p.add_argument("--list-runtimes", action="store_true")
     for flag in ("share", "drive", "unc"):
@@ -245,12 +267,12 @@ def main(argv=None):
                   for mapping in getattr(a, flag) for v in ("--" + flag, string(mapping, "mapping"))]
         selectors = sum(bool(x) for x in (a.config, a.profile, a.store or a.store_id))
         if a.list_runtimes or a.list_profiles:
-            if selectors or a.exe or a.app_id or a.runtime or a.plan or grants or (a.list_runtimes and a.list_profiles):
+            if selectors or a.exe or a.app_id or a.runtime or a.deps or a.plan or grants or (a.list_runtimes and a.list_profiles):
                 fail("listing commands are standalone")
             (list_versions if a.list_runtimes else list_profiles)()
             return 0
         if selectors:
-            if selectors != 1 or a.exe or a.app_id or a.runtime or a.args:
+            if selectors != 1 or a.exe or a.app_id or a.runtime or a.deps or a.args:
                 fail("select exactly one profile source, without direct launch options")
             if a.config:
                 cfg = read_config(a.config.resolve(strict=True))
@@ -268,6 +290,9 @@ def main(argv=None):
                 cfg["app_id"] = a.app_id
             if a.runtime:
                 cfg["runtime"] = a.runtime
+            if a.deps:
+                cfg["dependencies"] = a.deps.absolute()
+        dependencies = dependency_gate(cfg, a.plan)
         cmd, env = build_plan(cfg, os.environ, not a.plan, grants)
         if a.plan:
             # Never log guest arguments by default (may contain tokens).
@@ -275,10 +300,10 @@ def main(argv=None):
                               "explicit_grants": len(grants) // 2,
                               "app_id": cfg.get("app_id"), "store": cfg.get("store"),
                               "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
-                              "offline": True}, ensure_ascii=False))
+                              "offline": True, "dependencies": dependencies}, ensure_ascii=False))
             return 0
         os.execve(cmd[0], cmd, env)
-    except (OSError, ValueError, UnicodeError) as e:
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:
         print(f"ntnative-open: {e}", file=sys.stderr)
         return 2
 
