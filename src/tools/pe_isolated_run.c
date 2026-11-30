@@ -18,6 +18,7 @@
 #include "nt_host_ioprio.h"
 #include "nt_host_session.h"
 #include "host_profile_policy.h"
+#include "provider_lock.h"
 #include "ntnative/guest_boundary_runtime.h"
 
 #include <dirent.h>
@@ -593,8 +594,11 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     const char *gpu_preference = getenv("NT_HOST_GPU_PREFERENCE");
     const char *dll_native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
     const char *dll_external_allow = getenv("NT_HOST_DLL_EXTERNAL_ALLOW");
+    const char *provider_lock = getenv("NT_HOST_PROVIDER_LOCK");
+    struct nt_provider_lock parsed_lock;
     if (!nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only) ||
-        !nt_host_dll_list_valid(dll_external_allow)) {
+        !nt_host_dll_list_valid(dll_external_allow) ||
+        !nt_provider_lock_parse(&parsed_lock, provider_lock)) {
         fputs("Invalid NT host graphics or DLL policy\n", stderr);
         return 2;
     }
@@ -641,6 +645,10 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     const char *storage_socket = getenv("NT_FS4_PE_SERVICE_SOCKET");
     const char *storage_uid = getenv("NT_FS4_PE_SERVICE_UID");
     const bool service_pe = storage_socket && *storage_socket;
+    if (provider_lock && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
+        fputs("Provider lock requires ordinary unsupervised PE launch\n", stderr);
+        return 2;
+    }
     if (service_pe) {
         struct stat info;
         char *end_uid = NULL;
@@ -715,6 +723,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     if (gpu_preference != NULL) { ADD("--setenv"); ADD("NT_HOST_GPU_PREFERENCE"); ADD(gpu_preference); }
     if (dll_native_only != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_NATIVE_ONLY"); ADD(dll_native_only); }
     if (dll_external_allow != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_EXTERNAL_ALLOW"); ADD(dll_external_allow); }
+    if (provider_lock != NULL) { ADD("--setenv"); ADD("NT_HOST_PROVIDER_LOCK"); ADD(provider_lock); }
     ADD("--setenv"); ADD("HOME"); ADD("/game");
     ADD("--setenv"); ADD("USERPROFILE"); ADD(NT_GUEST_USER_PROFILE);
     ADD("--setenv"); ADD("APPDATA"); ADD(NT_GUEST_USER_PROFILE "\\AppData\\Roaming");
