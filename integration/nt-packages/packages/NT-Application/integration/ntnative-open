@@ -13,7 +13,7 @@ import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
-KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow"}
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow", "provider_lock"}
 MAX_CONFIG = 65536
 
 
@@ -93,7 +93,9 @@ def parse_config(obj, base):
             modules = cfg[key]
             if type(modules) is not list or len(modules) > 16 or any(type(m) is not str or not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", m, re.ASCII) or ".." in m for m in modules) or len(set(modules)) != len(modules):
                 fail(key + " requires up to 16 unique lowercase DLL basenames")
-    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules")):
+    if "provider_lock" in cfg:
+        validate_provider_lock(cfg["provider_lock"])
+    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules", "provider_lock")):
         fail("new profile policy requires the current native runtime")
     cfg["exe"] = absolute(cfg["exe"], base)
     cfg["args"] = args
@@ -216,6 +218,23 @@ def list_versions():
                 print(p.name)
 
 
+def validate_provider_lock(raw):
+    if type(raw) is not str or len(raw) > 3200:
+        fail("invalid provider lock")
+    fields = raw.split(":", 3)
+    if len(fields) != 4 or fields[0] != "1" or not re.fullmatch(r"[a-z0-9_-]{1,64}", fields[1], re.ASCII) or not SHA.fullmatch(fields[2]):
+        fail("invalid provider lock version, id or revision")
+    entries = fields[3].split(",")
+    names = set()
+    if not 1 <= len(entries) <= 16:
+        fail("invalid provider lock module count")
+    for entry in entries:
+        name, sep, digest = entry.partition("=")
+        if not sep or not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", name, re.ASCII) or ".." in name or name in names or not re.fullmatch(r"[0-9a-f]{64}", digest, re.ASCII):
+            fail("invalid provider lock module or digest")
+        names.add(name)
+
+
 def build_plan(cfg, env, create, grants=()):
     exe = Path(cfg["exe"]).resolve(strict=True)
     if not exe.is_file():
@@ -247,6 +266,12 @@ def build_plan(cfg, env, create, grants=()):
             fail("invalid external DLL provider allowlist")
         if cfg.get("runtime") or supervised:
             fail("external provider policy requires current unsupervised runtime")
+    if "provider_lock" in cfg:
+        env["NT_HOST_PROVIDER_LOCK"] = cfg["provider_lock"]
+    if "NT_HOST_PROVIDER_LOCK" in env:
+        validate_provider_lock(env["NT_HOST_PROVIDER_LOCK"])
+        if cfg.get("runtime") or supervised:
+            fail("provider lock requires current unsupervised runtime")
     # -- prevents guest arguments from being interpreted as host flags.
     command = [str(runner), *grants, "--", str(exe), *cfg.get("args", [])]
     return command, env
@@ -342,7 +367,7 @@ def main(argv=None):
                               "explicit_grants": len(grants) // 2,
                               "app_id": cfg.get("app_id"), "store": cfg.get("store"),
                               "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
-                              "offline": True, "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
+                              "offline": True, "provider_lock": env.get("NT_HOST_PROVIDER_LOCK"), "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
             return 0
         os.execve(cmd[0], cmd, env)
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:
