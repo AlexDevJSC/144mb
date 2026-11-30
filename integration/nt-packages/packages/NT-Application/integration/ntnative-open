@@ -13,7 +13,7 @@ import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
-KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only"}
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow"}
 MAX_CONFIG = 65536
 
 
@@ -88,11 +88,12 @@ def parse_config(obj, base):
             cfg[key] = absolute(cfg[key], base)
     if "gpu_preference" in cfg and cfg["gpu_preference"] not in ("auto", "amd", "intel", "nvidia", "cpu"):
         fail("invalid gpu_preference")
-    if "dll_native_only" in cfg:
-        modules = cfg["dll_native_only"]
-        if type(modules) is not list or len(modules) > 16 or any(type(m) is not str or not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", m, re.ASCII) or ".." in m for m in modules) or len(set(modules)) != len(modules):
-            fail("dll_native_only requires up to 16 unique lowercase DLL basenames")
-    if "runtime" in cfg and ("gpu_preference" in cfg or "dll_native_only" in cfg or "registry_rules" in cfg):
+    for key in ("dll_native_only", "dll_external_allow"):
+        if key in cfg:
+            modules = cfg[key]
+            if type(modules) is not list or len(modules) > 16 or any(type(m) is not str or not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", m, re.ASCII) or ".." in m for m in modules) or len(set(modules)) != len(modules):
+                fail(key + " requires up to 16 unique lowercase DLL basenames")
+    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules")):
         fail("new profile policy requires the current native runtime")
     cfg["exe"] = absolute(cfg["exe"], base)
     cfg["args"] = args
@@ -237,6 +238,15 @@ def build_plan(cfg, env, create, grants=()):
         env["NT_HOST_GPU_PREFERENCE"] = cfg["gpu_preference"]
     if "dll_native_only" in cfg:
         env["NT_HOST_DLL_NATIVE_ONLY"] = ",".join(cfg["dll_native_only"])
+    if "dll_external_allow" in cfg:
+        env["NT_HOST_DLL_EXTERNAL_ALLOW"] = ",".join(cfg["dll_external_allow"])
+    if "NT_HOST_DLL_EXTERNAL_ALLOW" in env:
+        raw = env["NT_HOST_DLL_EXTERNAL_ALLOW"]
+        modules = raw.split(",") if raw else []
+        if len(modules) > 16 or len(set(modules)) != len(modules) or any(not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", m, re.ASCII) or ".." in m for m in modules):
+            fail("invalid external DLL provider allowlist")
+        if cfg.get("runtime") or supervised:
+            fail("external provider policy requires current unsupervised runtime")
     # -- prevents guest arguments from being interpreted as host flags.
     command = [str(runner), *grants, "--", str(exe), *cfg.get("args", [])]
     return command, env
@@ -332,7 +342,7 @@ def main(argv=None):
                               "explicit_grants": len(grants) // 2,
                               "app_id": cfg.get("app_id"), "store": cfg.get("store"),
                               "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
-                              "offline": True, "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
+                              "offline": True, "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
             return 0
         os.execve(cmd[0], cmd, env)
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:

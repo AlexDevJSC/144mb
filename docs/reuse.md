@@ -1,5 +1,7 @@
 # Inventario y reutilización
 
+El [Modelo 5](provider-architecture.md) gobierna nuevas admisiones. La palabra «backend provisional» de planes históricos no autoriza ejecutar Wine externo como fallback general. Adaptar partes de Wine a sus dominios NT, preservar licencia y pruebas, sin paquete NT-Wine. La lista de proyectos no representa una secuencia de integración.
+
 Las decisiones se aplican por módulo. El árbol inicial utiliza glibc y
 la ABI de Linux, con GCC, Make y GNU binutils para la compilación. Los
 componentes externos de la tabla se investigaron como referencias o

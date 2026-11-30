@@ -74,3 +74,7 @@ Implementación parcial. `ntnative-profile` gestiona el catálogo existente: pla
 ### 21 — Tercera fase: mantenimiento y aprovisionamiento
 
 `ntnative-environment`, `ntnative-registry`, `ntnative-provision`: snapshots de C: ordinario, restauración a ID nuevo, importación limitada de archivos Wine, reglas del registro existente y aprovisionamiento explícito. GPU D3D12 y DLL native-only por perfil. No aplica a backing FS4 ni ejecuta instaladores. [Contrato y bloqueos restantes](../../docs/nt-environment-provisioning.md).
+
+## Modelo 5 — decisión vigente
+
+La distribución de fuentes es una operación de preparación, no la integración funcional. Véanse [contrato](../../docs/provider-architecture.md) y [hoja de ruta](../../docs/provider-roadmap.md). Los estados de las 24 tecnologías se conservan; una parte útil puede adelantarse para desbloquear otro dominio. No habrá un paquete NT-Wine ni sustitución automática de proveedores existentes.

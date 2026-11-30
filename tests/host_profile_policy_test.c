@@ -20,6 +20,21 @@ int main(void)
     assert(nt_host_dll_native_only("a.dll,b-c.dll","B-C.DLL"));
     assert(!nt_host_dll_native_only("a.dll,b-c.dll","c.dll"));
     assert(!nt_host_dll_native_only("a.dll,a.dll","a.dll"));
-    puts("PASS host profile policy");
+    struct nt_provider_policy policy;
+    assert(nt_provider_policy_init(&policy,NULL,NULL));
+    assert(nt_provider_choose(&policy,"foo.dll",false)==NT_PROVIDER_PE_LOCAL);
+    assert(nt_provider_choose(&policy,"foo.dll",true)==NT_PROVIDER_NATIVE);
+    char allow[]="foo.dll,bar.dll";
+    assert(nt_provider_policy_init(&policy,"bar.dll",allow));
+    allow[0]='x';
+    assert(nt_provider_choose(&policy,"FOO.DLL",false)==NT_PROVIDER_PE_LOCAL);
+    assert(nt_provider_choose(&policy,"bar.dll",false)==NT_PROVIDER_DENIED);
+    assert(nt_provider_choose(&policy,"other.dll",false)==NT_PROVIDER_DENIED);
+    assert(nt_provider_choose(&policy,"other.dll",true)==NT_PROVIDER_NATIVE);
+    assert(nt_provider_policy_init(&policy,NULL,""));
+    assert(nt_provider_choose(&policy,"foo.dll",false)==NT_PROVIDER_DENIED);
+    assert(!nt_provider_policy_init(&policy,NULL,"../foo.dll"));
+    assert(!nt_provider_policy_init(&policy,"a.dll,a.dll",NULL));
+    puts("PASS host profile and whole-module provider policy");
     return 0;
 }

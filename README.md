@@ -6,6 +6,25 @@ manteniendo el kernel y los controladores de Linux. Cada implementación
 reproduce un contrato observable mediante recursos del anfitrión. El objetivo
 inicial es x86-64 con gráficos AMD mediante amdgpu y Mesa RADV.
 
+## Modelo 5 — arquitectura híbrida por proveedores NT
+
+Decisión arquitectónica vigente: desarrollo por dependencias y selección
+de proveedores coherentes, preservando el runtime actual y Linux como
+kernel. No existe un paquete NT-Wine ni un orden obligatorio por volumen.
+Los 24 proyectos siguen inventariados, con su estado y evidencia.
+
+- [Contrato de proveedores](docs/provider-architecture.md)
+- [Hoja de ruta por subsistemas](docs/provider-roadmap.md)
+
+Primera implementación de política de módulos: en `[nt]` del perfil,
+`dll_external_allow = ["guest_companion.dll"]` restringe las DLL PE locales
+(no reemplaza un módulo nativo); `[]` las desactiva y omitir el campo
+conserva la resolución histórica. Las reglas se fijan al crear el grafo.
+El plan offline expone la restricción seleccionada.
+`make check-host-profile-policy check-nt-application` y
+`make check-nt-loader-ownership` (MinGW requerido para este último).
+No se afirma que DXVK, Wine o VKD3D-Proton estén integrados.
+
 ## Estado de la base 0.1.0
 
 - `NtQueryPerformanceCounter` en C, respaldado por `CLOCK_BOOTTIME`.

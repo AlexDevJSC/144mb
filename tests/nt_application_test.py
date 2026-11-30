@@ -75,6 +75,20 @@ class Launch(unittest.TestCase):
         r3 = json.loads(self.run_launcher("--app-id", "game-1", self.exe, expect=37).stdout)
         self.assertEqual(r["state"], r3["state"])
 
+    def test_provider_allowlist(self):
+        cfg = self.config('dll_external_allow = ["guest_companion.dll"]\n')
+        p = json.loads(self.run_launcher("--plan", "--config", cfg).stdout)
+        self.assertEqual(p["dll_external_allow"], "guest_companion.dll")
+        p = json.loads(self.run_launcher("--plan", "--config", self.config("dll_external_allow = []\n")).stdout)
+        self.assertEqual(p["dll_external_allow"], "")
+        for extra in ('dll_external_allow = ["../bad.dll"]\n',
+                      'dll_external_allow = ["a.dll", "a.dll"]\n',
+                      'dll_external_allow = ["A.dll"]\n',
+                      'dll_external_allow = []\nruntime = "' + "a"*40 + '"\n'):
+            self.run_launcher("--plan", "--config", self.config(extra), expect=2)
+        self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_DLL_EXTERNAL_ALLOW="../bad.dll"), expect=2)
+        self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_DLL_EXTERNAL_ALLOW="", NT_FS_SERVICE="1"), expect=2)
+
     def test_explicit_grants(self):
         r = json.loads(self.run_launcher("--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", self.exe, expect=37).stdout)
         self.assertEqual(r["argv"], ["--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", "--", str(self.exe)])

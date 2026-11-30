@@ -1,5 +1,7 @@
 # Arquitectura
 
+**Decisión vigente:** [Modelo 5, arquitectura híbrida por proveedores](provider-architecture.md). La [hoja de ruta](provider-roadmap.md) sustituye el orden por tamaño; los contratos y diagramas históricos siguientes conservan su valor descriptivo, no constituyen una promesa de paridad.
+
 ## Límites
 
 Linux gestiona procesos, memoria, controladores y permisos. El runtime de

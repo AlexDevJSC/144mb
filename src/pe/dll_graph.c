@@ -34,6 +34,7 @@ struct graph_module {
 };
 struct pe_dll_graph {
     int directory_fd;
+    struct nt_provider_policy providers;
     pthread_mutex_t lock; /* Recursive for DLL imports and DllMain callbacks. */
     struct graph_module modules[MAX_DLLS];
     struct graph_module *loading;
@@ -74,7 +75,8 @@ static bool reserved_module(const char *name)
     static const char *const reserved[] = {
         "ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll",
         "gdi32.dll", "advapi32.dll", "ole32.dll", "shell32.dll",
-        "comdlg32.dll", "ws2_32.dll", "ucrtbase.dll", "msvcrt.dll"
+        "comdlg32.dll", "ws2_32.dll", "ucrtbase.dll", "msvcrt.dll",
+        "d3d12.dll", "dxgi.dll", "d3dcompiler_47.dll", "dxcompiler.dll", "sl.interposer.dll"
     };
     if (strncasecmp(name, "api-ms-win-", 11) == 0 ||
         strncasecmp(name, "ext-ms-win-", 11) == 0)
@@ -117,16 +119,13 @@ static void track_dependency(struct pe_dll_graph *graph, struct graph_module *de
 
 /* Linux filenames are case-sensitive while Windows DLL module names
  * (under this intentionally ASCII-only contract) are not. Enumerate the
- * already-opened directory only on ENOENT, require a unique matching name,
+ * already-opened directory, require a unique matching name,
  * and still open the result via O_NOFOLLOW beneath the same directory fd.
  * Never follow symlinks, escape to a host directory, or guess between two
  * differently-cased files with the same Windows module name. */
 static int open_dll_case_insensitive(int directory_fd, const char *name)
 {
-    int fd = openat(directory_fd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd >= 0 || errno != ENOENT)
-        return fd;
-
+    /* Even an exact case match must not hide an ambiguous second name. */
     int listing_fd = openat(directory_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (listing_fd < 0)
         return -1;
@@ -243,9 +242,8 @@ static struct graph_module *load_module(struct pe_dll_graph *graph,
                                          const char *requested, bool explicit_reference)
 {
     char name[MAX_DLL_NAME];
-    const char *native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
-    if (!valid_module_name(requested, name) || reserved_module(name) ||
-        !nt_host_dll_list_valid(native_only) || nt_host_dll_native_only(native_only, name))
+    if (!valid_module_name(requested, name) ||
+        nt_provider_choose(&graph->providers,name,reserved_module(name)) != NT_PROVIDER_PE_LOCAL)
         return NULL;
     struct graph_module *module = find_module(graph, name);
     if (module != NULL) {
@@ -315,14 +313,19 @@ uintptr_t pe_dll_graph_resolve(const char *module_name, const char *name,
                                uint16_t ordinal, void *context)
 {
     struct pe_dll_graph *graph = context;
-    nt_guest_proc built_in = name != NULL ? nt_runtime_resolve(module_name, name) :
-                              nt_runtime_resolve_ordinal(module_name, ordinal);
+    char normalized[MAX_DLL_NAME];
+    if (!valid_module_name(module_name,normalized)) return 0;
+    const bool native=reserved_module(normalized);
+    if (graph && nt_provider_choose(&graph->providers,normalized,native)==NT_PROVIDER_DENIED)
+        return 0;
+    nt_guest_proc built_in = name != NULL ? nt_runtime_resolve(normalized, name) :
+                              nt_runtime_resolve_ordinal(normalized, ordinal);
     if (built_in != NULL) {
         uintptr_t result = 0;
         memcpy(&result, &built_in, sizeof(result));
         return result;
     }
-    if (graph == NULL)
+    if (graph == NULL || native)
         return 0;
     pthread_mutex_lock(&graph->lock);
     uintptr_t result = 0;
@@ -561,6 +564,13 @@ struct pe_dll_graph *pe_dll_graph_create(const char *directory)
     struct pe_dll_graph *graph = calloc(1, sizeof(*graph));
     if (graph == NULL) {
         close(fd);
+        return NULL;
+    }
+    if (!nt_provider_policy_init(&graph->providers, getenv("NT_HOST_DLL_NATIVE_ONLY"),
+                                 getenv("NT_HOST_DLL_EXTERNAL_ALLOW"))) {
+        close(fd);
+        free(graph);
+        errno=EINVAL;
         return NULL;
     }
     pthread_mutexattr_t attrs;

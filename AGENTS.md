@@ -40,6 +40,13 @@ de modificar código. Usa una rama corta por tarea.
   Cada resultado debe incluir evidencia que el integrador pueda
   verificar. Usa directorios de build distintos para pruebas simultáneas.
 
-El punto de partida para la próxima contribución es `P0-01` en
-[el backlog](docs/backlog.md). Usa los criterios de ese punto como
-alcance del PR.
+## Modelo 5 (decisión arquitectónica vigente)
+
+Usa [el contrato de proveedores](docs/provider-architecture.md) y la
+[hoja de ruta por dependencias](docs/provider-roadmap.md) como punto de
+partida de cada nueva contribución. El backlog histórico se conserva como
+referencia, no como orden obligatorio. No hay un paquete NT-Wine ni una
+obligación de agotar las 24 tecnologías por tamaño. Conserva una única
+autoridad de estado por subsistema y un propietario por módulo PE. El
+código de proveedores candidatos no se considera integrado hasta que
+exista adaptación funcional, licencia registrada, pruebas y revisión.

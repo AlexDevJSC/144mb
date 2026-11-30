@@ -1,5 +1,7 @@
 # Backlog
 
+**Plan vigente:** [hoja de ruta Modelo 5](provider-roadmap.md), con criterios de admisión por proveedor y dependencias. Los identificadores P0–P3 de abajo se preservan como historial y pruebas de regresión; no son la prioridad automática de las nuevas contribuciones.
+
 La prioridad P0 cubre la publicación y validación inicial y la primera
 importación real. Las tareas posteriores dependen del resultado de P0.
 
