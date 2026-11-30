@@ -61,7 +61,10 @@ def read_toml(path):
 
 
 def read_config(path):
-    obj = read_toml(path)
+    return parse_config(read_toml(path), path.parent)
+
+
+def parse_config(obj, base):
     if set(obj) != {"nt"} or type(obj["nt"]) is not dict:
         fail("configuration requires only the [nt] table")
     cfg = obj["nt"]
@@ -81,8 +84,8 @@ def read_config(path):
     if "io_priority" in cfg and (type(cfg["io_priority"]) is not int or not 0 <= cfg["io_priority"] <= 7):
         fail("io_priority must be an integer 0..7")
     if "dependencies" in cfg:
-        cfg["dependencies"] = absolute(cfg["dependencies"], path.parent)
-    cfg["exe"] = absolute(cfg["exe"], path.parent)
+        cfg["dependencies"] = absolute(cfg["dependencies"], base)
+    cfg["exe"] = absolute(cfg["exe"], base)
     cfg["args"] = args
     return cfg
 

@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Manage trusted host NT profiles; version configuration, never guest storage."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import stat
+import subprocess
+import sys
+import tomllib
+
+MAX_CONFIG = 65536
+DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+FS4 = ('NT_FS_SUPERVISED', 'NT_FS_SERVICE', 'NT_FS_LOWER', 'NT_FS4_PE_SERVICE_SOCKET', 'NT_FS4_HANDLE_SOCKET')
+
+
+def need(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def sibling(name):
+    p = Path(__file__).resolve().with_name(name)
+    s = p.lstat()
+    need(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and os.access(p, os.X_OK), 'untrusted installed tool: ' + name)
+    return p
+
+
+def safe(s, private=False):
+    need(s.st_uid == os.geteuid() and not s.st_mode & (0o077 if private else 0o022), 'not a private user-owned path')
+
+
+def child(parent, name, create=False):
+    if create:
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+            os.fsync(parent)
+        except FileExistsError:
+            pass
+    fd = os.open(name, DIR, dir_fd=parent)
+    try:
+        safe(os.fstat(fd))
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+@contextmanager
+def catalog(root, create=False):
+    # Pin every component, never traverse symlinked directories.
+    need(root.is_absolute() and '..' not in root.parts and root != Path('/'), 'invalid XDG configuration root')
+    fd = os.open('/', DIR)
+    try:
+        for name in root.parts[1:-2]:
+            if create:
+                try:
+                    os.mkdir(name, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nxt = os.open(name, DIR, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        safe(os.fstat(fd))
+        for name in root.parts[-2:]:
+            nxt = child(fd, name, create)
+            os.close(fd)
+            fd = nxt
+        # All operations use the same directory inode lock. Legacy editors
+        # do not participate, so this is not protection against same-UID writers.
+        fcntl.flock(fd, fcntl.LOCK_EX if create else fcntl.LOCK_SH)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def read(fd, name):
+    with os.fdopen(os.open(name, FILE, dir_fd=fd), 'rb') as f:
+        s = os.fstat(f.fileno())
+        need(stat.S_ISREG(s.st_mode) and s.st_nlink == 1, 'not a single regular configuration file')
+        safe(s)
+        data = f.read(MAX_CONFIG + 1)
+    need(len(data) <= MAX_CONFIG, 'configuration too large')
+    return data
+
+
+def publish(fd, name, data, replace=False):
+    need(len(data) <= MAX_CONFIG, 'configuration too large')
+    tmp = '.tmp-' + secrets.token_hex(16)
+    out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(out, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if replace:
+            os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+        else:
+            os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        os.fsync(fd)
+    finally:
+        try:
+            os.unlink(tmp, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def history_dir(fd, ident, create=False):
+    parent = child(fd, '.history', create)
+    try:
+        return child(parent, ident, create)
+    finally:
+        os.close(parent)
+
+
+def snapshot(fd, ident, data):
+    key = digest(data)
+    h = history_dir(fd, ident, True)
+    try:
+        try:
+            publish(h, key + '.toml', data)
+        except FileExistsError:
+            need(read(h, key + '.toml') == data, 'corrupt configuration history')
+        os.fsync(h)
+    finally:
+        os.close(h)
+    return key
+
+
+def literal(value):
+    if type(value) is str or isinstance(value, Path):
+        return json.dumps(str(value), ensure_ascii=False).replace('\x7f', '\\u007f')
+    if type(value) is bool:
+        return 'true' if value else 'false'
+    if type(value) is int:
+        return str(value)
+    if type(value) is list:
+        return '[' + ', '.join(literal(v) for v in value) + ']'
+    raise ValueError('unsupported configuration value')
+
+
+def encode(cfg):
+    return ('[nt]\n' + ''.join(k + ' = ' + literal(v) + '\n' for k, v in sorted(cfg.items()))).encode('utf-8')
+
+
+def parse(api, data, base):
+    return api['parse_config'](tomllib.loads(data.decode('utf-8')), base)
+
+
+def load(api, fd, ident, base):
+    data = read(fd, ident + '.toml')
+    cfg = parse(api, data, base)
+    need(cfg['app_id'] == ident, 'profile filename does not match app_id')
+    return cfg, data
+
+
+def store(api, fd, root, ident, cfg, update=False):
+    data = encode(cfg)
+    need(cfg['app_id'] == ident, 'profile identity mismatch')
+    name = ident + '.toml'
+    parse(api, data, root)  # Verify serialized schema before publication.
+    if not update:
+        try: os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError: pass
+        else: raise FileExistsError('profile already exists')
+    if update:
+        old, _ = load(api, fd, ident, root)
+        snapshot(fd, ident, encode(old))
+    # Persist normalized configuration before changing the active entry.
+    # On error an unreferenced snapshot may remain; active entry is unchanged.
+    key = snapshot(fd, ident, data)
+    publish(fd, name, data, replace=update)
+    return key
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest='action', required=True)
+    c = sub.add_parser('create'); c.add_argument('id'); c.add_argument('exe', type=Path); c.add_argument('--template', choices=('application', 'gaming', 'custom'), default='application'); c.add_argument('--runtime'); c.add_argument('--deps', type=Path)
+    for action in ('import', 'update'):
+        c = sub.add_parser(action); c.add_argument('id'); c.add_argument('file', type=Path)
+    c = sub.add_parser('clone'); c.add_argument('id'); c.add_argument('new_id')
+    for action in ('export', 'history', 'remove', 'doctor', 'desktop'):
+        c = sub.add_parser(action); c.add_argument('id')
+    c = sub.add_parser('restore'); c.add_argument('id'); c.add_argument('revision')
+    sub.add_parser('list')
+    a = p.parse_args(argv)
+    try:
+        need(not any(os.environ.get(k) for k in FS4), 'profile management forbidden in FS4-supervised session')
+        api = runpy.run_path(str(sibling('ntnative-open')))
+        root = api['catalog_root']()
+        if a.action == 'list':
+            try:
+                with catalog(root) as fd:
+                    for name in sorted(os.listdir(fd)):
+                        if not name.endswith('.toml') or name == 'aliases.toml': continue
+                        try: load(api, fd, api['app_id'](name[:-5]), root)
+                        except (OSError, ValueError, UnicodeError): continue
+                        print(name[:-5])
+            except FileNotFoundError: pass
+            return 0
+        ident = api['app_id'](a.id)
+        need(ident != 'aliases', 'reserved catalog ID')
+        if a.action == 'doctor':
+            with catalog(root) as fd: load(api, fd, ident, root)
+            return subprocess.run([str(sibling('ntnative-open')), '--plan', '--profile', ident], timeout=35).returncode
+        if a.action == 'desktop':
+            # Refuse unusual paths rather than emit unsafe Desktop Entry quoting.
+            launcher = str(sibling('ntnative-open'))
+            need(re.fullmatch(r'/[A-Za-z0-9_./-]+', launcher), 'launcher path not representable by safe desktop shortcut')
+            with catalog(root) as fd:
+                load(api, fd, ident, root)
+            print('[Desktop Entry]\nType=Application\nName=' + ident + '\nExec=' + launcher + ' --profile ' + ident + '\nTerminal=false\nCategories=Game;Utility;')
+            return 0
+        mutate = a.action in ('create', 'import', 'update', 'clone', 'restore', 'remove')
+        with catalog(root, mutate) as fd:
+            if a.action == 'create':
+                cfg = {'app_id': ident, 'exe': a.exe.resolve(strict=True), 'args': []}
+                need(cfg['exe'].is_file(), 'expected regular executable')
+                if a.template != 'custom':
+                    cfg.update(performance=a.template == 'gaming', inhibit_idle=a.template == 'gaming')
+                    if a.template == 'gaming': cfg['io_priority'] = 2
+                if a.runtime: cfg['runtime'] = api['revision'](a.runtime)
+                if a.deps: cfg['dependencies'] = a.deps.resolve(strict=True)
+                # Validate path lengths with the shared string contract.
+                for key in ('exe', 'dependencies'):
+                    if key in cfg: api['string'](str(cfg[key]), key)
+                print(store(api, fd, root, ident, cfg))
+            elif a.action in ('import', 'update'):
+                cfg = api['read_config'](a.file.absolute())
+                cfg['app_id'] = ident
+                print(store(api, fd, root, ident, cfg, a.action == 'update'))
+            elif a.action == 'clone':
+                cfg, _ = load(api, fd, ident, root)
+                new = api['app_id'](a.new_id); need(new != 'aliases', 'reserved catalog ID')
+                cfg['app_id'] = new
+                print(store(api, fd, root, new, cfg))
+            elif a.action == 'export':
+                cfg, _ = load(api, fd, ident, root)
+                sys.stdout.buffer.write(encode(cfg))
+            elif a.action == 'history':
+                h = history_dir(fd, ident)
+                try:
+                    for name in sorted(os.listdir(h)):
+                        if re.fullmatch(r'[0-9a-f]{64}\.toml', name):
+                            need(digest(read(h, name)) == name[:-5], 'corrupt history')
+                            print(name[:-5])
+                finally: os.close(h)
+            elif a.action == 'restore':
+                need(re.fullmatch(r'[0-9a-f]{64}', a.revision), 'invalid configuration SHA256')
+                h = history_dir(fd, ident)
+                try:
+                    name = a.revision + '.toml'
+                    data = read(h, name)
+                    need(digest(data) == a.revision, 'corrupt history')
+                    cfg = parse(api, data, root)
+                    need(cfg['app_id'] == ident, 'history identity mismatch')
+                finally: os.close(h)
+                try: load(api, fd, ident, root); exists = True
+                except FileNotFoundError: exists = False
+                print(store(api, fd, root, ident, cfg, exists))
+            elif a.action == 'remove':
+                cfg, _ = load(api, fd, ident, root)
+                key = snapshot(fd, ident, encode(cfg))
+                os.unlink(ident + '.toml', dir_fd=fd); os.fsync(fd)
+                print(key)
+        return 0
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:
+        print('ntnative-profile: ' + str(e), file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

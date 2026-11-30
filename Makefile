@@ -1450,11 +1450,12 @@ check-stage4-quantum: $(BUILD_DIR)/stage4-quantum-host
 benchmark: $(BUILD_DIR)/counter-bench
 	$(BUILD_DIR)/counter-bench
 
-install: $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
+install: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
 	install -D -m 0755 "$(BUILD_DIR)/nt-native-probe" "$(DESTDIR)$(BINDIR)/nt-native-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-isolated-run" "$(DESTDIR)$(BINDIR)/pe-isolated-run"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-open" "$(DESTDIR)$(BINDIR)/ntnative-open"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-deps" "$(DESTDIR)$(BINDIR)/ntnative-deps"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-profile" "$(DESTDIR)$(BINDIR)/ntnative-profile"
 	install -D -m 0755 "$(BUILD_DIR)/nt-vulkan-probe" "$(DESTDIR)$(BINDIR)/nt-vulkan-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-import-audit" "$(DESTDIR)$(BINDIR)/pe-import-audit"
 	install -D -m 0755 "$(BUILD_DIR)/nt-dos83-mediator" "$(DESTDIR)$(BINDIR)/nt-dos83-mediator"
@@ -1530,3 +1531,12 @@ check-nt-dependencies: $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open
 check-pe-dll-graph: check-nt-dependencies-pe
 check-nt-dependencies-pe: $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-loader-static.exe $(BUILD_DIR)/guest_companion.dll
 	python3 -W error::ResourceWarning tests/nt_dependencies_pe_test.py "$(BUILD_DIR)/ntnative-deps" "$(BUILD_DIR)/pe-import-audit" "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/guest-loader-static.exe" "$(BUILD_DIR)/guest_companion.dll"
+
+# NT-Application (Bottles-inspired): config lifecycle, no backing storage changes.
+.PHONY: check-nt-profiles
+all: $(BUILD_DIR)/ntnative-profile
+check: check-nt-profiles
+$(BUILD_DIR)/ntnative-profile: integration/nt-packages/packages/NT-Application/integration/ntnative-profile | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+check-nt-profiles: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open
+	python3 -W error::ResourceWarning tests/nt_profile_test.py "$(BUILD_DIR)/ntnative-profile" "$(BUILD_DIR)/ntnative-open"
