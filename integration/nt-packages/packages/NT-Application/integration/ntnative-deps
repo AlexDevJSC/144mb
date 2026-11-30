@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""NT host dependency recipes: explicit, bounded, hash-pinned, no shell/guest execution."""
+import argparse
+import ctypes
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+import subprocess
+import sys
+import tomllib
+import urllib.parse
+import urllib.request
+import zipfile
+
+ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
+DLL = re.compile(r"[a-z0-9_][a-z0-9_.-]{0,119}\.dll", re.ASCII)
+SHA = re.compile(r"[0-9a-f]{64}", re.ASCII)
+MAX_BYTES = 64 * 1024 * 1024
+MAX_TOTAL = 256 * 1024 * 1024
+MAX_MANIFEST = 65536
+FS4 = ("NT_FS_SUPERVISED", "NT_FS_SERVICE", "NT_FS_LOWER", "NT_FS4_PE_SERVICE_SOCKET", "NT_FS4_HANDLE_SOCKET")
+# Core names may not be overridden by a host recipe. This is intentionally
+# conservative: the loader already provides native exports for these families.
+CORE = frozenset("ntdll kernel32 kernelbase user32 win32u gdi32 advapi32 sechost shell32 ole32 oleaut32 rpcrt4 ws2_32 comctl32 comdlg32 msvcrt ucrtbase imm32 msimg32 vcruntime140 bcrypt libfluidsynth-3 d3d12 dxgi d3dcompiler_47 dxcompiler sl.interposer".split())
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def string(value, label, maximum=4096):
+    require(type(value) is str and 0 < len(value) <= maximum and "\0" not in value, "invalid " + label)
+    return value
+
+
+def ident(value):
+    require(type(value) is str and ID.fullmatch(value), "invalid dependency/app ID")
+    return value
+
+
+def sha(value):
+    require(type(value) is str and SHA.fullmatch(value), "expected lowercase SHA256")
+    return value
+
+
+def dll(value):
+    require(type(value) is str and DLL.fullmatch(value) and ".." not in value, "invalid DLL basename")
+    require(value[:-4] not in CORE and not value.startswith(("api-ms-", "ext-ms-")), "native core/API-set override forbidden")
+    return value
+
+
+def bounded_read(fd, limit):
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= limit, "expected bounded regular file")
+        data = stream.read(limit + 1)
+    require(len(data) <= limit, "file too large")
+    return data
+
+
+def read_path(path, limit):
+    return bounded_read(os.open(path, FILE_FLAGS), limit)
+
+
+def verify_hash(data, digest):
+    require(hashlib.sha256(data).hexdigest() == digest, "SHA256 mismatch: " + digest)
+    return data
+
+
+def check_pe(data):
+    # Admission only, never claims import/export or ABI correctness.
+    require(len(data) >= 64 and data[:2] == b"MZ", "not a PE DLL")
+    off = struct.unpack_from("<I", data, 60)[0]
+    require(off >= 64 and off + 26 <= len(data) and data[off:off+4] == b"PE\0\0", "invalid PE signature")
+    machine, sections = struct.unpack_from("<HH", data, off + 4)
+    opt, flags = struct.unpack_from("<HH", data, off + 20)
+    require(machine == 0x8664 and 0 < sections <= 96 and opt >= 112 and off + 24 + opt + 40 * sections <= len(data)
+            and flags & 0x2000 and struct.unpack_from("<H", data, off + 24)[0] == 0x20b, "expected AMD64 PE32+ DLL")
+
+
+def https_url(url):
+    url = string(url, "URL")
+    parsed = urllib.parse.urlsplit(url)
+    require(parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and not parsed.fragment,
+            "only HTTPS URLs without credentials/fragments are allowed")
+    return url
+
+
+class HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        https_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(url):
+    opener = urllib.request.build_opener(HttpsOnly())
+    with opener.open(https_url(url), timeout=15) as response:
+        https_url(response.geturl())
+        data = response.read(MAX_BYTES + 1)
+    require(len(data) <= MAX_BYTES, "download too large")
+    return data
+
+
+def manifest(path):
+    obj = tomllib.loads(read_path(path, MAX_MANIFEST).decode("utf-8"))
+    require(set(obj) == {"schema", "packages"} and type(obj["schema"]) is int and obj["schema"] == 1, "expected schema = 1 and [[packages]]")
+    packages = obj["packages"]
+    require(type(packages) is list and 0 < len(packages) <= 64, "expected 1..64 packages")
+    by_id, destinations = {}, set()
+    for p in packages:
+        require(type(p) is dict and {"id", "dll", "sha256"} <= set(p) and not set(p) - {"id", "dll", "sha256", "requires", "source", "url", "archive_sha256", "member", "archive_format"}, "invalid recipe keys")
+        ident(p["id"]); dll(p["dll"]); sha(p["sha256"])
+        require(p["id"] not in by_id and p["dll"] not in destinations, "duplicate package or DLL")
+        by_id[p["id"]] = p; destinations.add(p["dll"])
+        require(not ("source" in p and "url" in p), "choose local source or URL")
+        if "source" in p:
+            string(p["source"], "source")
+        if "url" in p:
+            https_url(p["url"])
+        require(("archive_sha256" in p) == ("member" in p), "archive hash and member must be paired")
+        require("archive_format" not in p or "member" in p, "archive_format requires an archive")
+        if "member" in p:
+            require(p.get("archive_format", "zip") in ("zip", "cab"), "unsupported archive format")
+            sha(p["archive_sha256"]); member = string(p["member"], "member")
+            require(not member.startswith("/") and "\\" not in member and all(x not in ("", ".", "..") for x in member.split("/")), "unsafe ZIP member")
+        req = p.get("requires", [])
+        require(type(req) is list and len(req) <= 64, "invalid requires")
+        for dep in req:
+            ident(dep)
+        require(len(set(req)) == len(req), "duplicate dependency")
+    result, visiting, done = [], set(), set()
+    def visit(name):
+        require(name in by_id and name not in visiting, "missing dependency or dependency cycle: " + name)
+        if name in done:
+            return
+        visiting.add(name)
+        for dep in by_id[name].get("requires", []):
+            visit(dep)
+        visiting.remove(name); done.add(name); result.append(by_id[name])
+    for name in by_id:
+        visit(name)
+    return result
+
+
+def check_private(fd):
+    s = os.fstat(fd)
+    require(s.st_uid == os.geteuid() and not s.st_mode & 0o077, "directory must be private and user-owned")
+    # Do not mutate FS4-managed security metadata outside its broker.
+    require(not any(x.startswith("user.ntnative.") for x in os.listxattr(fd)), "NT-managed directory: use its storage authority")
+
+
+def child_dir(fd, name, create, private):
+    if create:
+        try:
+            os.mkdir(name, 0o700, dir_fd=fd)
+        except FileExistsError:
+            pass
+    new = os.open(name, DIR_FLAGS, dir_fd=fd)
+    try:
+        if private:
+            check_private(new)
+    except BaseException:
+        os.close(new)
+        raise
+    return new
+
+
+@contextmanager
+def directory(base, parts, create=False):
+    require(base.is_absolute() and ".." not in base.parts, "XDG base must be an absolute normalized path")
+    fd = os.open("/", DIR_FLAGS)
+    try:
+        for name in base.parts[1:]:
+            new = child_dir(fd, name, create, False); os.close(fd); fd = new
+        s = os.fstat(fd)
+        require(s.st_uid == os.geteuid() and not s.st_mode & 0o022, "XDG base must be owned by user and not group/world writable")
+        require(not any(x.startswith("user.ntnative.") for x in os.listxattr(fd)), "NT-managed base")
+        for name in parts:
+            new = child_dir(fd, name, create, True); os.close(fd); fd = new
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def xdg(name, fallback):
+    return Path(os.environ.get(name) or Path.home() / fallback)
+
+
+@contextmanager
+def drive(app, create=False):
+    ident(app)
+    require(not any(os.environ.get(x) for x in FS4), "dependencies cannot change a supervised FS4 profile")
+    with directory(xdg("XDG_STATE_HOME", ".local/state"), ("nt-native-apps", app, "nt-native-linux"), create) as root:
+        # Same lock and directory names as the existing C profile migration.
+        fcntl.flock(root, fcntl.LOCK_EX if create else fcntl.LOCK_SH)
+        try:
+            os.stat("drive-c", dir_fd=root, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError("legacy profile: launch with NT first; no automatic migration")
+        fd = child_dir(root, "C:", create, True)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+
+
+def cache_dir(create=False):
+    return directory(xdg("XDG_CACHE_HOME", ".cache"), ("nt-native-linux", "dependencies"), create)
+
+
+def get_at(fd, name):
+    return bounded_read(os.open(name, FILE_FLAGS, dir_fd=fd), MAX_BYTES)
+
+
+def cache_read(p):
+    try:
+        with cache_dir() as fd:
+            data = get_at(fd, p["sha256"])
+    except FileNotFoundError:
+        return None
+    verify_hash(data, p["sha256"]); check_pe(data)
+    return data
+
+
+def publish(fd, name, data):
+    # Stage in the same directory; no replacement, no symlink following.
+    tmp = ".ntdep-" + os.urandom(16).hex()
+    out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(out, "wb") as stream:
+            stream.write(data); stream.flush(); os.fsync(stream.fileno())
+        os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+    finally:
+        os.unlink(tmp, dir_fd=fd)
+    os.fsync(fd)
+
+
+def cab_member(data, name):
+    # Use the distribution's libarchive ABI. No shell, external command,
+    # general-purpose extraction, or writes to archive-supplied paths.
+    lib = ctypes.CDLL("libarchive.so.13")
+    P, I, Z = ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t
+    def api(name, result, *args):
+        fn = getattr(lib, name); fn.restype = result; fn.argtypes = args
+        return fn
+    new = api("archive_read_new", P)
+    support = api("archive_read_support_format_cab", I, P)
+    open_memory = api("archive_read_open_memory", I, P, P, Z)
+    next_header = api("archive_read_next_header", I, P, ctypes.POINTER(P))
+    pathname = api("archive_entry_pathname", ctypes.c_char_p, P)
+    filetype = api("archive_entry_filetype", I, P)
+    size = api("archive_entry_size", ctypes.c_int64, P)
+    read_data = api("archive_read_data", ctypes.c_ssize_t, P, P, Z)
+    skip = api("archive_read_data_skip", I, P)
+    free = api("archive_read_free", I, P)
+    archive = new(); require(archive, "libarchive allocation failed")
+    source = ctypes.create_string_buffer(data)
+    result = None; count = 0
+    try:
+        require(support(archive) == 0 and open_memory(archive, source, len(data)) == 0, "invalid CAB archive")
+        while True:
+            entry = P(); status = next_header(archive, ctypes.byref(entry))
+            if status == 1: break
+            require(status == 0 and entry.value, "CAB header error")
+            count += 1; require(count <= 4096, "too many CAB entries")
+            rawname = pathname(entry)
+            if rawname != name.encode("utf-8"):
+                require(skip(archive) == 0, "CAB skip failed")
+                continue
+            expected = size(entry)
+            require(result is None and filetype(entry) == stat.S_IFREG and 0 <= expected <= MAX_BYTES, "unsafe/duplicate CAB member")
+            chunk = ctypes.create_string_buffer(65536); contents = bytearray()
+            while True:
+                n = read_data(archive, chunk, len(chunk))
+                require(n >= 0, "CAB read failed")
+                if n == 0: break
+                require(len(contents) + n <= expected, "CAB expanded size mismatch")
+                contents.extend(chunk.raw[:n])
+            require(len(contents) == expected, "CAB size mismatch")
+            result = bytes(contents)
+        require(result is not None, "CAB member not found")
+        return result
+    finally:
+        free(archive)
+
+
+def acquire(p, base, online):
+    data = cache_read(p)
+    if data is not None:
+        return data
+    if "source" in p:
+        source = Path(p["source"])
+        data = read_path(source if source.is_absolute() else base / source, MAX_BYTES)
+    elif "url" in p and online:
+        data = download(p["url"])
+    else:
+        raise ValueError("dependency unavailable offline: " + p["id"])
+    if "member" in p:
+        verify_hash(data, p["archive_sha256"])
+        if p.get("archive_format", "zip") == "cab":
+            data = cab_member(data, p["member"])
+        else:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                matches = [z for z in archive.infolist() if z.filename == p["member"]]
+                require(len(matches) == 1, "missing/duplicate ZIP member")
+                item = matches[0]; mode = (item.external_attr >> 16) & 0o170000
+                require(not item.is_dir() and mode in (0, stat.S_IFREG) and item.file_size <= MAX_BYTES, "unsafe ZIP member type/size")
+                with archive.open(item) as stream:
+                    data = stream.read(MAX_BYTES + 1)
+            require(len(data) <= MAX_BYTES, "expanded member too large")
+    verify_hash(data, p["sha256"]); check_pe(data)
+    with cache_dir(True) as fd:
+        try:
+            publish(fd, p["sha256"], data)
+        except FileExistsError:
+            require(get_at(fd, p["sha256"]) == data, "cache collision")
+    return data
+
+
+def installed(fd, p):
+    matches = [name for name in os.listdir(fd) if name.lower() == p["dll"]]
+    if not matches:
+        return False
+    require(matches == [p["dll"]], "ambiguous DLL case or name collision: " + p["dll"])
+    file_fd = os.open(p["dll"], FILE_FLAGS, dir_fd=fd)
+    try:
+        info = os.fstat(file_fd)
+        require(info.st_uid == os.geteuid() and info.st_nlink == 1 and not info.st_mode & 0o077 and not any(x.startswith("user.ntnative.") for x in os.listxattr(file_fd)), "existing DLL is not a private unmanaged file")
+        data = bounded_read(os.dup(file_fd), MAX_BYTES)
+    finally:
+        os.close(file_fd)
+    verify_hash(data, p["sha256"]); check_pe(data)
+    return True
+
+
+def status(packages, app, include_cache=True):
+    try:
+        with drive(app) as fd:
+            states = [installed(fd, p) for p in packages]
+    except FileNotFoundError:
+        states = [False] * len(packages)
+    return [{"id": p["id"], "dll": p["dll"], "installed": ready, "cached": cache_read(p) is not None if include_cache else None} for p, ready in zip(packages, states)]
+
+
+def install(packages, path, app, online):
+    require(not any(os.environ.get(x) for x in FS4), "supervised FS4 installation forbidden")
+    # Validate all payloads before creating any guest DLL. Cache entries are
+    # independently verified; successful cached entries may survive failures.
+    with drive(app, True) as fd:
+        prior = [installed(fd, p) for p in packages]
+        payloads, total = [], 0
+        for p, ready in zip(packages, prior):
+            data = None if ready else acquire(p, path.parent, online)
+            total += len(data) if data is not None else 0
+            require(total <= MAX_TOTAL, "recipe payload set too large")
+            payloads.append(data)
+        for p, data, ready in zip(packages, payloads, prior):
+            if not ready:
+                publish(fd, p["dll"], data)
+        require(all(installed(fd, p) for p in packages), "installation readback failed")
+
+
+def family(name):
+    n = name.lower()
+    if n.startswith(("vcruntime", "msvcp", "msvcr", "concrt")):
+        return "visual-c-runtime"
+    if n.startswith(("d3dx", "d3dcompiler", "d3d", "dxgi", "xinput")):
+        return "directx"
+    if n.startswith(("mscoree", "clr", "hostfxr")):
+        return "dotnet"
+    if n.startswith(("xaudio", "xact", "dsound")):
+        return "audio"
+    return "native-or-other"
+
+
+def audit(exe, recipe_path=None):
+    tool = Path(__file__).resolve().with_name("pe-import-audit")
+    s = tool.lstat()
+    require(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and os.access(tool, os.X_OK), "trusted PE auditor unavailable")
+    proc = subprocess.run([str(tool), "--unresolved", str(Path(exe).resolve(strict=True))], capture_output=True, text=True, timeout=30)
+    require(proc.returncode in (0, 1), "PE import audit failed")
+    packages = manifest(recipe_path.absolute()) if recipe_path else []
+    lookup = {p["dll"]: p["id"] for p in packages}
+    missing = []
+    for line in proc.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3 and fields[0] == "unresolved":
+            missing.append({"module": fields[1], "symbol": fields[2], "family": family(fields[1]), "recipe": lookup.get(fields[1].lower())})
+    required = {m["recipe"] for m in missing if m["recipe"]}
+    for p in reversed(packages):
+        if p["id"] in required:
+            required.update(p.get("requires", []))
+    print(json.dumps({"unresolved": missing, "candidate_recipes": [p["id"] for p in packages if p["id"] in required],
+                      "native_direct_only": True, "compatible": None}, ensure_ascii=False))
+    return proc.returncode
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="action", required=True)
+    audit_parser = subs.add_parser("audit"); audit_parser.add_argument("exe"); audit_parser.add_argument("--manifest", type=Path)
+    for name in ("plan", "verify", "fetch", "install"):
+        p = subs.add_parser(name); p.add_argument("--manifest", required=True, type=Path)
+        if name != "fetch": p.add_argument("--app-id", required=True, type=ident)
+        if name in ("fetch", "install"): p.add_argument("--online", action="store_true", help="allow explicit HTTPS sources in manifest")
+    a = parser.parse_args(argv)
+    try:
+        if a.action == "audit": return audit(a.exe, a.manifest)
+        path = a.manifest.absolute(); packages = manifest(path)
+        if a.action == "fetch":
+            total = 0
+            for p in packages:
+                total += len(acquire(p, path.parent, a.online)); require(total <= MAX_TOTAL, "recipe payload set too large")
+            return 0
+        if a.action == "install": install(packages, path, a.app_id, a.online)
+        states = status(packages, a.app_id, a.action == "plan")
+        print(json.dumps(states, ensure_ascii=False))
+        return 1 if a.action in ("verify", "install") and not all(s["installed"] for s in states) else 0
+    except (OSError, ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError, subprocess.SubprocessError) as e:
+        print("ntnative-deps: " + str(e), file=sys.stderr); return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

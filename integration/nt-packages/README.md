@@ -58,3 +58,7 @@ Estado: para pruebas. `NT_HOST_IO_PRIORITY=2`, `NT_HOST_PERFORMANCE=1` y `NT_HOS
 ## 23 — UMU Launcher
 
 Estado: para pruebas. `ntnative-open` es el lanzador host integrado en Make/RPM e instalador Fedora. Perfiles XDG privados opcionales, TOML estricto, catálogo/alias local, pin de revisión instalada, plan offline, y delegación al backend PE aislado existente. No requiere Steam, UMU ni Proton. `make check-nt-application` desde la raíz. [Contrato y alcance](../../docs/upstream-23-umu-launcher.md).
+
+## 22 — Winetricks
+
+Motor de recetas para pruebas; integración Winetricks parcial. `ntnative-deps` gestiona dependencias PE AMD64 declarativas, caché verificada, adquisición explícita, ZIP/CAB, y comprobación previa al lanzamiento. No instala redistribuibles sin manifiesto revisado ni ejecuta scripts remotos. `make check-nt-dependencies check-nt-dependencies-pe` desde la raíz (el segundo requiere MinGW). [Contrato y alcance](../../docs/upstream-22-winetricks.md).
