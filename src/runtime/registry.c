@@ -229,3 +229,138 @@ int32_t NT_MS_ABI nt_RegQueryValueExW(uintptr_t handle,const uint16_t *name,uint
     close(guard);
     return status;
 }
+
+/* M5-04: ANSI entry points over the same Unicode key/handle authority.
+ * The current ACP is supplied by the existing NLS runtime; never Linux
+ * locale. No additional persistence backend or elevated access. */
+static bool registry_ansi_name(const char *s, uint16_t *wide, size_t capacity)
+{
+    if (!s) { wide[0]=0; return true; }
+    size_t n=strnlen(s,capacity);
+    return n<capacity && nt_MultiByteToWideChar(0,0,s,(int32_t)n+1,wide,(int32_t)capacity)>0;
+}
+
+int32_t NT_MS_ABI nt_RegOpenKeyExA(uintptr_t base,const char *subkey,uint32_t options,
+                                   uint32_t access,uintptr_t *result)
+{
+    uint16_t wide[PATH_MAX];
+    if(!registry_ansi_name(subkey,wide,PATH_MAX)) return NT_ERROR_INVALID_NAME;
+    return nt_RegOpenKeyExW(base,subkey?wide:NULL,options,access,result);
+}
+
+int32_t NT_MS_ABI nt_RegCreateKeyExA(uintptr_t base,const char *subkey,uint32_t reserved,
+    char *class_name,uint32_t options,uint32_t access,const void *security,
+    uintptr_t *result,uint32_t *disposition)
+{
+    if(class_name && *class_name) return NT_ERROR_INVALID_PARAMETER;
+    uint16_t wide[PATH_MAX];
+    if(!registry_ansi_name(subkey,wide,PATH_MAX)) return NT_ERROR_INVALID_NAME;
+    return nt_RegCreateKeyExW(base,subkey?wide:NULL,reserved,NULL,options,access,security,result,disposition);
+}
+
+int32_t NT_MS_ABI nt_RegSetValueExA(uintptr_t handle,const char *name,uint32_t reserved,
+                                    uint32_t type,const unsigned char *data,uint32_t size)
+{
+    uint16_t wide[512];
+    if(!registry_ansi_name(name,wide,512)) return NT_ERROR_INVALID_NAME;
+    if(type!=REG_SZ) return nt_RegSetValueExW(handle,name?wide:NULL,reserved,type,data,size);
+    if(reserved || !data || !size || size>MAX_VALUE/2 || data[size-1] ||
+       memchr(data,0,size-1)) return NT_ERROR_INVALID_PARAMETER;
+    uint16_t *converted=malloc((size_t)size*sizeof(*converted));
+    if(!converted) return NT_ERROR_NOT_ENOUGH_MEMORY;
+    int32_t units=nt_MultiByteToWideChar(0,0,(const char*)data,(int32_t)size,converted,(int32_t)size);
+    int32_t status=units>0 ? nt_RegSetValueExW(handle,name?wide:NULL,0,type,
+                   (const unsigned char*)converted,(uint32_t)units*2) : NT_ERROR_INVALID_PARAMETER;
+    free(converted);
+    return status;
+}
+
+static int32_t registry_query_ansi(uintptr_t handle,const uint16_t *name,
+                                  uint32_t *type,unsigned char *data,uint32_t *size)
+{
+    if(data && !size) return NT_ERROR_INVALID_PARAMETER;
+    /* The legacy hive admits at most MAX_VALUE UTF-8 bytes; a Unicode
+     * query can expand to twice that size plus a UTF-16 terminator.
+     * Read once under the same W guard; never combine two value versions. */
+    uint32_t length=2u*(MAX_VALUE+1u), kind=0;
+    unsigned char *value=malloc(length);
+    if(!value) return NT_ERROR_NOT_ENOUGH_MEMORY;
+    int32_t status=nt_RegQueryValueExW(handle,name,NULL,&kind,value,&length);
+    if(status) {free(value);return status;}
+    char *ansi=NULL;
+    const unsigned char *bytes=value;
+    if(kind==REG_SZ) {
+        int32_t n=nt_WideCharToMultiByte(0,0,(const uint16_t*)value,(int32_t)(length/2),NULL,0,NULL,NULL);
+        if(n<=0) {free(value);return 13;}
+        ansi=malloc((size_t)n);
+        if(!ansi) {free(value);return NT_ERROR_NOT_ENOUGH_MEMORY;}
+        if(nt_WideCharToMultiByte(0,0,(const uint16_t*)value,(int32_t)(length/2),ansi,n,NULL,NULL)!=n) {
+            free(ansi);free(value);return 13;
+        }
+        bytes=(const unsigned char*)ansi;
+        length=(uint32_t)n;
+    }
+    const bool fits=!data || *size>=length;
+    if(size) *size=length;
+    if(type) *type=kind;
+    if(data && fits && length) memcpy(data,bytes,length);
+    free(ansi);free(value);
+    return fits?0:234;
+}
+
+int32_t NT_MS_ABI nt_RegQueryValueExA(uintptr_t handle,const char *name,uint32_t *reserved,
+                                    uint32_t *type,unsigned char *data,uint32_t *size)
+{
+    uint16_t wide[512];
+    if(reserved || (data && !size)) return NT_ERROR_INVALID_PARAMETER;
+    if(!registry_ansi_name(name,wide,512)) return NT_ERROR_INVALID_NAME;
+    return registry_query_ansi(handle,name?wide:NULL,type,data,size);
+}
+
+int32_t NT_MS_ABI nt_RegDeleteValueA(uintptr_t handle,const char *name)
+{
+    uint16_t wide[512];
+    if(!registry_ansi_name(name,wide,512)) return NT_ERROR_INVALID_NAME;
+    return nt_RegDeleteValueW(handle,name?wide:NULL);
+}
+
+/* Both APIs share the same enumeration index and original Unicode name.
+ * In particular, query values by the original name even if ANSI display
+ * requires substitution for a character outside the code page. */
+static int32_t registry_enum_ansi(uintptr_t handle,uint32_t index,bool keys_only,
+    char *name,uint32_t *name_size,uint16_t wide[512],struct nt_file_time *last_write)
+{
+    if(!name || !name_size) return NT_ERROR_INVALID_PARAMETER;
+    uint32_t count=512;
+    struct nt_file_time time={0};
+    int32_t status=registry_enum(handle,index,keys_only,wide,&count,last_write?&time:NULL);
+    if(status) return status;
+    int32_t n=nt_WideCharToMultiByte(0,0,wide,(int32_t)count+1,NULL,0,NULL,NULL);
+    if(n<=0) return 13;
+    uint32_t capacity=*name_size;
+    *name_size=(uint32_t)n-1;
+    if(capacity<(uint32_t)n) return 234;
+    if(nt_WideCharToMultiByte(0,0,wide,(int32_t)count+1,name,n,NULL,NULL)!=n) return 13;
+    if(last_write) *last_write=time;
+    return 0;
+}
+
+int32_t NT_MS_ABI nt_RegEnumKeyExA(uintptr_t handle,uint32_t index,char *name,uint32_t *size,
+    uint32_t *reserved,char *class_name,uint32_t *class_size,struct nt_file_time *last_write)
+{
+    if(reserved || (class_name && (!class_size || !*class_size))) return NT_ERROR_INVALID_PARAMETER;
+    uint16_t wide[512];
+    int32_t status=registry_enum_ansi(handle,index,true,name,size,wide,last_write);
+    if(!status) {if(class_name) *class_name=0; if(class_size) *class_size=0;}
+    return status;
+}
+
+int32_t NT_MS_ABI nt_RegEnumValueA(uintptr_t handle,uint32_t index,char *name,uint32_t *name_size,
+    uint32_t *reserved,uint32_t *type,unsigned char *data,uint32_t *size)
+{
+    if(reserved || (data && !size)) return NT_ERROR_INVALID_PARAMETER;
+    uint16_t wide[512];
+    int32_t status=registry_enum_ansi(handle,index,false,name,name_size,wide,NULL);
+    if(status) return status;
+    return registry_query_ansi(handle,wide,type,data,size);
+}
