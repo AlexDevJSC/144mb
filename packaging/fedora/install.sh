@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
     printf 'Uso: bash install.sh COMMIT [ruta/a/programa.exe]\n'
     printf 'Descarga el repositorio, prueba e instala el runtime en tu usuario.\n'
-    printf 'Después puedes abrir cada EXE con pe-isolated-run. El argumento opcional lo abre al terminar.\n'
+    printf 'Después puedes abrir cada EXE con ntnative-open. El argumento opcional lo abre al terminar.\n'
 }
 
 fail() {
@@ -68,7 +68,7 @@ root="$HOME/.local/share/nt-native-linux"
 bin="$HOME/.local/bin"
 checkout="$root/source"
 version="$root/versions/$revision"
-commands=(nt-native-probe pe-isolated-run nt-vulkan-probe pe-import-audit nt-fs-supervisor nt-dos83-fuse nt-dos83-landlock nt-dos83-mediator)
+commands=(nt-native-probe pe-isolated-run ntnative-open nt-vulkan-probe pe-import-audit nt-fs-supervisor nt-dos83-fuse nt-dos83-landlock nt-dos83-mediator)
 
 (
     mkdir -p -- "$root" "$bin"
@@ -115,6 +115,7 @@ commands=(nt-native-probe pe-isolated-run nt-vulkan-probe pe-import-audit nt-fs-
     fi
     "$candidate/bin/nt-native-probe"
     "$candidate/bin/pe-isolated-run" --help >/dev/null 2>&1
+    "$candidate/bin/ntnative-open" --help >/dev/null
     test -r "$candidate/lib/nt-native-linux/dxc/lib/libdxcompiler.so"
     if [[ $candidate != "$version" ]]; then
         mkdir -p -- "$root/versions"
@@ -133,8 +134,8 @@ commands=(nt-native-probe pe-isolated-run nt-vulkan-probe pe-import-audit nt-fs-
 
 printf 'Instalación lista (%s).\n' "$revision"
 printf 'Código fuente en %s\n' "$checkout"
-printf 'Lanzador en %s\n' "$bin/pe-isolated-run"
+printf 'Lanzador en %s\n' "$bin/ntnative-open"
 
 if [[ -n $executable ]]; then
-    exec "$version/bin/pe-isolated-run" "$executable"
+    exec "$version/bin/ntnative-open" -- "$executable"
 fi

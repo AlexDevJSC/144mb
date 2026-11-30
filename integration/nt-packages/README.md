@@ -54,3 +54,7 @@ La versión inicial del kit no había sido subida ni probado un EXE con el kit. 
 ## 24 — GameMode
 
 Estado: para pruebas. `NT_HOST_IO_PRIORITY=2`, `NT_HOST_PERFORMANCE=1` y `NT_HOST_INHIBIT_IDLE=1` habilitan hints host opcionales; se conserva una política explícita y no hay privilegios extra. `make check-host-ioprio check-host-session` desde la raíz prueba el contrato y el ciclo de vida con doble D-Bus. [Revisión y alcance](../../docs/upstream-24-gamemode.md).
+
+## 23 — UMU Launcher
+
+Estado: para pruebas. `ntnative-open` es el lanzador host integrado en Make/RPM e instalador Fedora. Perfiles XDG privados opcionales, TOML estricto, catálogo/alias local, pin de revisión instalada, plan offline, y delegación al backend PE aislado existente. No requiere Steam, UMU ni Proton. `make check-nt-application` desde la raíz. [Contrato y alcance](../../docs/upstream-23-umu-launcher.md).

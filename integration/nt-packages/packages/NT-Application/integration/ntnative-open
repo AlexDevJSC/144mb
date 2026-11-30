@@ -1,8 +1,287 @@
-#!/usr/bin/env bash
-set -euo pipefail
-(( $# >= 1 )) || { echo 'Usage: ntnative-open /path/app.exe [args...]' >&2; exit 2; }
-exe=$(realpath -e -- "$1"); shift
-[[ -f "$exe" ]] || exit 2
-# Existing audited sandbox. Do not silently run PE in unconfined Wine.
-command -v pe-isolated-run >/dev/null || { echo 'Existing NT launcher not installed' >&2; exit 3; }
-exec pe-isolated-run "$exe" "$@"
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Trusted host entrypoint, independent of Steam. No code from UMU is copied."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tomllib
+
+SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
+APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority"}
+MAX_CONFIG = 65536
+
+
+def fail(message):
+    raise ValueError(message)
+
+
+def string(value, label, maximum=4096):
+    if type(value) is not str or not value or len(value) > maximum or "\0" in value:
+        fail(f"invalid {label}")
+    return value
+
+
+def app_id(value):
+    if not APP.fullmatch(string(value, "app_id", 64)):
+        fail("app_id must be 1..64 lowercase ASCII letters, digits, dot, underscore or hyphen")
+    return value
+
+
+def revision(value):
+    if not SHA.fullmatch(string(value, "runtime", 40)):
+        fail("runtime must be an installed 40-character lowercase Git revision")
+    return value
+
+
+def absolute(value, base):
+    value = string(value, "path")
+    if value.startswith("~/"):
+        return Path.home() / value[2:]
+    if value.startswith("~"):
+        fail("only ~/ home expansion is supported")
+    p = Path(value)
+    return p if p.is_absolute() else base / p
+
+
+def read_toml(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            fail("configuration must be a regular file")
+        data = f.read(MAX_CONFIG + 1)
+    if len(data) > MAX_CONFIG:
+        fail("configuration too large")
+    return tomllib.loads(data.decode("utf-8"))
+
+
+def read_config(path):
+    obj = read_toml(path)
+    if set(obj) != {"nt"} or type(obj["nt"]) is not dict:
+        fail("configuration requires only the [nt] table")
+    cfg = obj["nt"]
+    if set(cfg) - KEYS or not {"exe", "app_id"} <= set(cfg):
+        fail("unknown or missing configuration keys")
+    app_id(cfg["app_id"])
+    if "store" in cfg:
+        app_id(cfg["store"])  # metadata only; never chooses a script or entitlement
+    if "runtime" in cfg:
+        revision(cfg["runtime"])
+    args = cfg.get("args", [])
+    if type(args) is not list or len(args) > 256 or any(type(a) is not str or "\0" in a or len(a) > 32767 for a in args):
+        fail("args must be an array of at most 256 strings")
+    for key in ("performance", "inhibit_idle"):
+        if key in cfg and type(cfg[key]) is not bool:
+            fail(f"{key} must be a boolean")
+    if "io_priority" in cfg and (type(cfg["io_priority"]) is not int or not 0 <= cfg["io_priority"] <= 7):
+        fail("io_priority must be an integer 0..7")
+    cfg["exe"] = absolute(cfg["exe"], path.parent)
+    cfg["args"] = args
+    return cfg
+
+
+def catalog_root():
+    root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not root.is_absolute():
+        fail("XDG_CONFIG_HOME must be absolute")
+    return root / "nt-native-linux" / "apps"
+
+
+def catalog_profile(ident):
+    ident = app_id(ident)
+    if ident == "aliases":
+        fail("aliases is reserved for the catalog")
+    cfg = read_config(catalog_root() / (ident + ".toml"))
+    if cfg["app_id"] != ident:
+        fail("profile filename does not match app_id")
+    return cfg
+
+
+def store_profile(store, external_id):
+    store = app_id(store)
+    external_id = string(external_id, "store_id", 256)
+    obj = read_toml(catalog_root() / "aliases.toml")
+    if set(obj) != {"aliases"} or type(obj["aliases"]) is not dict:
+        fail("invalid alias catalog")
+    for key, entries in obj["aliases"].items():
+        app_id(key)
+        if type(entries) is not dict:
+            fail("invalid store alias table")
+        for external, ident in entries.items():
+            string(external, "store_id", 256)
+            app_id(ident)
+    ident = obj["aliases"].get(store, {}).get(external_id)
+    if ident is None:
+        fail("store identifier is not registered in the local catalog")
+    return catalog_profile(ident)
+
+
+def list_profiles():
+    root = catalog_root()
+    if root.is_dir():
+        for path in sorted(root.glob("*.toml")):
+            if path.name == "aliases.toml" or not APP.fullmatch(path.stem):
+                continue
+            try:
+                catalog_profile(path.stem)
+            except (OSError, ValueError, UnicodeError):
+                continue
+            print(path.stem)
+
+
+def private_dir(parent, name):
+    """No symlink, same UID, private permissions; concurrent mkdir allowed."""
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        try:
+            os.mkdir(name, 0o700, dir_fd=fd)
+        except FileExistsError:
+            pass
+        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        try:
+            s = os.fstat(child)
+            if s.st_uid != os.geteuid() or s.st_mode & 0o077:
+                fail("application directory is not private")
+        finally:
+            os.close(child)
+    finally:
+        os.close(fd)
+    return parent / name
+
+
+def profile_root(env, variable, fallback, ident, create):
+    root = Path(env.get(variable) or Path.home() / fallback)
+    if not root.is_absolute():
+        fail(f"{variable} must be absolute")
+    if not create:
+        return root / "nt-native-apps" / ident
+    root.mkdir(parents=True, exist_ok=True)
+    s = root.stat()
+    if s.st_uid != os.geteuid() or s.st_mode & 0o022:
+        fail(f"{variable} base must be owned by user and not group/world writable")
+    return private_dir(private_dir(root, "nt-native-apps"), ident)
+
+
+def versions_root():
+    # Match packaging/fedora/install.sh exactly, not arbitrary PROTONPATH/PATH.
+    return Path.home() / ".local/share/nt-native-linux/versions"
+
+
+def trusted_runner(pin=None):
+    if pin:
+        rev = revision(pin)
+        root = versions_root() / rev
+        for p in (root, root / "bin"):
+            s = p.lstat()
+            if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.geteuid() or s.st_mode & 0o022:
+                fail("installed revision is not a trusted user directory")
+        path = root / "bin/pe-isolated-run"
+    else:
+        path = Path(__file__).resolve().with_name("pe-isolated-run")
+    s = path.lstat()
+    if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0, os.geteuid()) or s.st_mode & 0o022 or not os.access(path, os.X_OK):
+        fail("trusted native runtime unavailable; install the requested revision first")
+    return path
+
+
+def list_versions():
+    root = versions_root()
+    if root.is_dir():
+        for p in sorted(root.iterdir()):
+            if SHA.fullmatch(p.name):
+                try:
+                    trusted_runner(p.name)
+                except (ValueError, OSError):
+                    continue
+                print(p.name)
+
+
+def build_plan(cfg, env, create, grants=()):
+    exe = Path(cfg["exe"]).resolve(strict=True)
+    if not exe.is_file():
+        fail("expected a regular executable file")
+    runner = trusted_runner(cfg.get("runtime"))
+    env = dict(env)
+    ident = cfg.get("app_id")
+    # Never replace a supervised FS4 C: identity or select an older runtime
+    # that might not enforce the active storage contract.
+    supervised = any(env.get(k) for k in ("NT_FS_SUPERVISED", "NT_FS_SERVICE", "NT_FS_LOWER", "NT_FS4_PE_SERVICE_SOCKET", "NT_FS4_HANDLE_SOCKET"))
+    if supervised and (ident or cfg.get("runtime")):
+        fail("profile or revision override forbidden in an FS4-supervised session")
+    if ident:
+        env["XDG_STATE_HOME"] = str(profile_root(env, "XDG_STATE_HOME", ".local/state", ident, create))
+        env["XDG_CONFIG_HOME"] = str(profile_root(env, "XDG_CONFIG_HOME", ".config", ident, create))
+    for key, var in (("performance", "NT_HOST_PERFORMANCE"), ("inhibit_idle", "NT_HOST_INHIBIT_IDLE"), ("io_priority", "NT_HOST_IO_PRIORITY")):
+        if key in cfg:
+            env[var] = str(int(cfg[key]))
+    # -- prevents guest arguments from being interpreted as host flags.
+    command = [str(runner), *grants, "--", str(exe), *cfg.get("args", [])]
+    return command, env
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--config", type=Path)
+    p.add_argument("--profile", type=app_id)
+    p.add_argument("--store", type=app_id)
+    p.add_argument("--store-id")
+    p.add_argument("--list-profiles", action="store_true")
+    p.add_argument("--app-id", type=app_id)
+    p.add_argument("--runtime", type=revision)
+    p.add_argument("--plan", action="store_true", help="resolve offline; do not create profiles or execute")
+    p.add_argument("--list-runtimes", action="store_true")
+    for flag in ("share", "drive", "unc"):
+        p.add_argument("--" + flag, action="append", default=[], metavar="MAPPING",
+                       help="explicit host grant; validated by pe-isolated-run")
+    p.add_argument("exe", nargs="?")
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    a = p.parse_args(argv)
+    try:
+        grants = [v for flag in ("share", "drive", "unc")
+                  for mapping in getattr(a, flag) for v in ("--" + flag, string(mapping, "mapping"))]
+        selectors = sum(bool(x) for x in (a.config, a.profile, a.store or a.store_id))
+        if a.list_runtimes or a.list_profiles:
+            if selectors or a.exe or a.app_id or a.runtime or a.plan or grants or (a.list_runtimes and a.list_profiles):
+                fail("listing commands are standalone")
+            (list_versions if a.list_runtimes else list_profiles)()
+            return 0
+        if selectors:
+            if selectors != 1 or a.exe or a.app_id or a.runtime or a.args:
+                fail("select exactly one profile source, without direct launch options")
+            if a.config:
+                cfg = read_config(a.config.resolve(strict=True))
+            elif a.profile:
+                cfg = catalog_profile(a.profile)
+            else:
+                if not a.store or not a.store_id:
+                    fail("--store and --store-id are required together")
+                cfg = store_profile(a.store, a.store_id)
+        else:
+            if not a.exe:
+                fail("specify an executable or --config")
+            cfg = {"exe": absolute(a.exe, Path.cwd()), "args": a.args}
+            if a.app_id:
+                cfg["app_id"] = a.app_id
+            if a.runtime:
+                cfg["runtime"] = a.runtime
+        cmd, env = build_plan(cfg, os.environ, not a.plan, grants)
+        if a.plan:
+            # Never log guest arguments by default (may contain tokens).
+            print(json.dumps({"runtime": cmd[0], "exe": cmd[2 + len(grants)], "argument_count": len(cfg.get("args", [])),
+                              "explicit_grants": len(grants) // 2,
+                              "app_id": cfg.get("app_id"), "store": cfg.get("store"),
+                              "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
+                              "offline": True}, ensure_ascii=False))
+            return 0
+        os.execve(cmd[0], cmd, env)
+    except (OSError, ValueError, UnicodeError) as e:
+        print(f"ntnative-open: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

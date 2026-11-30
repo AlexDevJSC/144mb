@@ -166,3 +166,14 @@ Opcional, solo para el lanzamiento: `NT_HOST_IO_PRIORITY=2 build/pe-isolated-run
 El valor es 0–7 (0 es la prioridad best effort mayor); ausente no cambia nada.
 Opcionalmente `NT_HOST_PERFORMANCE=1` solicita el perfil performance al servicio del host y `NT_HOST_INHIBIT_IDLE=1` solicita inhibición de pantalla de la sesión. Las cookies se liberan al terminar el lanzador, sin exponer D-Bus al PE. No se necesita GameMode ni se cambia el planificador NT. `make check-host-ioprio check-host-session`. Estado de la selección GameMode: para pruebas; servicios reales Fedora/KDE pendientes.
 [Contrato y límites](docs/upstream-24-gamemode.md).
+
+### Lanzador NT-Application (revisión 23/UMU Launcher)
+
+```sh
+make check-nt-application
+build/ntnative-open --app-id example-game /ruta/app.exe
+build/ntnative-open --plan --config perfil.toml
+build/ntnative-open --list-runtimes
+```
+
+Sin `--app-id` conserva el perfil histórico. Con perfil, usa estado y configuración privados por aplicación. El catálogo local y las revisiones instaladas se seleccionan explícitamente sin descargas ni scripts remotos. Las sesiones supervisadas FS4 no admiten override de perfil o revisión. [Contrato, ejemplos y límites](docs/upstream-23-umu-launcher.md). Estado: para pruebas.
