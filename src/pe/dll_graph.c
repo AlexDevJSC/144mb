@@ -6,6 +6,7 @@
 #include "ntnative/guest_boundary_runtime.h"
 #include "../runtime/winbase.h"
 #include "../runtime/host_profile_policy.h"
+#include "../runtime/provider_lock.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -35,6 +36,7 @@ struct graph_module {
 struct pe_dll_graph {
     int directory_fd;
     struct nt_provider_policy providers;
+    struct nt_provider_lock provider_lock;
     pthread_mutex_t lock; /* Recursive for DLL imports and DllMain callbacks. */
     struct graph_module modules[MAX_DLLS];
     struct graph_module *loading;
@@ -161,7 +163,7 @@ static int open_dll_case_insensitive(int directory_fd, const char *name)
         errno = ENOENT;
         return -1;
     }
-    return openat(directory_fd, candidate, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    return openat(directory_fd, candidate, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 }
 
 /* Only a single pre-opened root can supply guest libraries; Windows guest
@@ -197,6 +199,12 @@ static bool read_dll(struct pe_dll_graph *graph, const char *name,
     close(fd);
     if (done != *size) {
         free(data);
+        return false;
+    }
+    if (graph->provider_lock.count &&
+        !nt_provider_lock_match(nt_provider_lock_find(&graph->provider_lock, name), data, *size)) {
+        free(data);
+        errno = EACCES;
         return false;
     }
     *bytes = data;
@@ -243,7 +251,8 @@ static struct graph_module *load_module(struct pe_dll_graph *graph,
 {
     char name[MAX_DLL_NAME];
     if (!valid_module_name(requested, name) ||
-        nt_provider_choose(&graph->providers,name,reserved_module(name)) != NT_PROVIDER_PE_LOCAL)
+        nt_provider_choose(&graph->providers,name,reserved_module(name)) != NT_PROVIDER_PE_LOCAL ||
+        (graph->provider_lock.count && !nt_provider_lock_find(&graph->provider_lock, name)))
         return NULL;
     struct graph_module *module = find_module(graph, name);
     if (module != NULL) {
@@ -567,7 +576,8 @@ struct pe_dll_graph *pe_dll_graph_create(const char *directory)
         return NULL;
     }
     if (!nt_provider_policy_init(&graph->providers, getenv("NT_HOST_DLL_NATIVE_ONLY"),
-                                 getenv("NT_HOST_DLL_EXTERNAL_ALLOW"))) {
+                                 getenv("NT_HOST_DLL_EXTERNAL_ALLOW")) ||
+        !nt_provider_lock_parse(&graph->provider_lock, getenv("NT_HOST_PROVIDER_LOCK"))) {
         close(fd);
         free(graph);
         errno=EINVAL;
@@ -588,6 +598,22 @@ struct pe_dll_graph *pe_dll_graph_create(const char *directory)
         return NULL;
     }
     graph->directory_fd = fd;
+    /* Admit the whole declared set before resolving any guest imports.
+     * Each subsequent mapping rehashes the bytes it actually consumes.
+     * There is no fallback to another external DLL or a native override. */
+    for (size_t i = 0; i < graph->provider_lock.count; ++i) {
+        const char *name = graph->provider_lock.modules[i].name;
+        unsigned char *data = NULL;
+        size_t length = 0;
+        if (nt_provider_choose(&graph->providers, name, reserved_module(name)) != NT_PROVIDER_PE_LOCAL ||
+            !read_dll(graph, name, &data, &length)) {
+            fprintf(stderr, "Provider set admission failed: %s\n", name);
+            pe_dll_graph_destroy(graph);
+            errno = EACCES;
+            return NULL;
+        }
+        free(data);
+    }
     graph->next_tls_index = 1; /* EXE static TLS is always index zero. */
     return graph;
 }
