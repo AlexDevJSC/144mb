@@ -1,6 +1,8 @@
 {
   "name": "umu-launcher",
   "url": "https://github.com/Open-Wine-Components/umu-launcher",
-  "policy": "reference for runtime launch outside Steam",
-  "command": "python3 tools/source_layout.py import umu-launcher /path/to/checkout <commit> vendor/umu-launcher"
+  "policy": "Capacidades seleccionadas integradas: perfiles XDG privados, TOML, catálogo/alias local, pin de revisión instalada, execve del backend nativo, plan offline, reutilización del instalador atómico existente. Sin Steam/Proton obligatorio, descargas o scripts remotos.",
+  "command": "python3 tools/source_layout.py import umu-launcher /path/to/checkout <commit> vendor/umu-launcher",
+  "reviewed_revision": "e2b203a1fdd2af9f35166f5713cb3f85d72587e2",
+  "status": "para pruebas"
 }

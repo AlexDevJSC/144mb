@@ -1450,9 +1450,10 @@ check-stage4-quantum: $(BUILD_DIR)/stage4-quantum-host
 benchmark: $(BUILD_DIR)/counter-bench
 	$(BUILD_DIR)/counter-bench
 
-install: $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
+install: $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
 	install -D -m 0755 "$(BUILD_DIR)/nt-native-probe" "$(DESTDIR)$(BINDIR)/nt-native-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-isolated-run" "$(DESTDIR)$(BINDIR)/pe-isolated-run"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-open" "$(DESTDIR)$(BINDIR)/ntnative-open"
 	install -D -m 0755 "$(BUILD_DIR)/nt-vulkan-probe" "$(DESTDIR)$(BINDIR)/nt-vulkan-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-import-audit" "$(DESTDIR)$(BINDIR)/pe-import-audit"
 	install -D -m 0755 "$(BUILD_DIR)/nt-dos83-mediator" "$(DESTDIR)$(BINDIR)/nt-dos83-mediator"
@@ -1507,3 +1508,12 @@ $(BUILD_DIR)/host-session-test: tests/host_session_test.c integration/nt-package
 $(BUILD_DIR)/host-session-fake/libsystemd.so.0: tests/host_session_fake_bus.c | $(BUILD_DIR)
 	mkdir -p "$(BUILD_DIR)/host-session-fake"
 	$(CC) $(CPPFLAGS) $(WARN_CFLAGS) $(CFLAGS) -fPIC -shared $(LDFLAGS) "$<" -o "$@"
+
+# NT-Application (UMU-inspired): native host orchestration, not a PE backend.
+.PHONY: check-nt-application
+all: $(BUILD_DIR)/ntnative-open
+check: check-nt-application
+$(BUILD_DIR)/ntnative-open: integration/nt-packages/packages/NT-Application/integration/ntnative-open | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+check-nt-application: $(BUILD_DIR)/ntnative-open
+	python3 -W error::ResourceWarning tests/nt_application_test.py "$(BUILD_DIR)/ntnative-open"

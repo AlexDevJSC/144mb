@@ -72,7 +72,10 @@
   "umu-launcher": {
     "package": "NT-Application",
     "url": "https://github.com/Open-Wine-Components/umu-launcher",
-    "policy": "reference for runtime launch outside Steam"
+    "policy": "Capacidades seleccionadas integradas: perfiles XDG privados, TOML, catálogo/alias local, pin de revisión instalada, execve del backend nativo, plan offline, reutilización del instalador atómico existente. Sin Steam/Proton obligatorio, descargas o scripts remotos.",
+    "reviewed_revision": "e2b203a1fdd2af9f35166f5713cb3f85d72587e2",
+    "review": "docs/upstream-23-umu-launcher.md",
+    "status": "para pruebas"
   },
   "mangohud": {
     "package": "NT-QA",

@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the installed-layout launcher with an inert native runner, never a PE."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SOURCE = Path(sys.argv.pop(1)).resolve()
+RUNNER = '''#!/usr/bin/env python3
+import json, os, sys
+print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY")}))
+sys.exit(37)
+'''
+
+
+class Launch(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.launcher = self.bin / "ntnative-open"
+        shutil.copyfile(SOURCE, self.launcher)
+        self.launcher.chmod(0o755)
+        self.runner = self.bin / "pe-isolated-run"
+        self.make_runner(self.runner)
+        self.exe = self.root / "game name.exe"
+        self.exe.write_bytes(b"not executed")
+        self.cfg = self.root / "profile.toml"
+        self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"}
+
+    def make_runner(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(RUNNER)
+        path.chmod(0o755)
+
+    def run_launcher(self, *args, env=None, expect=0):
+        proc = subprocess.run([str(self.launcher), *map(str, args)], env=self.env if env is None else env,
+                              cwd=self.root, text=True, capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode, expect, proc.stderr)
+        return proc
+
+    def config(self, extra="", ident="game-1"):
+        self.cfg.write_text(f'[nt]\nexe = "game name.exe"\napp_id = "{ident}"\n' + extra)
+        return self.cfg
+
+    def test_direct_arguments_and_exit(self):
+        result = json.loads(self.run_launcher(self.exe, "--worker", "a b", "", "$(touch bad)", expect=37).stdout)
+        self.assertEqual(result["argv"], ["--", str(self.exe), "--worker", "a b", "", "$(touch bad)"])
+        self.assertIsNone(result["state"])
+        self.assertFalse((self.root / "bad").exists())
+
+    def test_profile_config_and_plan(self):
+        cfg = self.config('store = "gog"\nargs = ["a b", "", "--share", "foo"]\nperformance = true\ninhibit_idle = false\nio_priority = 2\n')
+        p = json.loads(self.run_launcher("--plan", "--config", cfg).stdout)
+        self.assertEqual(p["argument_count"], 4)
+        self.assertNotIn("args", p)
+        self.assertEqual(p["store"], "gog")
+        self.assertFalse(Path(p["state_home"]).exists())
+        r = json.loads(self.run_launcher("--config", cfg, expect=37).stdout)
+        self.assertEqual(r["argv"], ["--", str(self.exe), "a b", "", "--share", "foo"])
+        self.assertEqual((r["performance"], r["idle"], r["io"]), ("1", "0", "2"))
+        for k in ("state", "config"):
+            self.assertEqual(Path(r[k]).stat().st_mode & 0o777, 0o700)
+        r2 = json.loads(self.run_launcher("--app-id", "other", self.exe, expect=37).stdout)
+        self.assertNotEqual(r["state"], r2["state"])
+        r3 = json.loads(self.run_launcher("--app-id", "game-1", self.exe, expect=37).stdout)
+        self.assertEqual(r["state"], r3["state"])
+
+    def test_explicit_grants(self):
+        r = json.loads(self.run_launcher("--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", self.exe, expect=37).stdout)
+        self.assertEqual(r["argv"], ["--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", "--", str(self.exe)])
+
+    def test_pin_and_offline(self):
+        pin = "a" * 40
+        base = self.home / ".local/share/nt-native-linux/versions"
+        pinned = base / pin / "bin/pe-isolated-run"
+        self.make_runner(pinned)
+        self.assertEqual(self.run_launcher("--list-runtimes").stdout.strip(), pin)
+        p = json.loads(self.run_launcher("--runtime", pin, "--plan", self.exe).stdout)
+        self.assertEqual(p["runtime"], str(pinned))
+        self.run_launcher("--runtime", "b" * 40, self.exe, expect=2)
+        self.run_launcher("--runtime", pin, self.exe, env=dict(self.env, NT_FS_SERVICE="1"), expect=2)
+        pinned.chmod(0o777)
+        self.assertEqual(self.run_launcher("--list-runtimes").stdout, "")
+        self.run_launcher("--runtime", pin, self.exe, expect=2)
+
+    def test_invalid_and_supervised(self):
+        for extra in ('args = "unsafe"\n', 'io_priority = true\n', 'io_priority = 8\n', 'performance = 1\n', 'runtime = "latest"\n', 'share = ["Documents=/"]\n', 'prefix = "/"\n'):
+            self.run_launcher("--config", self.config(extra), expect=2)
+        self.run_launcher("--config", self.config(ident="../bad"), expect=2)
+        env = dict(self.env, NT_FS_SUPERVISED="1")
+        self.run_launcher("--app-id", "game", self.exe, env=env, expect=2)
+        self.run_launcher(self.exe, env=env, expect=37)
+        self.cfg.write_bytes(b"x" * 65537)
+        self.run_launcher("--config", self.cfg, expect=2)
+        self.cfg.unlink()
+        os.mkfifo(self.cfg)
+        self.run_launcher("--config", self.cfg, expect=2)
+
+    def test_profile_symlink_and_untrusted_runtime(self):
+        state = self.home / ".local/state"
+        state.mkdir(parents=True)
+        (state / "nt-native-apps").mkdir(mode=0o700)
+        (state / "nt-native-apps/game").symlink_to(self.root, target_is_directory=True)
+        self.run_launcher("--app-id", "game", self.exe, expect=2)
+        self.runner.unlink()
+        self.runner.symlink_to("/bin/true")
+        self.run_launcher(self.exe, expect=2)
+
+    def test_catalog_and_store_alias(self):
+        root = self.home / ".config/nt-native-linux/apps"
+        root.mkdir(parents=True)
+        profile = root / "game-1.toml"
+        profile.write_text('[nt]\nexe = ' + json.dumps(str(self.exe)) + '\napp_id = "game-1"\nargs = ["--safe"]\n')
+        (root / "aliases.toml").write_text('[aliases.gog]\n"Product 123" = "game-1"\n[aliases.egs]\ncatnip = "game-1"\n')
+        self.assertEqual(self.run_launcher("--list-profiles").stdout.strip(), "game-1")
+        x = json.loads(self.run_launcher("--profile", "game-1", expect=37).stdout)
+        y = json.loads(self.run_launcher("--store", "gog", "--store-id", "Product 123", expect=37).stdout)
+        self.assertEqual(x, y)
+        self.run_launcher("--store", "gog", "--store-id", "unknown", expect=2)
+        self.run_launcher("--store", "gog", expect=2)
+        self.run_launcher("--profile", "game-1", "--config", profile, expect=2)
+        profile.write_text(profile.read_text().replace('app_id = "game-1"', 'app_id = "other"'))
+        self.run_launcher("--profile", "game-1", expect=2)
+
+    def test_concurrent_profile_creation(self):
+        command = [str(self.launcher), "--app-id", "parallel", str(self.exe)]
+        procs = [subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(8)]
+        states = set()
+        for proc in procs:
+            out, err = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 37, err)
+            states.add(json.loads(out)["state"])
+        self.assertEqual(len(states), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
