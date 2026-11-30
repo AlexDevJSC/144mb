@@ -1,0 +1,6 @@
+{
+  "name": "lutris",
+  "url": "https://github.com/lutris/lutris",
+  "policy": "study installer recipes; no arbitrary automatic execution",
+  "command": "python3 tools/source_layout.py import lutris /path/to/checkout <commit> vendor/lutris"
+}

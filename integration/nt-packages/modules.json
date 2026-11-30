@@ -1,0 +1,353 @@
+[
+  {
+    "package": "NT-Core",
+    "name": "pidfd",
+    "path": "packages/NT-Core/src/pidfd.c",
+    "header": "int nti_pidfd_open(pid_t pid);\nint nti_pidfd_signal(int fd, int sig);",
+    "pkg_config": null,
+    "description": "Identidad de proceso vía fd; autorización corresponde al supervisor.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "memfd",
+    "path": "packages/NT-Core/src/memfd.c",
+    "header": "int nti_section_fd(size_t bytes);",
+    "pkg_config": null,
+    "description": "Sección anónima con tamaño sellado; aún no implementa NtCreateSection.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "virtual_memory",
+    "path": "packages/NT-Core/src/virtual_memory.c",
+    "header": "void *nti_reserve(size_t bytes);\nint nti_protect(void *p,size_t bytes,int protection);\nint nti_release(void *p,size_t bytes);",
+    "pkg_config": null,
+    "description": "Reserva y protección W^X de memoria propia; no es gestor de direcciones NT.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "futex",
+    "path": "packages/NT-Core/src/futex.c",
+    "header": "int nti_futex_wait(uint32_t *p,uint32_t expected,const struct timespec *timeout);\nint nti_futex_wake(uint32_t *p,int count);",
+    "pkg_config": null,
+    "description": "Futex compartido; el llamador debe gestionar predicados atómicos y reintentos.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "eventfd",
+    "path": "packages/NT-Core/src/eventfd.c",
+    "header": "int nti_event_new(void);\nint nti_event_signal(int fd,uint64_t value);\nint nti_event_consume(int fd,uint64_t *value);",
+    "pkg_config": null,
+    "description": "Notificaciones acumulativas; no equivale por sí solo a evento NT manual/auto-reset.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "timerfd",
+    "path": "packages/NT-Core/src/timerfd.c",
+    "header": "int nti_timer_new(void);\nint nti_timer_arm(int fd,const struct itimerspec *spec);",
+    "pkg_config": null,
+    "description": "Temporizador monotónico relativo; no traduce FILETIME ni APC.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "ntsync",
+    "path": "packages/NT-Core/src/ntsync.c",
+    "header": "int nti_ntsync_open(void);",
+    "pkg_config": null,
+    "description": "Abre instancia ntsync; operaciones y ABI de ioctls deben importarse del UAPI real; no declara paridad.",
+    "test": null
+  },
+  {
+    "package": "NT-Io",
+    "name": "epoll",
+    "path": "packages/NT-Io/src/epoll.c",
+    "header": "int nti_epoll_new(void);\nint nti_epoll_add(int ep,int fd,uint32_t events,uint64_t key);\nint nti_epoll_wait(int ep,struct epoll_event *events,int count,int timeout_ms);",
+    "pkg_config": null,
+    "description": "Multiplexación Linux; falta semántica IOCP.",
+    "test": null
+  },
+  {
+    "package": "NT-Io",
+    "name": "io_uring",
+    "path": "packages/NT-Io/src/io_uring.c",
+    "header": "int nti_uring_read(int fd,void *buf,unsigned bytes,off_t offset);",
+    "pkg_config": "liburing",
+    "description": "Lectura real con io_uring; llamada bloqueante de laboratorio, no IOCP.",
+    "test": null
+  },
+  {
+    "package": "NT-FileSystem",
+    "name": "openat2",
+    "path": "packages/NT-FileSystem/src/openat2.c",
+    "header": "int nti_open_beneath(int rootfd,const char *path,int flags,mode_t mode);",
+    "pkg_config": null,
+    "description": "Apertura confinada, sin fallback inseguro. No sustituir autoridad FS4.",
+    "test": null
+  },
+  {
+    "package": "NT-FileSystem",
+    "name": "ofd_locks",
+    "path": "packages/NT-FileSystem/src/ofd_locks.c",
+    "header": "int nti_ofd_lock(int fd,short type,off_t offset,off_t length);",
+    "pkg_config": null,
+    "description": "Bloqueo OFD no bloqueante. Locks POSIX cooperativos, no FILE_SHARE completo.",
+    "test": null
+  },
+  {
+    "package": "NT-FileSystem",
+    "name": "inotify",
+    "path": "packages/NT-FileSystem/src/inotify.c",
+    "header": "int nti_inotify_new(void);\nint nti_inotify_watch(int fd,const char *path,uint32_t mask);",
+    "pkg_config": null,
+    "description": "Notificación de cambios; tratar IN_Q_OVERFLOW y reconciliar.",
+    "test": null
+  },
+  {
+    "package": "NT-FileSystem",
+    "name": "fanotify",
+    "path": "packages/NT-FileSystem/src/fanotify.c",
+    "header": "int nti_fanotify_new(void);",
+    "pkg_config": null,
+    "description": "Instancia de notificación por FID; autorización, marcas y permisos pendientes.",
+    "test": null
+  },
+  {
+    "package": "NT-FileSystem",
+    "name": "fuse3",
+    "path": "packages/NT-FileSystem/src/fuse3.c",
+    "header": "int nti_fuse_version(void);",
+    "pkg_config": "fuse3",
+    "description": "Sonda de biblioteca; montaje debe seguir siendo responsabilidad de FileSystem4.",
+    "test": null
+  },
+  {
+    "package": "NT-Security",
+    "name": "landlock",
+    "path": "packages/NT-Security/src/landlock.c",
+    "header": "int nti_landlock_abi(void);",
+    "pkg_config": null,
+    "description": "Detección ABI; no instala política; reutilizar política FS4.",
+    "test": null
+  },
+  {
+    "package": "NT-Security",
+    "name": "selinux",
+    "path": "packages/NT-Security/src/selinux.c",
+    "header": "int nti_selinux_enforcing(void);",
+    "pkg_config": "libselinux",
+    "description": "Consulta de estado, nunca desactiva SELinux.",
+    "test": null
+  },
+  {
+    "package": "NT-Security",
+    "name": "seccomp",
+    "path": "packages/NT-Security/src/seccomp.c",
+    "header": "int nti_seccomp_deny_ptrace(void);",
+    "pkg_config": "libseccomp",
+    "description": "Ejemplo de regla irreversible para proceso invitado; no es sandbox completo ni se aplica al supervisor.",
+    "test": null
+  },
+  {
+    "package": "NT-Security",
+    "name": "openssl",
+    "path": "packages/NT-Security/src/openssl.c",
+    "header": "int nti_sha256(const void *p,size_t n,unsigned char out[32]);",
+    "pkg_config": "openssl",
+    "description": "Hash real SHA-256; no reemplaza BCrypt/SChannel completo.",
+    "test": null
+  },
+  {
+    "package": "NT-Registry",
+    "name": "sqlite",
+    "path": "packages/NT-Registry/src/sqlite.c",
+    "header": "int nti_registry_open(const char *file,void **db);\nint nti_registry_set(void *db,const char *key,const char *name,int type,const void *data,int bytes);\nint nti_registry_get(void *db,const char *key,const char *name,int *type,void *buf,int *bytes);\nvoid nti_registry_close(void *db);",
+    "pkg_config": "sqlite3",
+    "description": "Backend experimental persistente KV tipado; claves normalizadas/autorizadas por llamador; NO semántica de registro NT completa.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "icu",
+    "path": "packages/NT-Core/src/icu.c",
+    "header": "int nti_utf16_to_utf8(const uint16_t *src,int len,char *dst,int cap,int *written);",
+    "pkg_config": "icu-uc",
+    "description": "Conversión Unicode estricta; no garantiza colación NTFS.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "libffi",
+    "path": "packages/NT-Core/src/libffi.c",
+    "header": "int nti_ffi_u64_pair(void (*fn)(void),uint64_t a,uint64_t b,uint64_t *out);",
+    "pkg_config": "libffi",
+    "description": "Llamada SysV de ejemplo; no puente MS x64 completo.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "libunwind",
+    "path": "packages/NT-Core/src/libunwind.c",
+    "header": "int nti_unwind_ip(uintptr_t *out);",
+    "pkg_config": "libunwind",
+    "description": "Unwind host; no sustituye tablas PE .pdata/.xdata.",
+    "test": null
+  },
+  {
+    "package": "NT-Core",
+    "name": "userfaultfd",
+    "path": "packages/NT-Core/src/userfaultfd.c",
+    "header": "int nti_userfaultfd_open(void);",
+    "pkg_config": null,
+    "description": "Negociación UFFD para fallos de usuario; no registra ni captura páginas aún.",
+    "test": null
+  },
+  {
+    "package": "NT-Network",
+    "name": "sockets",
+    "path": "packages/NT-Network/src/sockets.c",
+    "header": "int nti_tcp_connect(const char *host,const char *service,int *gai_error);",
+    "pkg_config": null,
+    "description": "DNS IPv4/IPv6 + TCP host, bloqueante; solo tras política de red del runtime.",
+    "test": null
+  },
+  {
+    "package": "NT-Network",
+    "name": "curl",
+    "path": "packages/NT-Network/src/curl.c",
+    "header": "int nti_http_fetch(const char *url,FILE *out,long *status);",
+    "pkg_config": "libcurl",
+    "description": "HTTP(S) host con verificación TLS; no WinHTTP completo. Inicializar libcurl globalmente antes de hilos.",
+    "test": null
+  },
+  {
+    "package": "NT-Graphics",
+    "name": "vulkan",
+    "path": "packages/NT-Graphics/src/vulkan.c",
+    "header": "int nti_vulkan_devices(uint32_t *count);",
+    "pkg_config": "vulkan",
+    "description": "Enumeración Vulkan real (RADV si ICD disponible), no DXGI Present.",
+    "test": null
+  },
+  {
+    "package": "NT-Graphics",
+    "name": "spirv_tools",
+    "path": "packages/NT-Graphics/src/spirv_tools.c",
+    "header": "int nti_spirv_validate(const uint32_t *words,size_t n);",
+    "pkg_config": "SPIRV-Tools",
+    "description": "Validación SPIR-V Vulkan 1.0; enlazar biblioteca C++ si proveedor lo requiere.",
+    "test": null
+  },
+  {
+    "package": "NT-Desktop",
+    "name": "wayland",
+    "path": "packages/NT-Desktop/src/wayland.c",
+    "header": "int nti_wayland_roundtrip(void);",
+    "pkg_config": "wayland-client",
+    "description": "Conexión al compositor de sesión; sin puente HWND.",
+    "test": null
+  },
+  {
+    "package": "NT-Input",
+    "name": "sdl",
+    "path": "packages/NT-Input/src/sdl.c",
+    "header": "int nti_sdl_joysticks(void);",
+    "pkg_config": "sdl2",
+    "description": "Enumera joysticks; sin traducción XInput/DirectInput.",
+    "test": null
+  },
+  {
+    "package": "NT-Audio",
+    "name": "pipewire",
+    "path": "packages/NT-Audio/src/pipewire.c",
+    "header": "const char *nti_pipewire_version(void);",
+    "pkg_config": "libpipewire-0.3",
+    "description": "Sonda versión; el grafo de audio requiere adaptador Wine/FAudio y negociación de formatos.",
+    "test": null
+  },
+  {
+    "package": "NT-Audio",
+    "name": "faudio",
+    "path": "packages/NT-Audio/src/faudio.c",
+    "header": "int nti_faudio_create(void **out);\nvoid nti_faudio_release(void *audio);",
+    "pkg_config": "FAudio",
+    "description": "Crea instancia FAudio host; falta ABI COM/MS x64.",
+    "test": null
+  },
+  {
+    "package": "NT-Audio",
+    "name": "fluidsynth",
+    "path": "packages/NT-Audio/src/fluidsynth.c",
+    "header": "int nti_midi_note(const char *sf2,int note,float *stereo,int frames);",
+    "pkg_config": "fluidsynth",
+    "description": "Renderiza nota a PCM estéreo sin dispositivo.",
+    "test": null
+  },
+  {
+    "package": "NT-Multimedia",
+    "name": "gstreamer",
+    "path": "packages/NT-Multimedia/src/gstreamer.c",
+    "header": "int nti_gst_has_element(const char *name);",
+    "pkg_config": "gstreamer-1.0",
+    "description": "Detección real de elemento multimedia; no Media Foundation.",
+    "test": null
+  },
+  {
+    "package": "NT-Multimedia",
+    "name": "ffmpeg",
+    "path": "packages/NT-Multimedia/src/ffmpeg.c",
+    "header": "int nti_ffmpeg_stream_count(const char *file);",
+    "pkg_config": "libavformat libavcodec libavutil",
+    "description": "Inspección de streams; invocar únicamente con archivo autorizado y dentro de sandbox.",
+    "test": null
+  },
+  {
+    "package": "NT-Desktop",
+    "name": "freetype",
+    "path": "packages/NT-Desktop/src/freetype.c",
+    "header": "int nti_font_glyph(const char *file,uint32_t codepoint);",
+    "pkg_config": "freetype2",
+    "description": "Localización de glifo; no GDI/DirectWrite.",
+    "test": null
+  },
+  {
+    "package": "NT-Desktop",
+    "name": "harfbuzz",
+    "path": "packages/NT-Desktop/src/harfbuzz.c",
+    "header": "int nti_shape_count(const char *file,const char *text);",
+    "pkg_config": "harfbuzz",
+    "description": "Shaping real, ejemplo cuenta glifos.",
+    "test": null
+  },
+  {
+    "package": "NT-Desktop",
+    "name": "fontconfig",
+    "path": "packages/NT-Desktop/src/fontconfig.c",
+    "header": "int nti_font_match(const char *family,char *out,size_t cap);",
+    "pkg_config": "fontconfig",
+    "description": "Resuelve fuente nativa por familia.",
+    "test": null
+  },
+  {
+    "package": "NT-Devices",
+    "name": "libusb",
+    "path": "packages/NT-Devices/src/libusb.c",
+    "header": "int nti_usb_count(void);",
+    "pkg_config": "libusb-1.0",
+    "description": "Enumera dispositivos accesibles; no concede acceso USB al invitado.",
+    "test": null
+  },
+  {
+    "package": "NT-Devices",
+    "name": "cups",
+    "path": "packages/NT-Devices/src/cups.c",
+    "header": "int nti_printer_count(void);",
+    "pkg_config": "cups",
+    "description": "Enumera destinos impresión; no spooler Win32 completo.",
+    "test": null
+  }
+]

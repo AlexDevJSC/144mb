@@ -1,0 +1,6 @@
+{
+  "name": "dxvk",
+  "url": "https://github.com/doitsujin/dxvk",
+  "policy": "build PE graphics DLLs; use one DXGI provider; zlib plus dependencies",
+  "command": "python3 tools/source_layout.py import dxvk /path/to/checkout <commit> vendor/dxvk"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "mangohud",
+  "url": "https://github.com/flightlessmango/MangoHud",
+  "policy": "optional telemetry; no injection by default",
+  "command": "python3 tools/source_layout.py import mangohud /path/to/checkout <commit> vendor/mangohud"
+}

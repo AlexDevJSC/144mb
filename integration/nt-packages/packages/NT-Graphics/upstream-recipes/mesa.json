@@ -1,0 +1,6 @@
+{
+  "name": "mesa",
+  "url": "https://gitlab.freedesktop.org/mesa/mesa",
+  "policy": "prefer distro driver; Gallium Nine only if useful; do not replace amdgpu",
+  "command": "python3 tools/source_layout.py import mesa /path/to/checkout <commit> vendor/mesa"
+}

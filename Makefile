@@ -1478,3 +1478,10 @@ install-fs4-storage-service: $(BUILD_DIR)/nt-dos83-fuse $(BUILD_DIR)/nt-dos83-me
 	install -D -m 0644 packaging/systemd/ntnative-storage.socket "$(DESTDIR)/usr/lib/systemd/system/ntnative-storage.socket"
 	install -D -m 0644 packaging/systemd/ntnative-storage.sysusers "$(DESTDIR)/usr/lib/sysusers.d/ntnative-storage.conf"
 	@echo 'INSTALLED only: administrator must provision dedicated UID, FUSE allow_other, and /etc/ntnative-storage.conf before enabling'
+
+# Opt-in host integration kit; does not change all/check/install or the PE runtime.
+.PHONY: check-nt-packages check-nt-packages-strict
+check-nt-packages:
+	$(MAKE) -C integration/nt-packages check
+check-nt-packages-strict:
+	$(MAKE) -C integration/nt-packages strict

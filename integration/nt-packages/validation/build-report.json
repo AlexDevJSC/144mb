@@ -1,0 +1,127 @@
+{
+  "compiled": [
+    "pidfd",
+    "memfd",
+    "virtual_memory",
+    "futex",
+    "eventfd",
+    "timerfd",
+    "ntsync",
+    "epoll",
+    "openat2",
+    "ofd_locks",
+    "inotify",
+    "fanotify",
+    "landlock",
+    "openssl",
+    "sqlite",
+    "icu",
+    "userfaultfd",
+    "sockets",
+    "curl"
+  ],
+  "missing_dependencies": [
+    {
+      "name": "io_uring",
+      "package": "NT-Io",
+      "reason": "pkg-config: liburing"
+    },
+    {
+      "name": "fuse3",
+      "package": "NT-FileSystem",
+      "reason": "pkg-config: fuse3"
+    },
+    {
+      "name": "selinux",
+      "package": "NT-Security",
+      "reason": "pkg-config: libselinux"
+    },
+    {
+      "name": "seccomp",
+      "package": "NT-Security",
+      "reason": "pkg-config: libseccomp"
+    },
+    {
+      "name": "libffi",
+      "package": "NT-Core",
+      "reason": "pkg-config: libffi"
+    },
+    {
+      "name": "libunwind",
+      "package": "NT-Core",
+      "reason": "pkg-config: libunwind"
+    },
+    {
+      "name": "vulkan",
+      "package": "NT-Graphics",
+      "reason": "pkg-config: vulkan"
+    },
+    {
+      "name": "spirv_tools",
+      "package": "NT-Graphics",
+      "reason": "pkg-config: SPIRV-Tools"
+    },
+    {
+      "name": "wayland",
+      "package": "NT-Desktop",
+      "reason": "pkg-config: wayland-client"
+    },
+    {
+      "name": "sdl",
+      "package": "NT-Input",
+      "reason": "pkg-config: sdl2"
+    },
+    {
+      "name": "pipewire",
+      "package": "NT-Audio",
+      "reason": "pkg-config: libpipewire-0.3"
+    },
+    {
+      "name": "faudio",
+      "package": "NT-Audio",
+      "reason": "pkg-config: FAudio"
+    },
+    {
+      "name": "fluidsynth",
+      "package": "NT-Audio",
+      "reason": "pkg-config: fluidsynth"
+    },
+    {
+      "name": "gstreamer",
+      "package": "NT-Multimedia",
+      "reason": "pkg-config: gstreamer-1.0"
+    },
+    {
+      "name": "ffmpeg",
+      "package": "NT-Multimedia",
+      "reason": "pkg-config: libavformat libavcodec libavutil"
+    },
+    {
+      "name": "freetype",
+      "package": "NT-Desktop",
+      "reason": "pkg-config: freetype2"
+    },
+    {
+      "name": "harfbuzz",
+      "package": "NT-Desktop",
+      "reason": "pkg-config: harfbuzz"
+    },
+    {
+      "name": "fontconfig",
+      "package": "NT-Desktop",
+      "reason": "pkg-config: fontconfig"
+    },
+    {
+      "name": "libusb",
+      "package": "NT-Devices",
+      "reason": "pkg-config: libusb-1.0"
+    },
+    {
+      "name": "cups",
+      "package": "NT-Devices",
+      "reason": "pkg-config: cups"
+    }
+  ],
+  "compile_errors": [],
+  "host_tests": "completed; see test output for SKIP and scope"
+}

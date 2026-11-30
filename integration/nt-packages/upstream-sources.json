@@ -1,0 +1,122 @@
+{
+  "wine": {
+    "package": "NT-Core",
+    "url": "https://github.com/wine-mirror/wine",
+    "policy": "distribute across NT domains; LGPL and per-file licenses; one coherent source build"
+  },
+  "reactos": {
+    "package": "NT-Research",
+    "url": "https://github.com/reactos/reactos",
+    "policy": "reference only; per-file licensing review; do not merge kernel/GPL code by default"
+  },
+  "proton": {
+    "package": "NT-Application",
+    "url": "https://github.com/ValveSoftware/Proton",
+    "policy": "reference and reviewed patch selection; preserve submodule revisions"
+  },
+  "dxvk": {
+    "package": "NT-Graphics",
+    "url": "https://github.com/doitsujin/dxvk",
+    "policy": "build PE graphics DLLs; use one DXGI provider; zlib plus dependencies"
+  },
+  "vkd3d-proton": {
+    "package": "NT-Graphics",
+    "url": "https://github.com/HansKristian-Work/vkd3d-proton",
+    "policy": "build PE graphics DLLs; match DXVK DXGI; LGPL plus dependencies"
+  },
+  "vkd3d": {
+    "package": "NT-Graphics",
+    "url": "https://gitlab.winehq.org/wine/vkd3d",
+    "policy": "alternative host library; no duplicate D3D12 provider"
+  },
+  "dxc": {
+    "package": "NT-Graphics",
+    "url": "https://github.com/microsoft/DirectXShaderCompiler",
+    "policy": "compiler and library; audit license"
+  },
+  "dxvk-nvapi": {
+    "package": "NT-Graphics",
+    "url": "https://github.com/jp7677/dxvk-nvapi",
+    "policy": "optional NVIDIA-specific backend; not required for AMD"
+  },
+  "d8vk": {
+    "package": "NT-Research",
+    "url": "https://github.com/AlpyneDreams/d8vk",
+    "policy": "historical reference; avoid duplicate D3D8 provider"
+  },
+  "gamescope": {
+    "package": "NT-Graphics",
+    "url": "https://github.com/ValveSoftware/gamescope",
+    "policy": "optional external compositor; no mandatory layer"
+  },
+  "mesa": {
+    "package": "NT-Graphics",
+    "url": "https://gitlab.freedesktop.org/mesa/mesa",
+    "policy": "prefer distro driver; Gallium Nine only if useful; do not replace amdgpu"
+  },
+  "lutris": {
+    "package": "NT-Application",
+    "url": "https://github.com/lutris/lutris",
+    "policy": "study installer recipes; no arbitrary automatic execution"
+  },
+  "bottles": {
+    "package": "NT-Application",
+    "url": "https://github.com/bottlesdevs/Bottles",
+    "policy": "study environment management; license review"
+  },
+  "winetricks": {
+    "package": "NT-Application",
+    "url": "https://github.com/Winetricks/winetricks",
+    "policy": "review dependency recipes and licensing; no automatic downloads"
+  },
+  "umu-launcher": {
+    "package": "NT-Application",
+    "url": "https://github.com/Open-Wine-Components/umu-launcher",
+    "policy": "reference for runtime launch outside Steam"
+  },
+  "mangohud": {
+    "package": "NT-QA",
+    "url": "https://github.com/flightlessmango/MangoHud",
+    "policy": "optional telemetry; no injection by default"
+  },
+  "gamemode": {
+    "package": "NT-Core",
+    "url": "https://github.com/FeralInteractive/gamemode",
+    "policy": "optional resource management; no automatic privileges"
+  },
+  "wine-staging": {
+    "package": "NT-Research",
+    "url": "https://github.com/wine-staging/wine-staging",
+    "policy": "review individual patch dependencies"
+  },
+  "ge-proton": {
+    "package": "NT-Research",
+    "url": "https://github.com/GloriousEggroll/proton-ge-custom",
+    "policy": "review individual compatibility patches"
+  },
+  "box64": {
+    "package": "NT-Research",
+    "url": "https://github.com/ptitSeb/box64",
+    "policy": "future ARM64 support, not needed AMD64"
+  },
+  "fex": {
+    "package": "NT-Research",
+    "url": "https://github.com/FEX-Emu/FEX",
+    "policy": "future ARM64 support, alternate to Box64"
+  },
+  "dosbox-staging": {
+    "package": "NT-Research",
+    "url": "https://github.com/dosbox-staging/dosbox-staging",
+    "policy": "optional DOS support; not NT PE execution"
+  },
+  "faudio": {
+    "package": "NT-Audio",
+    "url": "https://github.com/FNA-XNA/FAudio",
+    "policy": "prefer system library; source optional"
+  },
+  "mingw-w64": {
+    "package": "NT-Build",
+    "url": "https://github.com/mingw-w64/mingw-w64",
+    "policy": "headers and cross toolchain; not replace runtime"
+  }
+}

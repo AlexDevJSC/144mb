@@ -1,0 +1,6 @@
+{
+  "name": "box64",
+  "url": "https://github.com/ptitSeb/box64",
+  "policy": "future ARM64 support, not needed AMD64",
+  "command": "python3 tools/source_layout.py import box64 /path/to/checkout <commit> vendor/box64"
+}

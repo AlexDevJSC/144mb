@@ -144,3 +144,18 @@ DESTDIR="$PWD/build-stage" PREFIX=/usr`.
 El código y la documentación originales están bajo la [licencia MIT](LICENSE).
 Las dependencias de la plataforma conservan sus licencias. La comparación con
 Wine, Proton y ReactOS se documenta por separado del código que se ejecuta.
+
+## Paquetes NT de integración experimental (0.1)
+
+[Fuentes, adaptadores host y recetas upstream](integration/nt-packages/README.md).
+El kit distribuye el código upstream por dominio NT, sin un subsistema NT-Wine.
+Está separado del runtime PE actual: no sustituye Core4, FileSystem4 ni el broker.
+
+```sh
+make check-nt-packages         # compila y prueba dependencias presentes
+make check-nt-packages-strict  # falla si falta un adaptador o dependencia
+```
+
+La integración no descarga ni instala dependencias automáticamente. Los informes
+incluidos en `integration/nt-packages/validation/` son evidencia histórica local;
+la CI del repositorio y la aceptación física Fedora deben evaluarse por separado.

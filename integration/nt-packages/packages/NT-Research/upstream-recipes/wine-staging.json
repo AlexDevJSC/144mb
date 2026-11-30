@@ -1,0 +1,6 @@
+{
+  "name": "wine-staging",
+  "url": "https://github.com/wine-staging/wine-staging",
+  "policy": "review individual patch dependencies",
+  "command": "python3 tools/source_layout.py import wine-staging /path/to/checkout <commit> vendor/wine-staging"
+}

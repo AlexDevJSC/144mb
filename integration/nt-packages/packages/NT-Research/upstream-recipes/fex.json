@@ -1,0 +1,6 @@
+{
+  "name": "fex",
+  "url": "https://github.com/FEX-Emu/FEX",
+  "policy": "future ARM64 support, alternate to Box64",
+  "command": "python3 tools/source_layout.py import fex /path/to/checkout <commit> vendor/fex"
+}

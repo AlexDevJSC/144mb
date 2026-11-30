@@ -1,0 +1,4 @@
+// Run explicitly as an authorized operator: bpftrace syscall-count.bt PID
+// Counts read/write syscalls only; never records buffers or credentials.
+tracepoint:syscalls:sys_enter_read /pid == $1/ { @reads = count(); }
+tracepoint:syscalls:sys_enter_write /pid == $1/ { @writes = count(); }

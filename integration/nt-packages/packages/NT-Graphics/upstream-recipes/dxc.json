@@ -1,0 +1,6 @@
+{
+  "name": "dxc",
+  "url": "https://github.com/microsoft/DirectXShaderCompiler",
+  "policy": "compiler and library; audit license",
+  "command": "python3 tools/source_layout.py import dxc /path/to/checkout <commit> vendor/dxc"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "mingw-w64",
+  "url": "https://github.com/mingw-w64/mingw-w64",
+  "policy": "headers and cross toolchain; not replace runtime",
+  "command": "python3 tools/source_layout.py import mingw-w64 /path/to/checkout <commit> vendor/mingw-w64"
+}
