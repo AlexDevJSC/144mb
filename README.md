@@ -25,6 +25,19 @@ El plan offline expone la restricción seleccionada.
 `make check-nt-loader-ownership` (MinGW requerido para este último).
 No se afirma que DXVK, Wine o VKD3D-Proton estén integrados.
 
+### Admisión experimental M5-02
+
+La opción de perfil `provider_lock` (o variable host
+`NT_HOST_PROVIDER_LOCK`) fija un conjunto de DLL PE locales por SHA256.
+Formato `1:ID:REV:DLL=SHA256[,DLL=SHA256...]`, con revisión Git de
+40 hex y digest SHA256 de 64 hex. Sin rutas ni descargas; máximo 16 DLL.
+No reemplaza nativos, no certifica el ABI y no está soportado para
+sesiones FS4 supervisadas ni revisiones antiguas. La ausencia del campo
+mantiene la política v1. El hash debe obtenerse de un artefacto revisado
+y confiable; un hash calculado de código desconocido no autentica el origen.
+`make check-nt-provider-lock check-nt-loader-ownership`.
+[Avances y criterios de cierre M5-01..10](docs/provider-model5-implementation.md).
+
 ## Estado de la base 0.1.0
 
 - `NtQueryPerformanceCounter` en C, respaldado por `CLOCK_BOOTTIME`.
