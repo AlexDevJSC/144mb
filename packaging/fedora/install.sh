@@ -68,7 +68,7 @@ root="$HOME/.local/share/nt-native-linux"
 bin="$HOME/.local/bin"
 checkout="$root/source"
 version="$root/versions/$revision"
-commands=(nt-native-probe pe-isolated-run ntnative-open ntnative-deps ntnative-profile nt-vulkan-probe pe-import-audit nt-fs-supervisor nt-dos83-fuse nt-dos83-landlock nt-dos83-mediator)
+commands=(nt-native-probe pe-isolated-run ntnative-open ntnative-deps ntnative-profile ntnative-session ntnative-library nt-vulkan-probe pe-import-audit nt-fs-supervisor nt-dos83-fuse nt-dos83-landlock nt-dos83-mediator)
 
 (
     mkdir -p -- "$root" "$bin"
@@ -118,6 +118,8 @@ commands=(nt-native-probe pe-isolated-run ntnative-open ntnative-deps ntnative-p
     "$candidate/bin/ntnative-open" --help >/dev/null
     "$candidate/bin/ntnative-deps" --help >/dev/null
     "$candidate/bin/ntnative-profile" --help >/dev/null
+    "$candidate/bin/ntnative-session" --help >/dev/null
+    "$candidate/bin/ntnative-library" --help >/dev/null
     test -r "$candidate/lib/nt-native-linux/dxc/lib/libdxcompiler.so"
     if [[ $candidate != "$version" ]]; then
         mkdir -p -- "$root/versions"

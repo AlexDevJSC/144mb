@@ -1450,12 +1450,14 @@ check-stage4-quantum: $(BUILD_DIR)/stage4-quantum-host
 benchmark: $(BUILD_DIR)/counter-bench
 	$(BUILD_DIR)/counter-bench
 
-install: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
+install: $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/nt-vulkan-probe $(BUILD_DIR)/pe-import-audit $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-object-broker $(DOS83_FUSE_TARGET)
 	install -D -m 0755 "$(BUILD_DIR)/nt-native-probe" "$(DESTDIR)$(BINDIR)/nt-native-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-isolated-run" "$(DESTDIR)$(BINDIR)/pe-isolated-run"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-open" "$(DESTDIR)$(BINDIR)/ntnative-open"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-deps" "$(DESTDIR)$(BINDIR)/ntnative-deps"
 	install -D -m 0755 "$(BUILD_DIR)/ntnative-profile" "$(DESTDIR)$(BINDIR)/ntnative-profile"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-session" "$(DESTDIR)$(BINDIR)/ntnative-session"
+	install -D -m 0755 "$(BUILD_DIR)/ntnative-library" "$(DESTDIR)$(BINDIR)/ntnative-library"
 	install -D -m 0755 "$(BUILD_DIR)/nt-vulkan-probe" "$(DESTDIR)$(BINDIR)/nt-vulkan-probe"
 	install -D -m 0755 "$(BUILD_DIR)/pe-import-audit" "$(DESTDIR)$(BINDIR)/pe-import-audit"
 	install -D -m 0755 "$(BUILD_DIR)/nt-dos83-mediator" "$(DESTDIR)$(BINDIR)/nt-dos83-mediator"
@@ -1540,3 +1542,14 @@ $(BUILD_DIR)/ntnative-profile: integration/nt-packages/packages/NT-Application/i
 	install -m 0755 "$<" "$@"
 check-nt-profiles: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open
 	python3 -W error::ResourceWarning tests/nt_profile_test.py "$(BUILD_DIR)/ntnative-profile" "$(BUILD_DIR)/ntnative-open"
+
+# NT-Application (Bottles phase 2): sessions, library and configuration history.
+.PHONY: check-nt-bottles-lifecycle
+all: $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library
+check: check-nt-bottles-lifecycle
+$(BUILD_DIR)/ntnative-session: integration/nt-packages/packages/NT-Application/integration/ntnative-session | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+$(BUILD_DIR)/ntnative-library: integration/nt-packages/packages/NT-Application/integration/ntnative-library | $(BUILD_DIR)
+	install -m 0755 "$<" "$@"
+check-nt-bottles-lifecycle: $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-library $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open
+	python3 -W error::ResourceWarning tests/nt_bottles_lifecycle_test.py "$(BUILD_DIR)"

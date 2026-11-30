@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Local, opt-in NT application session tracking and serialized launch queue."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+import select
+import signal
+import stat
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+
+
+def need(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def tool(name):
+    p = Path(__file__).resolve().with_name(name)
+    s = p.lstat()
+    need(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and os.access(p, os.X_OK), 'untrusted tool: ' + name)
+    return p
+
+
+@contextmanager
+def app_dir(api, ident, create=False):
+    root = Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state')/'nt-native-linux'/'sessions'
+    with api['catalog'](root, create) as fd:
+        app = api['child'](fd, ident, create)
+    try:
+        api['safe'](os.fstat(app), True)
+        yield app
+    finally:
+        os.close(app)
+
+
+def rows(api, fd):
+    names = sorted(n for n in os.listdir(fd) if len(n)==37 and n.endswith('.json') and all(c in '0123456789abcdef' for c in n[:-5]))
+    need(len(names)<=10000, 'session history limit reached; archive history manually')
+    for name in names:
+        d = json.loads(api['read'](fd, name))
+        need(type(d) is dict and d.get('id') == name[:-5] and d.get('status') in ('running','exited','stopped','failed','interrupted'), 'invalid session record')
+        yield d
+
+
+def save(api, fd, row, replace=False):
+    api['publish'](fd,row['id']+'.json',json.dumps(row,sort_keys=True).encode(),replace)
+
+
+def proc_identity(pid):
+    try:
+        s=Path(f'/proc/{pid}/stat').read_text(); fields=s[s.rindex(')')+2:].split()
+        if fields[0] == 'Z': return None
+        return fields[19]
+    except (OSError,ValueError,IndexError): return None
+
+
+def boot_id():
+    return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def manager_alive(row):
+    p=row.get('manager_pid'); tick=row.get('manager_start')
+    return type(p) is int and p>0 and type(tick) is str and row.get('boot')==boot_id() and proc_identity(p)==tick
+
+
+def alive(row):
+    p=row.get('child_pid'); tick=row.get('child_start')
+    return type(p) is int and p>0 and type(tick) is str and row.get('boot')==boot_id() and proc_identity(p)==tick
+
+
+def run(api, fd, ident, timeout):
+    deadline=time.monotonic()+timeout
+    while True:
+        try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB); break
+        except BlockingIOError:
+            if time.monotonic()>=deadline: raise ValueError('application already running; queue timeout')
+            time.sleep(.05)
+    for old in rows(api,fd):
+        if old['status']=='running':
+            need(not alive(old),'previous child still alive; refusing concurrent launch')
+            old.update(status='interrupted',duration=None,exit_code=None); save(api,fd,old,True)
+    need(len(list(rows(api,fd)))<10000,'session history full')
+    token=secrets.token_hex(16)
+    row=dict(id=token,status='running',started=int(time.time()),duration=None,exit_code=None,boot=boot_id(),child_pid=None,child_start=None,manager_pid=os.getpid(),manager_start=proc_identity(os.getpid()))
+    save(api,fd,row)
+    start=time.monotonic(); child=None; pidfd=None; stopping=False; requested=False
+    def on_signal(sig, frame):
+        nonlocal requested
+        requested=True
+    previous={sig:signal.signal(sig,on_signal) for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP)}
+    try:
+        child=subprocess.Popen([str(tool('ntnative-open')),'--profile',ident],close_fds=True)
+        row.update(child_pid=child.pid,child_start=proc_identity(child.pid)); save(api,fd,row,True)
+        pidfd=os.pidfd_open(child.pid)
+        poll=select.poll(); poll.register(pidfd,select.POLLIN)
+        stop_at=None
+        while child.poll() is None:
+            try:
+                s=os.stat(token+'.stop',dir_fd=fd,follow_symlinks=False)
+                requested |= stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid()
+            except FileNotFoundError: pass
+            if requested and not stopping:
+                stopping=True; stop_at=time.monotonic()+3
+                try: signal.pidfd_send_signal(pidfd,signal.SIGTERM)
+                except ProcessLookupError: pass
+            if stopping and time.monotonic()>=stop_at:
+                try: signal.pidfd_send_signal(pidfd,signal.SIGKILL)
+                except ProcessLookupError: pass
+            poll.poll(100)
+        code=child.wait(); row.update(status='stopped' if stopping else ('exited' if code==0 else 'failed'),duration=max(0,int(time.monotonic()-start)),exit_code=code)
+        return code if code>=0 else 128-code
+    except BaseException:
+        if child is not None and child.poll() is None:
+            # This Popen child is unreaped and its PID cannot be reused.
+            child.kill(); child.wait()
+        row.update(status='failed',duration=None,exit_code=None)
+        raise
+    finally:
+        if pidfd is not None: os.close(pidfd)
+        for sig,handler in previous.items(): signal.signal(sig,handler)
+        try: os.unlink(token+'.stop',dir_fd=fd)
+        except FileNotFoundError: pass
+        save(api,fd,row,True)
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='action',required=True)
+    for a in ('run','stop','history','stats','status'):
+        c=sub.add_parser(a); c.add_argument('id')
+        if a=='run': c.add_argument('--queue-timeout',type=int,default=0)
+    a=p.parse_args(argv)
+    try:
+        api=runpy.run_path(str(tool('ntnative-profile'))); launch=runpy.run_path(str(tool('ntnative-open')))
+        need(not any(os.environ.get(k) for k in api['FS4']),'session management unavailable in FS4-supervised session')
+        ident=launch['app_id'](a.id); need(ident!='aliases','reserved ID')
+        if a.action=='run':
+            need(0<=a.queue_timeout<=3600,'queue timeout must be 0..3600 seconds')
+            launch['catalog_profile'](ident)
+        try:
+            with app_dir(api,ident,a.action=='run') as fd:
+                if a.action=='run': return run(api,fd,ident,a.queue_timeout)
+                data=list(rows(api,fd))
+                active=[x for x in data if x['status']=='running' and alive(x)]
+                if a.action=='stop':
+                    need(len(active)==1 and manager_alive(active[0]),'no uniquely active managed session')
+                    name=active[0]['id']+'.stop'
+                    try: api['publish'](fd,name,b'stop')
+                    except FileExistsError: pass
+                    return 0
+        except FileNotFoundError:
+            if a.action in ('run','stop'): raise
+            data=[]; active=[]
+        if a.action=='history':
+            # Do not expose host PIDs or arguments in history.
+            result=[{k:x[k] for k in ('id','status','started','duration','exit_code')} for x in sorted(data,key=lambda x:x['started'])]
+        elif a.action=='status': result={'running':bool(active),'interrupted_unrecovered':sum(x['status']=='running' for x in data)-len(active)}
+        else: result={'sessions':len(data),'seconds':sum(x['duration'] or 0 for x in data if x['status'] in ('exited','stopped','failed')),'failed':sum(x['status']=='failed' for x in data),'interrupted':sum(x['status']=='interrupted' for x in data)}
+        print(json.dumps(result)); return 0
+    except (OSError,ValueError,subprocess.SubprocessError) as e:
+        print('ntnative-session: '+str(e),file=sys.stderr); return 2
+
+
+if __name__=='__main__': sys.exit(main())

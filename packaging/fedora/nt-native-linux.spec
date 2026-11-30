@@ -58,6 +58,8 @@ incomplete and must not be represented as general Windows compatibility.
 %{_bindir}/ntnative-open
 %{_bindir}/ntnative-deps
 %{_bindir}/ntnative-profile
+%{_bindir}/ntnative-session
+%{_bindir}/ntnative-library
 %{_bindir}/nt-vulkan-probe
 %{_bindir}/pe-import-audit
 %{_bindir}/nt-dos83-mediator

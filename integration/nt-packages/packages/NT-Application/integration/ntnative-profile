@@ -194,8 +194,17 @@ def main(argv=None):
     c = sub.add_parser('clone'); c.add_argument('id'); c.add_argument('new_id')
     for action in ('export', 'history', 'remove', 'doctor', 'desktop'):
         c = sub.add_parser(action); c.add_argument('id')
+    c = sub.add_parser('checkpoint'); c.add_argument('id'); c.add_argument('label')
+    c = sub.add_parser('restore-label'); c.add_argument('id'); c.add_argument('label')
+    c = sub.add_parser('labels'); c.add_argument('id')
+    c = sub.add_parser('diff'); c.add_argument('id'); c.add_argument('revision')
+    c = sub.add_parser('bulk-template'); c.add_argument('template', choices=('application','gaming','custom')); c.add_argument('ids', nargs='+')
     c = sub.add_parser('restore'); c.add_argument('id'); c.add_argument('revision')
     sub.add_parser('list')
+    # Optional icon only; no automatic registration or MIME changes.
+    sub.choices['desktop'].add_argument('--icon')
+    sub.choices['desktop'].add_argument('--install', action='store_true')
+    sub.choices['desktop'].add_argument('--track', action='store_true')
     a = p.parse_args(argv)
     try:
         need(not any(os.environ.get(k) for k in FS4), 'profile management forbidden in FS4-supervised session')
@@ -211,6 +220,19 @@ def main(argv=None):
                         print(name[:-5])
             except FileNotFoundError: pass
             return 0
+        if a.action == 'bulk-template':
+            ids = [api['app_id'](i) for i in a.ids]
+            need(len(ids) <= 64 and len(set(ids)) == len(ids) and 'aliases' not in ids, 'invalid bulk IDs')
+            with catalog(root, True) as fd:
+                configs = [(i, load(api, fd, i, root)[0]) for i in ids]
+                for i, cfg in configs:
+                    for key in ('performance','inhibit_idle','io_priority'): cfg.pop(key, None)
+                    if a.template != 'custom':
+                        cfg.update(performance=a.template=='gaming', inhibit_idle=a.template=='gaming')
+                    if a.template == 'gaming': cfg['io_priority']=2
+                    parse(api, encode(cfg), root)
+                for i, cfg in configs: print(i, store(api, fd, root, i, cfg, True))
+            return 0
         ident = api['app_id'](a.id)
         need(ident != 'aliases', 'reserved catalog ID')
         if a.action == 'doctor':
@@ -218,13 +240,23 @@ def main(argv=None):
             return subprocess.run([str(sibling('ntnative-open')), '--plan', '--profile', ident], timeout=35).returncode
         if a.action == 'desktop':
             # Refuse unusual paths rather than emit unsafe Desktop Entry quoting.
-            launcher = str(sibling('ntnative-open'))
+            launcher = str(sibling('ntnative-session' if a.track else 'ntnative-open'))
             need(re.fullmatch(r'/[A-Za-z0-9_./-]+', launcher), 'launcher path not representable by safe desktop shortcut')
             with catalog(root) as fd:
                 load(api, fd, ident, root)
-            print('[Desktop Entry]\nType=Application\nName=' + ident + '\nExec=' + launcher + ' --profile ' + ident + '\nTerminal=false\nCategories=Game;Utility;')
+            icon = a.icon
+            if icon:
+                need(re.fullmatch(r'[A-Za-z0-9_.-]+', icon) or (re.fullmatch(r'/[A-Za-z0-9_./-]+', icon) and Path(icon).is_file()), 'invalid icon name or path')
+            entry = '[Desktop Entry]\nType=Application\nName=' + ident + '\nExec=' + launcher + (' run ' if a.track else ' --profile ') + ident + '\nTerminal=false\nCategories=Game;Utility;' + ('\nIcon='+icon if icon else '') + '\n'
+            if a.install:
+                base=Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
+                dest=base/'applications'
+                with catalog(dest,True) as fd:
+                    publish(fd,'ntnative-'+ident+'.desktop',entry.encode())
+                print(dest/('ntnative-'+ident+'.desktop'))
+            else: print(entry,end='')
             return 0
-        mutate = a.action in ('create', 'import', 'update', 'clone', 'restore', 'remove')
+        mutate = a.action in ('create', 'import', 'update', 'clone', 'restore', 'remove', 'checkpoint', 'restore-label')
         with catalog(root, mutate) as fd:
             if a.action == 'create':
                 cfg = {'app_id': ident, 'exe': a.exe.resolve(strict=True), 'args': []}
@@ -257,6 +289,30 @@ def main(argv=None):
                         if re.fullmatch(r'[0-9a-f]{64}\.toml', name):
                             need(digest(read(h, name)) == name[:-5], 'corrupt history')
                             print(name[:-5])
+                finally: os.close(h)
+            elif a.action in ('checkpoint','labels','restore-label','diff'):
+                h = history_dir(fd, ident, a.action=='checkpoint')
+                try:
+                    if a.action == 'checkpoint':
+                        label=api['app_id'](a.label)
+                        cfg,_=load(api,fd,ident,root); key=snapshot(fd,ident,encode(cfg))
+                        publish(h,'label-'+label,key.encode()); print(key)
+                    elif a.action == 'labels':
+                        for n in sorted(os.listdir(h)):
+                            if n.startswith('label-'):
+                                api['app_id'](n[6:]); key=read(h,n).decode(); need(re.fullmatch(r'[0-9a-f]{64}',key),'corrupt label'); print(n[6:],key)
+                    else:
+                        key=read(h,'label-'+api['app_id'](a.label)).decode() if a.action=='restore-label' else a.revision
+                        need(re.fullmatch(r'[0-9a-f]{64}',key),'invalid configuration SHA256')
+                        data=read(h,key+'.toml'); need(digest(data)==key,'corrupt history')
+                        cfg=parse(api,data,root); need(cfg['app_id']==ident,'history identity mismatch')
+                        if a.action=='diff':
+                            current,_=load(api,fd,ident,root)
+                            print(json.dumps(sorted(k for k in current.keys()|cfg.keys() if current.get(k)!=cfg.get(k))))
+                        else:
+                            try: load(api,fd,ident,root); exists=True
+                            except FileNotFoundError: exists=False
+                            print(store(api,fd,root,ident,cfg,exists))
                 finally: os.close(h)
             elif a.action == 'restore':
                 need(re.fullmatch(r'[0-9a-f]{64}', a.revision), 'invalid configuration SHA256')

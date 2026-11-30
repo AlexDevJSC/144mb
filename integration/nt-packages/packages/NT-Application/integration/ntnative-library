@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Offline NT library, host health and PE diagnostics; KDE dialog frontend."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+
+
+def need(ok,msg):
+    if not ok: raise ValueError(msg)
+
+
+def tool(name):
+    p=Path(__file__).resolve().with_name(name); s=p.lstat()
+    need(stat.S_ISREG(s.st_mode) and s.st_uid in (0,os.geteuid()) and not s.st_mode&0o022 and os.access(p,os.X_OK),'untrusted tool: '+name)
+    return str(p)
+
+
+def call(name,*args):
+    p=subprocess.run([tool(name),*args],capture_output=True,text=True,timeout=40)
+    need(p.returncode==0,p.stderr[:500] or 'tool failed: '+name)
+    return p.stdout
+
+
+def library():
+    result=[]
+    for ident in call('ntnative-profile','list').splitlines():
+        cfg=runpy.run_path(tool('ntnative-open'))['catalog_profile'](ident)
+        result.append({'id':ident,'executable_available':cfg['exe'].is_file(),'runtime':cfg.get('runtime'), 'stats':json.loads(call('ntnative-session','stats',ident)), 'status':json.loads(call('ntnative-session','status',ident))})
+    return result
+
+
+def health():
+    def text(p):
+        try: return Path(p).read_text()[:4096].strip()
+        except OSError: return None
+    mem=text('/proc/meminfo') or ''
+    gpu=[]
+    for p in sorted(Path('/sys/class/drm').glob('card[0-9]*')):
+        if re.fullmatch(r'card[0-9]+',p.name): gpu.append({'card':p.name,'vendor':text(p/'device/vendor'),'device':text(p/'device/device')})
+    return {'kernel':platform.release(),'architecture':platform.machine(),'cpus':len(os.sched_getaffinity(0)), 'memory_kib':{k:int(v) for k,v in re.findall(r'^(MemTotal|MemAvailable):\s+(\d+)',mem,re.M)},'disk_free_bytes':shutil.disk_usage(Path.home()).free,'wayland':bool(os.environ.get('WAYLAND_DISPLAY')),'x11':bool(os.environ.get('DISPLAY')),'selinux_enforce':text('/sys/fs/selinux/enforce'),'gpu':gpu,'bubblewrap':os.path.isfile('/usr/bin/bwrap'),'kdialog':os.path.isfile('/usr/bin/kdialog')}
+
+
+def analyze(path):
+    path=Path(path).absolute()
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,'rb') as f:
+        s=os.fstat(f.fileno()); need(stat.S_ISREG(s.st_mode) and 64<=s.st_size<=128*1024*1024,'invalid PE size/type')
+        h=f.read(64); need(h[:2]==b'MZ','missing MZ signature'); offset=struct.unpack_from('<I',h,60)[0]
+        need(64<=offset<=s.st_size-26,'invalid PE offset'); f.seek(offset); h=f.read(26)
+        need(h[:4]==b'PE\0\0','missing PE signature'); machine,sections=struct.unpack_from('<HH',h,4); optional,flags=struct.unpack_from('<HH',h,20); magic=struct.unpack_from('<H',h,24)[0]
+        need(optional>=2 and 1<=sections<=96 and offset+24+optional+sections*40<=s.st_size,'invalid PE table bounds')
+        f.seek(offset+24); opt=f.read(optional); section_rows=[]
+        for _ in range(sections):
+            sh=f.read(40); rawsize,rawptr=struct.unpack_from('<II',sh,16); characteristics=struct.unpack_from('<I',sh,36)[0]
+            need(rawsize==0 or (rawptr<=s.st_size and rawsize<=s.st_size-rawptr),'section raw range outside file')
+            section_rows.append({'name':sh[:8].rstrip(b'\0').decode('ascii','backslashreplace'),'raw_bytes':rawsize,'execute':bool(characteristics&0x20000000),'write':bool(characteristics&0x80000000)})
+    result={'machine':f'0x{machine:04x}','pe_format':{0x20b:'PE32+',0x10b:'PE32'}.get(magic,'unknown'),'sections':sections,'dll':bool(flags&0x2000),'size_bytes':s.st_size,'native_amd64_candidate':machine==0x8664 and magic==0x20b,'section_details':section_rows,'writable_executable_sections':sum(x['execute'] and x['write'] for x in section_rows),'subsystem':struct.unpack_from('<H',opt,68)[0] if len(opt)>=70 else None}
+    if result['native_amd64_candidate']:
+        a=subprocess.run([tool('pe-import-audit'),'--unresolved',str(path)],capture_output=True,text=True,errors='replace',timeout=30)
+        result.update(audit_exit=a.returncode,unresolved=a.stdout.splitlines()[:4096],audit_error=a.stderr[:500]); need(a.returncode in (0,1),'native import audit rejected the image')
+    return result
+
+
+def gui():
+    kd='/usr/bin/kdialog'; need(os.path.isfile(kd) and os.access(kd,os.X_OK),'install optional Fedora kdialog package for KDE UI')
+    def dialog(*args):
+        p=subprocess.run([kd,'--title','NT Native Linux',*args],capture_output=True,text=True)
+        return p.stdout.strip() if p.returncode==0 else None
+    children=[]
+    while True:
+        children=[c for c in children if c.poll() is None]
+        entries=library()
+        options=[('health','Diagnóstico del sistema'),('create','Crear perfil')]+[(x['id'],'Aplicación: '+x['id']+(' (en ejecución)' if x['status']['running'] else '')) for x in entries]
+        pick=dialog('--menu','Biblioteca NT',*[v for i,(tag,label) in enumerate(options) for v in (str(i),label)])
+        if pick is None: return 0
+        i=int(pick); need(0<=i<len(options),'invalid menu selection')
+        if i==0: dialog('--msgbox',json.dumps(health(),indent=2)); continue
+        if i==1:
+            ident=dialog('--inputbox','Identificador del perfil')
+            if ident:
+                exe=dialog('--getopenfilename',str(Path.home()),'*.exe|Ejecutables Windows')
+                if exe:
+                    template=dialog('--menu','Plantilla','application','Aplicación','gaming','Juego','custom','Personalizada')
+                    if template:
+                        try: msg=call('ntnative-profile','create',ident,exe,'--template',template)
+                        except (OSError,ValueError,subprocess.SubprocessError) as e: msg=str(e)
+                        dialog('--msgbox',msg)
+            continue
+        ident=options[i][0]; action=dialog('--menu',ident,'run','Ejecutar con seguimiento','stop','Detener sesión','stats','Estadísticas','doctor','Diagnóstico del perfil','history','Historial de sesiones')
+        if action=='run': children.append(subprocess.Popen([tool('ntnative-session'),'run',ident],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,close_fds=True))
+        elif action in ('stop','stats','doctor','history'):
+            try: msg=call('ntnative-profile','doctor',ident) if action=='doctor' else call('ntnative-session',action,ident)
+            except (OSError,ValueError,subprocess.SubprocessError) as e: msg=str(e)
+            dialog('--msgbox',msg or 'Solicitud enviada')
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__); s=p.add_subparsers(dest='action',required=True)
+    for a in ('list','health','gui'): s.add_parser(a)
+    a=s.add_parser('analyze'); a.add_argument('exe')
+    a=p.parse_args(argv)
+    try:
+        if a.action=='gui': return gui()
+        print(json.dumps({'list':library,'health':health,'analyze':lambda:analyze(a.exe)}[a.action](),ensure_ascii=False)); return 0
+    except (OSError,ValueError,subprocess.SubprocessError) as e:
+        print('ntnative-library: '+str(e),file=sys.stderr); return 2
+
+
+if __name__=='__main__': sys.exit(main())

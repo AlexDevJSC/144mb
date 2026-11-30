@@ -83,3 +83,56 @@ inerte, no se ejecutan PE. CI completa y KDE/Fedora real pendientes; no hay
 MinGW local. No aumenta el porcentaje de Core4 ni se afirma compatibilidad
 con juegos. No cambiar el estado global a integral mientras queden capacidades
 útiles de Bottles pendientes.
+
+## Segunda fase: capacidades independientes
+
+`ntnative-session run ID [--queue-timeout SEGUNDOS]` es un supervisor host
+opt-in sobre `ntnative-open --profile ID`. Una cola por ID usa flock del
+directorio privado y tiempo monotónico (0..3600 s), sin daemon global.
+Cada ejecución registra inicio, duración observada del lanzador y resultado
+sin guardar argv ni entorno; `history`, `stats`, `status` consultan JSON
+local, `stop` solicita la parada mediante marcador de sesión único y el
+supervisor señaliza exclusivamente su hijo mediante pidfd (TERM y tras 3 s
+KILL). No se aceptan PID externos. Las estadísticas incluyen el arranque y
+no equivalen a tiempo de juego activo; las ejecuciones directas sin supervisor
+no se cuentan. La pérdida del supervisor deja registro interrumpido sin
+inventar duración; si se detecta el hijo previo vivo se bloquea otro arranque.
+No se garantiza recuperación atómica del intervalo entre fork y registro ni
+que procesos externos ajenos al sandbox terminen. El sandbox conserva su
+política die-with-parent. No se modifica FS4 ni se habilita seguimiento remoto.
+Registros privados por aplicación, máximo 10000 sesiones; archivado manual.
+
+`ntnative-library list` une catálogo, estado de ejecutable, revisión y
+estadísticas. `health` consulta kernel, afinidad, RAM, disco, sesión gráfica,
+SELinux y dispositivos DRM, sin cambiar ajustes. `analyze EXE` comprueba
+cabeceras/arquitectura/rangos de secciones PE y consulta el auditor nativo
+para importaciones AMD64; no ejecuta el PE ni certifica seguridad o paridad.
+`gui` presenta biblioteca, creación de perfiles, lanzamiento supervisado,
+parada, historial, estadísticas y diagnóstico mediante KDialog de KDE
+(opcional, `/usr/bin/kdialog`, no requiere otro runtime). La GUI no cubre toda
+la CLI y no se ha probado visualmente; no se afirma paridad con Bottles.
+
+`ntnative-profile checkpoint ID LABEL`, `labels ID`, `restore-label ID LABEL`
+y `diff ID SHA256` añaden etiquetas inmutables y diferencias de claves sin
+imprimir valores potencialmente sensibles. `bulk-template TEMPLATE ID...`
+prevalida todos los perfiles (máx. 64), conserva otros campos y versiona
+cada cambio. No es una transacción multifichero. `desktop ID --icon ICON`
+acepta nombre de tema o ruta absoluta simple; `--install` publica en XDG
+applications sin sobrescribir; `--track` usa el supervisor en el acceso directo.
+No modifica asociaciones MIME ni instala iconos descargados.
+
+Quedan dependencias arquitectónicas: snapshots, copia y restauración completa
+mediados por FS4 (ACL/identidad/consistencia), importación de prefijos y registro,
+instaladores MSI/COM, overrides y proveedores gráficos, y catálogo productivo
+de Winetricks. El diagnóstico no incluye detección de malware, inventario de
+instaladores ni heurísticas de bases remotas; esas ampliaciones y una GUI Qt
+completa se mantienen como mejoras independientes no implementadas. Estado:
+**implementación parcial**. No pasar a Lutris automáticamente.
+
+Validación segunda fase: cinco pruebas host por grupos con Python 3.13.5 y
+ResourceWarning como error (cola/parada, journal/recuperación, catálogo,
+checkpoint/bulk/desktop, análisis con auditor simulado, rechazo FS4). Backend
+inerte Linux, no PE ejecutado. Se corrige además el retorno ignorado de read()
+en tests/host_session_test.c que bloqueaba CI #224 bajo -Werror; GCC con
+-D_FORTIFY_SOURCE=2 -O2 -Wall -Wextra -Wpedantic -Werror compila y prueba básica
+PASS. CI completa y KDE físico pendientes; no se cambia porcentaje Core4.
