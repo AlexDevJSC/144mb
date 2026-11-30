@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef NT_HOST_PROFILE_POLICY_H
+#define NT_HOST_PROFILE_POLICY_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <strings.h>
+
+/* Trusted host launch hints; not a guest security boundary. */
+static inline bool nt_host_gpu_valid(const char *s)
+{
+    return s == NULL || strcmp(s,"auto")==0 || strcmp(s,"amd")==0 ||
+           strcmp(s,"intel")==0 || strcmp(s,"nvidia")==0 || strcmp(s,"cpu")==0;
+}
+
+/* 0 = automatic, 1 = match, -1 = not a match. Vulkan CPU type is 4. */
+static inline int nt_host_gpu_match(const char *s, uint32_t vendor, bool cpu)
+{
+    if (s == NULL || strcmp(s,"auto")==0) return 0;
+    if (strcmp(s,"cpu")==0) return cpu ? 1 : -1;
+    if (cpu) return -1;
+    if (strcmp(s,"amd")==0) return vendor==0x1002 ? 1 : -1;
+    if (strcmp(s,"intel")==0) return vendor==0x8086 ? 1 : -1;
+    if (strcmp(s,"nvidia")==0) return vendor==0x10de ? 1 : -1;
+    return -1;
+}
+
+static inline bool nt_host_dll_char(char c)
+{
+    return (c>='a' && c<='z') || (c>='0' && c<='9') || c=='_';
+}
+
+/* Comma-separated, max 16 unique canonical lower-case DLL names. */
+static inline bool nt_host_dll_list_valid(const char *s)
+{
+    if (s==NULL || *s=='\0') return true;
+    const char *starts[16]; size_t sizes[16]; size_t count=0;
+    while (*s) {
+        const char *end=strchr(s,',');
+        size_t n=end ? (size_t)(end-s) : strlen(s);
+        if (count==16 || n<5 || n>124 || !nt_host_dll_char(*s) || memcmp(s+n-4,".dll",4)!=0) return false;
+        for (size_t i=0;i<n;++i) {
+            if (!nt_host_dll_char(s[i]) && s[i]!='-' && s[i]!='.') return false;
+            if (i && s[i]=='.' && s[i-1]=='.') return false;
+        }
+        for (size_t i=0;i<count;++i)
+            if (sizes[i]==n && memcmp(starts[i],s,n)==0) return false;
+        starts[count]=s; sizes[count++]=n;
+        if (!end) return true;
+        s=end+1;
+        if (!*s) return false;
+    }
+    return true;
+}
+
+static inline bool nt_host_dll_native_only(const char *list,const char *normalized)
+{
+    if (!list || !normalized || !nt_host_dll_list_valid(list)) return false;
+    const size_t len=strlen(normalized);
+    while (*list) {
+        const char *end=strchr(list,',');
+        size_t n=end ? (size_t)(end-list) : strlen(list);
+        if (n==len && strncasecmp(list,normalized,n)==0) return true;
+        if (!end) break;
+        list=end+1;
+    }
+    return false;
+}
+#endif

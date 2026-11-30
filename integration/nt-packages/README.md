@@ -70,3 +70,7 @@ Implementación parcial. `ntnative-profile` gestiona el catálogo existente: pla
 ### 21 — Segunda fase
 
 `ntnative-session run/stop/history/stats/status ID`, `ntnative-library list/health/analyze/gui`, `ntnative-profile checkpoint/labels/restore-label/diff/bulk-template` y acceso directo con `--icon --install --track`. KDialog opcional de Fedora. `make check-nt-bottles-lifecycle`. No copia datos FS4; integración aún parcial, ver límites y validación en el documento de Bottles.
+
+### 21 — Tercera fase: mantenimiento y aprovisionamiento
+
+`ntnative-environment`, `ntnative-registry`, `ntnative-provision`: snapshots de C: ordinario, restauración a ID nuevo, importación limitada de archivos Wine, reglas del registro existente y aprovisionamiento explícito. GPU D3D12 y DLL native-only por perfil. No aplica a backing FS4 ni ejecuta instaladores. [Contrato y bloqueos restantes](../../docs/nt-environment-provisioning.md).

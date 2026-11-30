@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Offline NT profile data snapshots, restore-to-new and limited Wine data import."""
+import argparse
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+from contextlib import contextmanager
+
+MAX_ENTRIES = 20000
+MAX_BYTES = 2 * 1024**3
+MAX_MANIFEST = 8 * 1024**2
+DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def need(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def tool(name):
+    path = Path(__file__).resolve().with_name(name)
+    s = path.lstat()
+    need(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and os.access(path, os.X_OK), 'untrusted tool: ' + name)
+    return path
+
+
+def mount(fd):
+    with open(f'/proc/self/fdinfo/{fd}', encoding='ascii') as f:
+        for line in f:
+            if line.startswith('mnt_id:'):
+                return int(line.split()[1])
+    raise ValueError('mount identity unavailable')
+
+
+def check_node(fd, mount_id, directory):
+    s = os.fstat(fd)
+    need(mount(fd) == mount_id, 'nested mount forbidden')
+    need(s.st_uid == os.geteuid() and not s.st_mode & 0o7022, 'unsafe owner or mode')
+    need(not (set(os.listxattr(fd)) - {'security.selinux'}), 'extended metadata present: use storage authority')
+    if directory:
+        need(stat.S_ISDIR(s.st_mode) and s.st_mode & 0o700 == 0o700, 'directory must be owner rwx')
+    else:
+        need(stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_mode & 0o400, 'only single-link readable regular files supported')
+    return s
+
+
+def unchanged(a,b):
+    return (a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid,a.st_nlink,a.st_size,a.st_mtime_ns,a.st_ctime_ns) == (b.st_dev,b.st_ino,b.st_mode,b.st_uid,b.st_gid,b.st_nlink,b.st_size,b.st_mtime_ns,b.st_ctime_ns)
+
+
+def scan(src, dst=None):
+    """Scan or copy pinned directories; never follow links, mounts or NT metadata."""
+    mnt = mount(src)
+    entries = []
+    total = 0
+    def walk(sfd, dfd, prefix, depth):
+        nonlocal total
+        need(depth <= 64, 'tree too deep')
+        start = check_node(sfd, mnt, True)
+        with os.scandir(sfd) as it:
+            names = []
+            for item in it:
+                need(len(names) < MAX_ENTRIES, 'too many directory entries')
+                names.append(item.name)
+        folded = set()
+        for name in sorted(names):
+            key = name.casefold()
+            need(key not in folded, 'case-fold collision')
+            folded.add(key)
+            need(name not in ('.','..') and not key.startswith(('dos83-','.ntdep-','.ntnative','.reg-','.stage-')) and not any(ord(c)<32 or c in '\\:*?"<>|' for c in name), 'unsupported NT name or internal metadata')
+            path = prefix + name
+            need(len(path.encode('utf-8')) <= 4096 and len(entries) < MAX_ENTRIES, 'tree bound exceeded')
+            info = os.stat(name, dir_fd=sfd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                sf = os.open(name, DIR, dir_fd=sfd)
+                df = None
+                try:
+                    before = check_node(sf,mnt,True)
+                    need(unchanged(info,before), 'source changed')
+                    entries.append([path,'dir',stat.S_IMODE(before.st_mode)])
+                    if dfd is not None:
+                        os.mkdir(name,0o700,dir_fd=dfd); df=os.open(name,DIR,dir_fd=dfd)
+                    walk(sf,df,path+'/',depth+1)
+                    if df is not None:
+                        os.fchmod(df,stat.S_IMODE(before.st_mode)); os.fsync(df)
+                finally:
+                    if df is not None: os.close(df)
+                    os.close(sf)
+            elif stat.S_ISREG(info.st_mode):
+                sf = os.open(name,FILE,dir_fd=sfd)
+                df = None
+                try:
+                    before=check_node(sf,mnt,False)
+                    need(unchanged(info,before), 'source changed')
+                    total += before.st_size; need(total <= MAX_BYTES, 'snapshot exceeds 2 GiB')
+                    if dfd is not None:
+                        df=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=dfd)
+                    h=hashlib.sha256(); count=0
+                    while True:
+                        chunk=os.read(sf,1024*1024)
+                        if not chunk: break
+                        count+=len(chunk); need(count <= before.st_size,'source grew')
+                        h.update(chunk)
+                        if df is not None:
+                            view=memoryview(chunk)
+                            while view:
+                                n=os.write(df,view); need(n>0,'short write'); view=view[n:]
+                    need(count==before.st_size and unchanged(before,check_node(sf,mnt,False)),'source changed while copying')
+                    entries.append([path,'file',stat.S_IMODE(before.st_mode),count,h.hexdigest()])
+                    if df is not None:
+                        os.fchmod(df,stat.S_IMODE(before.st_mode)); os.fsync(df)
+                finally:
+                    if df is not None: os.close(df)
+                    os.close(sf)
+            else:
+                raise ValueError('links and special files are unsupported: ' + path)
+        need(unchanged(start,check_node(sfd,mnt,True)), 'source directory changed')
+        if dfd is not None: os.fsync(dfd)
+    walk(src,dst,'',0)
+    return {'schema':1,'entries':entries,'bytes':total}
+
+
+def rename_new(fd, temp, name):
+    libc = ctypes.CDLL(None,use_errno=True)
+    fn=libc.renameat2; fn.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]; fn.restype=ctypes.c_int
+    if fn(fd,os.fsencode(temp),fd,os.fsencode(name),1)!=0:
+        e=ctypes.get_errno(); raise OSError(e,os.strerror(e),name)
+    os.fsync(fd)
+
+
+@contextmanager
+def stage(parent, name):
+    temp='.stage-'+secrets.token_hex(16)
+    os.mkdir(temp,0o700,dir_fd=parent)
+    fd=os.open(temp,DIR,dir_fd=parent)
+    try:
+        yield fd
+        os.fsync(fd)
+        rename_new(parent,temp,name)
+    finally:
+        os.close(fd)
+        try: shutil.rmtree(temp,dir_fd=parent)
+        except FileNotFoundError: pass
+
+
+def manifest_write(fd,obj):
+    data=json.dumps(obj,ensure_ascii=True,separators=(',',':'),sort_keys=True).encode()
+    need(len(data)<=MAX_MANIFEST,'manifest too large')
+    with os.fdopen(os.open('manifest.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd),'wb') as f:
+        f.write(data); f.flush(); os.fsync(f.fileno())
+
+
+def manifest_read(fd):
+    with os.fdopen(os.open('manifest.json',FILE,dir_fd=fd),'rb') as f:
+        check_node(f.fileno(),mount(fd),False)
+        data=f.read(MAX_MANIFEST+1)
+    need(len(data)<=MAX_MANIFEST,'manifest too large')
+    return json.loads(data)
+
+
+def offline(api):
+    need(os.geteuid()!=0,'do not use as root')
+    need(not any(os.environ.get(k) for k in api['FS4']),'FS4 supervised environment: use storage authority')
+
+
+@contextmanager
+def idle_guard(ident):
+    sessions=runpy.run_path(str(tool('ntnative-session')))
+    profiles=runpy.run_path(str(tool('ntnative-profile')))
+    with sessions['app_dir'](profiles,ident,True) as fd:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        for row in sessions['rows'](profiles,fd):
+            if row['status']=='running':
+                need(not sessions['alive'](row) and not sessions['manager_alive'](row),'application still running')
+        yield
+
+
+@contextmanager
+def profile_source(api, ident):
+    with idle_guard(ident), api['drive'](ident) as fd:
+        yield fd
+
+
+def install_new(api,src,ident,expected=None):
+    with api['directory'](api['xdg']('XDG_STATE_HOME','.local/state'),('nt-native-apps',),True) as parent:
+        with stage(parent,ident) as app:
+            os.mkdir('nt-native-linux',0o700,dir_fd=app)
+            with_fd=os.open('nt-native-linux',DIR,dir_fd=app)
+            try:
+                os.mkdir('C:',0o700,dir_fd=with_fd)
+                df=os.open('C:',DIR,dir_fd=with_fd)
+                try:
+                    result=scan(src,df)
+                    if expected is not None: need(result==expected,'snapshot integrity mismatch')
+                    need(scan(src)==result,'source changed after copy')
+                finally: os.close(df)
+                os.fsync(with_fd)
+            finally: os.close(with_fd)
+    return result
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='action',required=True)
+    c=sub.add_parser('backup'); c.add_argument('app'); c.add_argument('snapshot'); c.add_argument('--offline-confirm',action='store_true',required=True)
+    c=sub.add_parser('verify'); c.add_argument('snapshot')
+    c=sub.add_parser('restore-new'); c.add_argument('snapshot'); c.add_argument('app'); c.add_argument('--offline-confirm',action='store_true',required=True)
+    for action in ('inspect-wine','import-wine-files'):
+        c=sub.add_parser(action); c.add_argument('prefix',type=Path)
+        if action=='import-wine-files': c.add_argument('app'); c.add_argument('--offline-confirm',action='store_true',required=True)
+    a=p.parse_args(argv)
+    try:
+        api=runpy.run_path(str(tool('ntnative-deps'))); offline(api)
+        app=api['ident'](a.app) if hasattr(a,'app') else None
+        snapshot=api['ident'](a.snapshot) if hasattr(a,'snapshot') else None
+        state=api['xdg']('XDG_STATE_HOME','.local/state')
+        if a.action=='backup':
+            with profile_source(api,app) as src, api['directory'](state,('nt-native-snapshots',),True) as parent, stage(parent,snapshot) as dest:
+                os.mkdir('C:',0o700,dir_fd=dest); df=os.open('C:',DIR,dir_fd=dest)
+                try: result=scan(src,df); need(scan(src)==result,'source changed after copy')
+                finally: os.close(df)
+                manifest_write(dest,result)
+        elif a.action in ('verify','restore-new'):
+            with api['directory'](state,('nt-native-snapshots',snapshot),False) as src:
+                expected=manifest_read(src); c=os.open('C:',DIR,dir_fd=src)
+                try:
+                    result=scan(c); need(result==expected,'snapshot integrity mismatch')
+                    if a.action=='restore-new':
+                        with idle_guard(app): result=install_new(api,c,app,expected)
+                finally: os.close(c)
+        else:
+            # Never follow dosdevices links or convert Wine registry/binaries to NT semantics.
+            root=a.prefix.absolute()
+            with api['directory'](root,(),False) as src:
+                c=os.open('drive_c',DIR,dir_fd=src)
+                try:
+                    if a.action=='inspect-wine': result=scan(c)
+                    else:
+                        with idle_guard(app): result=install_new(api,c,app)
+                finally: os.close(c)
+            result=dict(result,wine_registry_imported=False,dosdevices_imported=False,compatibility_verified=False)
+        print(json.dumps({k:v for k,v in result.items() if k!='entries'}|{'entry_count':len(result['entries'])})); return 0
+    except (OSError,ValueError,UnicodeError,subprocess.SubprocessError) as e:
+        print('ntnative-environment: '+str(e),file=sys.stderr); return 2
+
+
+if __name__=='__main__': sys.exit(main())

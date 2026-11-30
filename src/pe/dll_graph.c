@@ -5,6 +5,7 @@
 #include "ntnative/runtime.h"
 #include "ntnative/guest_boundary_runtime.h"
 #include "../runtime/winbase.h"
+#include "../runtime/host_profile_policy.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -241,7 +242,9 @@ static struct graph_module *load_module(struct pe_dll_graph *graph,
                                          const char *requested, bool explicit_reference)
 {
     char name[MAX_DLL_NAME];
-    if (!valid_module_name(requested, name) || reserved_module(name))
+    const char *native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
+    if (!valid_module_name(requested, name) || reserved_module(name) ||
+        !nt_host_dll_list_valid(native_only) || nt_host_dll_native_only(native_only, name))
         return NULL;
     struct graph_module *module = find_module(graph, name);
     if (module != NULL) {

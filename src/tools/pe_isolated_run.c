@@ -17,6 +17,7 @@
 #include "thread_broker_ipc.h"
 #include "nt_host_ioprio.h"
 #include "nt_host_session.h"
+#include "host_profile_policy.h"
 #include "ntnative/guest_boundary_runtime.h"
 
 #include <dirent.h>
@@ -589,6 +590,12 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         fputs("NT_HOST_PERFORMANCE and NT_HOST_INHIBIT_IDLE must be 0 or 1 (or unset)\n", stderr);
         return 2;
     }
+    const char *gpu_preference = getenv("NT_HOST_GPU_PREFERENCE");
+    const char *dll_native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
+    if (!nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only)) {
+        fputs("Invalid NT host graphics or DLL policy\n", stderr);
+        return 2;
+    }
     char absolute[PATH_MAX], runner[PATH_MAX], socket_path[PATH_MAX];
     if (realpath(path, absolute) == NULL) {
         perror("Cannot resolve executable paths");
@@ -703,6 +710,8 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     ADD("bwrap");
     ADD("--die-with-parent"); ADD("--unshare-all"); ADD("--new-session"); ADD("--as-pid-1");
     ADD("--clearenv"); ADD("--setenv"); ADD("PATH"); ADD("/usr/bin:/bin");
+    if (gpu_preference != NULL) { ADD("--setenv"); ADD("NT_HOST_GPU_PREFERENCE"); ADD(gpu_preference); }
+    if (dll_native_only != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_NATIVE_ONLY"); ADD(dll_native_only); }
     ADD("--setenv"); ADD("HOME"); ADD("/game");
     ADD("--setenv"); ADD("USERPROFILE"); ADD(NT_GUEST_USER_PROFILE);
     ADD("--setenv"); ADD("APPDATA"); ADD(NT_GUEST_USER_PROFILE "\\AppData\\Roaming");
