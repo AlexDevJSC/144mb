@@ -1594,9 +1594,12 @@ $(BUILD_DIR)/loader-ownership-test: tests/loader_ownership_test.c src/pe/image.c
 check-nt-loader-ownership: $(BUILD_DIR)/loader-ownership-test $(BUILD_DIR)/guest_companion.dll
 	mkdir -p "$(BUILD_DIR)/loader-ownership"
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/msimg32.dll"
+	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/guest_companion.dll"
 	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership"
 
 .PHONY: check-nt-verified-installer
 check: check-nt-verified-installer
 check-nt-verified-installer: $(BUILD_DIR)/ntnative-provision
 	python3 -W error::ResourceWarning tests/nt_verified_installer_test.py "$(BUILD_DIR)/ntnative-provision"
+
+$(BUILD_DIR)/loader-ownership-test: src/runtime/host_profile_policy.h

@@ -67,4 +67,38 @@ static inline bool nt_host_dll_native_only(const char *list,const char *normaliz
     }
     return false;
 }
+/* Model 5 v1: choose an entire provider, not an individual symbol.
+ * Copy host policy once before any guest executes. A configured empty
+ * external list denies all external PE modules; unset preserves legacy
+ * application-local resolution. A native owner always takes precedence. */
+enum nt_provider_kind { NT_PROVIDER_DENIED, NT_PROVIDER_NATIVE, NT_PROVIDER_PE_LOCAL };
+enum { NT_PROVIDER_LIST_CAP = 2000 };
+struct nt_provider_policy {
+    bool restrict_external;
+    char native_only[NT_PROVIDER_LIST_CAP];
+    char external_allow[NT_PROVIDER_LIST_CAP];
+};
+
+static inline bool nt_provider_policy_init(struct nt_provider_policy *out,
+                                          const char *native_only, const char *external_allow)
+{
+    if (!out || !nt_host_dll_list_valid(native_only) ||
+        !nt_host_dll_list_valid(external_allow)) return false;
+    *out = (struct nt_provider_policy){0};
+    out->restrict_external = external_allow != NULL;
+    if (native_only) memcpy(out->native_only, native_only, strlen(native_only)+1);
+    if (external_allow) memcpy(out->external_allow, external_allow, strlen(external_allow)+1);
+    return true;
+}
+
+static inline enum nt_provider_kind nt_provider_choose(const struct nt_provider_policy *p,
+                                                       const char *name, bool native_owner)
+{
+    if (!p || !name) return NT_PROVIDER_DENIED;
+    if (native_owner) return NT_PROVIDER_NATIVE;
+    if (nt_host_dll_native_only(p->native_only,name)) return NT_PROVIDER_DENIED;
+    if (p->restrict_external && !nt_host_dll_native_only(p->external_allow,name))
+        return NT_PROVIDER_DENIED;
+    return NT_PROVIDER_PE_LOCAL;
+}
 #endif
