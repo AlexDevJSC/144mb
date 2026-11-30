@@ -821,7 +821,14 @@ static const struct runtime_export advapi32_exports[] = {
     WIN_EXPORT(RegSetValueExW),
     WIN_EXPORT(RegDeleteValueW),
     WIN_EXPORT(RegEnumKeyExW),
-    WIN_EXPORT(RegEnumValueW)
+    WIN_EXPORT(RegEnumValueW),
+    WIN_EXPORT(RegOpenKeyExA),
+    WIN_EXPORT(RegCreateKeyExA),
+    WIN_EXPORT(RegSetValueExA),
+    WIN_EXPORT(RegQueryValueExA),
+    WIN_EXPORT(RegDeleteValueA),
+    WIN_EXPORT(RegEnumKeyExA),
+    WIN_EXPORT(RegEnumValueA)
 };
 
 static const struct runtime_export bcrypt_exports[] = {
