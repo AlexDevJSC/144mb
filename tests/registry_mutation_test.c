@@ -46,6 +46,49 @@ int main(void)
     }
     assert(seen==3);
     count=32;assert(nt_RegEnumValueW(key,2,name,&count,NULL,NULL,NULL,NULL)==259);
+    /* The ANSI and Unicode entry points must share handles and on-disk
+     * values, including CP1252 bytes and size-query/MORE_DATA semantics. */
+    uintptr_t ansi=0;
+    assert(nt_RegOpenKeyExA(hkcu,"Software\\Demo",0,15,&ansi)==0);
+    const unsigned char latin[]={ 'c','a','f',0xe9,0 };
+    assert(nt_RegSetValueExA(ansi,"Caf\xe9",0,1,latin,sizeof(latin))==0);
+    uint16_t wtext[16]; size=sizeof(wtext);
+    assert(nt_RegQueryValueExW(key,u"Caf\u00e9",NULL,&type,(unsigned char*)wtext,&size)==0 &&
+           type==1 && size==10 && !memcmp(wtext,u"caf\u00e9",10));
+    size=0;
+    assert(nt_RegQueryValueExA(key,"Caf\xe9",NULL,&type,NULL,&size)==0 && type==1 && size==5);
+    unsigned char ansi_data[16]={0x77};
+    size=4;
+    assert(nt_RegQueryValueExA(ansi,"Caf\xe9",NULL,&type,ansi_data,&size)==234 &&
+           size==5 && ansi_data[0]==0x77);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(key,"Caf\xe9",NULL,&type,ansi_data,&size)==0 &&
+           size==5 && !memcmp(ansi_data,latin,5));
+    assert(nt_RegSetValueExA(ansi,"Bad",0,1,latin,4)==87);
+    assert(nt_RegCreateKeyExA(hklm,"Denied",0,NULL,0,3,NULL,&child,&disp)==5);
+    assert(nt_RegCreateKeyExA(ansi,"Ansi",0,NULL,0,1,NULL,&child,&disp)==0 && disp==1);
+    assert(nt_RegSetValueExA(child,"X",0,4,(const unsigned char*)&v,4)==5);
+    assert(nt_RegCloseKey(child)==0);
+    char aname[32]; unsigned found=0;
+    for(uint32_t i=0;i<2;++i) {
+        count=sizeof(aname);
+        assert(nt_RegEnumKeyExA(ansi,i,aname,&count,NULL,NULL,NULL,NULL)==0);
+        if(!strcmp(aname,"Ansi")) found|=1;
+        if(!strcmp(aname,"Child")) found|=2;
+    }
+    assert(found==3);
+    found=0;
+    for(uint32_t i=0;i<3;++i) {
+        count=sizeof(aname);size=sizeof(ansi_data);
+        assert(nt_RegEnumValueA(ansi,i,aname,&count,NULL,&type,ansi_data,&size)==0);
+        if(!strcmp(aname,"Caf\xe9")) {
+            assert(type==1 && size==5 && !memcmp(ansi_data,latin,5)); found|=1;
+        }
+    }
+    assert(found==1);
+    assert(nt_RegDeleteValueA(ansi,"Caf\xe9")==0);
+    assert(nt_RegQueryValueExW(key,u"Caf\u00e9",NULL,NULL,NULL,NULL)==2);
+    assert(nt_RegCloseKey(ansi)==0);
     assert(nt_RegDeleteValueW(key,u"Number")==0);
     assert(nt_RegQueryValueExW(key,u"Number",NULL,NULL,NULL,NULL)==2);
     assert(nt_RegCloseKey(key)==0);
