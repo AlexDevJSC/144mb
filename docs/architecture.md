@@ -1,6 +1,6 @@
 # Arquitectura
 
-**Decisión vigente:** [Modelo 5, arquitectura híbrida por proveedores](provider-architecture.md). La [hoja de ruta](provider-roadmap.md) sustituye el orden por tamaño; los contratos y diagramas históricos siguientes conservan su valor descriptivo, no constituyen una promesa de paridad.
+**Decisión vigente:** [Modelo 6, NT Native Direct](model6-native-direct.md). Conserva el [contrato de proveedores del Modelo 5](provider-architecture.md). La [hoja de ruta histórica M5](provider-roadmap.md) sustituye el orden por tamaño; los contratos y diagramas históricos siguientes conservan su valor descriptivo, no constituyen una promesa de paridad.
 
 ## Límites
 

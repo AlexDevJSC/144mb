@@ -23,6 +23,24 @@ class Installer(unittest.TestCase):
             self.assertFalse(p.exists())
             with self.assertRaises(ValueError):
                 with API['verified_installer'](source,'0'*64): pass
+    def test_verified_sidecars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=pathlib.Path(tmp)/'setup.exe'; source.write_bytes(image())
+            side=source.parent/'data.cab'; side.write_bytes(b'payload')
+            digest=hashlib.sha256(source.read_bytes()).hexdigest()
+            spec='data.cab='+hashlib.sha256(side.read_bytes()).hexdigest()
+            with API['verified_installer'](source,digest,[spec]) as p:
+                self.assertEqual((p.parent/'data.cab').read_bytes(),b'payload')
+            self.assertFalse(p.parent.exists())
+            for bad in ([spec,spec],['../data.cab='+spec.split('=')[1]],['data.cab='+'0'*64]):
+                with self.assertRaises(ValueError):
+                    with API['verified_installer'](source,digest,bad): pass
+            side.unlink(); side.symlink_to(source)
+            with self.assertRaises(OSError):
+                with API['verified_installer'](source,digest,[spec]): pass
+    def test_locked_profile_cannot_silently_drop_policy(self):
+        with self.assertRaises(ValueError):
+            API['installer_command']('/trusted/ntnative-open',{'app_id':'demo','provider_lock':'1:fixture'},pathlib.Path('/tmp/setup.exe'),[])
     def test_reject_dll_x86_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             source=pathlib.Path(tmp)/'setup.exe'

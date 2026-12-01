@@ -46,6 +46,83 @@ int main(void)
     }
     assert(seen==3);
     count=32;assert(nt_RegEnumValueW(key,2,name,&count,NULL,NULL,NULL,NULL)==259);
+    /* The ANSI and Unicode entry points must share handles and on-disk
+     * values, including CP1252 bytes and size-query/MORE_DATA semantics. */
+    uintptr_t ansi=0;
+    assert(nt_RegOpenKeyExA(hkcu,"Software\\Demo",0,15,&ansi)==0);
+    const unsigned char latin[]={ 'c','a','f',0xe9,0 };
+    assert(nt_RegSetValueExA(ansi,"Caf\xe9",0,1,latin,sizeof(latin))==0);
+    uint16_t wtext[16]; size=sizeof(wtext);
+    assert(nt_RegQueryValueExW(key,u"Caf\u00e9",NULL,&type,(unsigned char*)wtext,&size)==0 &&
+           type==1 && size==10 && !memcmp(wtext,u"caf\u00e9",10));
+    size=0;
+    assert(nt_RegQueryValueExA(key,"Caf\xe9",NULL,&type,NULL,&size)==0 && type==1 && size==5);
+    unsigned char ansi_data[16]={0x77};
+    size=4;
+    assert(nt_RegQueryValueExA(ansi,"Caf\xe9",NULL,&type,ansi_data,&size)==234 &&
+           size==5 && ansi_data[0]==0x77);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(key,"Caf\xe9",NULL,&type,ansi_data,&size)==0 &&
+           size==5 && !memcmp(ansi_data,latin,5));
+    assert(nt_RegSetValueExA(ansi,"Bad",0,1,latin,4)==87);
+    assert(nt_RegCreateKeyExA(hklm,"Denied",0,NULL,0,3,NULL,&child,&disp)==5);
+    assert(nt_RegCreateKeyExA(ansi,"Ansi",0,NULL,0,1,NULL,&child,&disp)==0 && disp==1);
+    assert(nt_RegSetValueExA(child,"X",0,4,(const unsigned char*)&v,4)==5);
+    assert(nt_RegCloseKey(child)==0);
+    char aname[32]; unsigned found=0;
+    for(uint32_t i=0;i<2;++i) {
+        count=sizeof(aname);
+        assert(nt_RegEnumKeyExA(ansi,i,aname,&count,NULL,NULL,NULL,NULL)==0);
+        if(!strcmp(aname,"Ansi")) found|=1;
+        if(!strcmp(aname,"Child")) found|=2;
+    }
+    assert(found==3);
+    found=0;
+    for(uint32_t i=0;i<3;++i) {
+        count=sizeof(aname);size=sizeof(ansi_data);
+        assert(nt_RegEnumValueA(ansi,i,aname,&count,NULL,&type,ansi_data,&size)==0);
+        if(!strcmp(aname,"Caf\xe9")) {
+            assert(type==1 && size==5 && !memcmp(ansi_data,latin,5)); found|=1;
+        }
+    }
+    assert(found==1);
+    assert(nt_RegDeleteValueA(ansi,"Caf\xe9")==0);
+    assert(nt_RegQueryValueExW(key,u"Caf\u00e9",NULL,NULL,NULL,NULL)==2);
+    uint64_t q=UINT64_C(0xfedcba9876543210),qout=0;
+    assert(nt_RegSetValueExW(key,u"Qword",0,11,(const unsigned char*)&q,7)==87);
+    assert(nt_RegSetValueExW(key,u"Qword",0,11,(const unsigned char*)&q,8)==0);
+    size=8;
+    assert(nt_RegQueryValueExA(ansi,"Qword",NULL,&type,(unsigned char*)&qout,&size)==0 && type==11 && size==8 && q==qout);
+    const unsigned char expand[]="%TEMP%";
+    assert(nt_RegSetValueExA(ansi,"Expand",0,2,expand,sizeof(expand))==0);
+    size=sizeof(wtext);
+    assert(nt_RegQueryValueExW(key,u"Expand",NULL,&type,(unsigned char*)wtext,&size)==0 && type==2 && size==14 && !memcmp(wtext,u"%TEMP%",14));
+    const unsigned char multia[]={'a',0,'b',0,0};
+    const uint16_t multiw[]={'a',0,'b',0,0};
+    assert(nt_RegSetValueExA(ansi,"Multi",0,7,multia,sizeof(multia))==0);
+    size=sizeof(wtext);
+    assert(nt_RegQueryValueExW(key,u"Multi",NULL,&type,(unsigned char*)wtext,&size)==0 &&
+           type==7 && size==sizeof(multiw) && !memcmp(wtext,multiw,size));
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"Multi",NULL,&type,ansi_data,&size)==0 &&
+           type==7 && size==sizeof(multia) && !memcmp(ansi_data,multia,size));
+    assert(nt_RegSetValueExA(ansi,"BadMulti",0,7,multia,sizeof(multia)-1)==87);
+    const unsigned char big[]={0xde,0xad,0xbe,0xef};
+    assert(nt_RegSetValueExW(key,u"Big",0,5,big,sizeof(big))==0);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"Big",NULL,&type,ansi_data,&size)==0 &&
+           type==5 && size==4 && !memcmp(ansi_data,big,4));
+    assert(nt_RegSetValueExW(key,u"None",0,0,NULL,0)==0);
+    size=10; type=99;
+    assert(nt_RegQueryValueExW(key,u"None",NULL,&type,NULL,&size)==0 && type==0 && size==0);
+    assert(nt_RegSetValueExW(key,u"None",0,0,big,4)==0);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"None",NULL,&type,ansi_data,&size)==0 &&
+           type==0 && size==4 && !memcmp(ansi_data,big,4));
+    assert(nt_RegDeleteValueA(ansi,"None")==0);
+    assert(nt_RegQueryValueExA(ansi,"None",NULL,NULL,NULL,NULL)==2);
+    assert(nt_RegFlushKey(ansi)==0);
+    assert(nt_RegCloseKey(ansi)==0);
     assert(nt_RegDeleteValueW(key,u"Number")==0);
     assert(nt_RegQueryValueExW(key,u"Number",NULL,NULL,NULL,NULL)==2);
     assert(nt_RegCloseKey(key)==0);
@@ -55,6 +132,8 @@ int main(void)
     assert(nt_RegOpenKeyExW(hkcu,u"Software\\Demo",0,1,&key)==0);
     uint16_t text[16]; size=sizeof(text);
     assert(nt_RegQueryValueExW(key,NULL,NULL,&type,(unsigned char*)text,&size)==0 && type==1 && size==sizeof(greeting) && !memcmp(text,greeting,size));
+    size=8; qout=0;
+    assert(nt_RegQueryValueExW(key,u"Qword",NULL,&type,(unsigned char*)&qout,&size)==0 && type==11 && q==qout);
     assert(nt_RegCloseKey(key)==0);
     assert(nt_runtime_set_file_root(NULL));
     puts("PASS HKCU registry create/set/delete/enumerate/reopen; HKLM and read-only handles denied");

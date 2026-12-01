@@ -42,7 +42,7 @@ struct window {
     size_t popup_count;
     struct window_class *type;
     nt_window_proc proc;
-    SDL_Window *native;
+    SDL_Window *native,*software_native;
     char *title;
     unsigned char *extra;
     struct nt_rect dirty, normal;
@@ -61,6 +61,10 @@ struct window {
 static pthread_mutex_t desktop_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local bool desktop_thread;
 static bool desktop_started;
+/* Four admitted DXGI chains at most; destroyed HWNDs retain their leased
+ * native window until Vulkan surface destruction. */
+static SDL_Window *detached_vulkan[4];
+static unsigned vulkan_leases;
 static struct window_class classes[MAX_CLASSES];
 static struct window windows[MAX_WINDOWS];
 static struct nt_message messages[MAX_MESSAGES];
@@ -76,7 +80,7 @@ static uintptr_t capture;
 bool nt_runtime_open_desktop(void)
 {
     pthread_mutex_lock(&desktop_lock);
-    if (desktop_started || SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+    if (desktop_started || vulkan_leases || SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
         pthread_mutex_unlock(&desktop_lock);
         return false;
     }
@@ -363,7 +367,12 @@ static void release_window(struct window *window)
             memmove(messages + i, messages + i + 1, (message_count - i) * sizeof(messages[0]));
         }
     }
-    SDL_DestroyWindow(window->native);
+    if(window->software_native) {
+        SDL_HideWindow(window->native);
+        for(size_t i=0;i<sizeof(detached_vulkan)/sizeof(*detached_vulkan);i++)
+            if(!detached_vulkan[i]) {detached_vulkan[i]=window->native;break;}
+        SDL_DestroyWindow(window->software_native);
+    } else SDL_DestroyWindow(window->native);
     nt_DeleteDC(window->dc);
     free(window->title);
     free(window->extra);
@@ -395,7 +404,9 @@ void nt_runtime_close_desktop(void)
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         beep_device = 0;
     }
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    /* A guest may leak a chain until process exit. Do not invalidate an
+     * outstanding VkSurface by shutting down the SDL video driver. */
+    if(!vulkan_leases) SDL_QuitSubSystem(SDL_INIT_VIDEO);
     desktop_thread = desktop_started = false;
     pthread_mutex_unlock(&desktop_lock);
 }
@@ -450,6 +461,9 @@ static bool resize_surface(struct window *window, int width, int height)
 
 static bool present(struct window *window)
 {
+    /* GDI can service the guest's BeginPaint bookkeeping, but never
+     * touches a Vulkan-backed native window while the lease is active. */
+    if(window->software_native) return true;
     if (!window->visible)
         return true;
     SDL_Surface *surface = SDL_GetWindowSurface(window->native);
@@ -474,10 +488,81 @@ static bool present(struct window *window)
     return copied && SDL_UpdateWindowSurface(window->native) == 0;
 }
 
+/* 1 = presented, 2 = occluded, 0 = refused/failed. No SDL object
+ * escapes the existing desktop authority; no second window is created. */
+int nt_runtime_present_rgba(uintptr_t handle,const void *pixels,uint32_t width,uint32_t height,uint32_t pitch)
+{
+    struct window *window=find_window(handle);
+    if(!window || window->software_native || window->destroying || window->painting || window->dc_users || window->menu)
+        return 0;
+    if(!window->visible || (SDL_GetWindowFlags(window->native)&SDL_WINDOW_MINIMIZED))
+        return 2;
+    SDL_Surface *surface=SDL_GetWindowSurface(window->native);
+    if(!surface || !resize_surface(window,surface->w,surface->h)) return 0;
+    if(!nt_runtime_write_rgba(window->dc,pixels,width,height,pitch)) return 0;
+    return present(window)?1:0;
+}
+
+void *nt_runtime_vulkan_window_acquire(uintptr_t handle)
+{
+    struct window *w=find_window(handle);
+    if(!w || w->software_native || w->destroying || w->painting || w->dc_users ||
+       w->menu || w->owner || w->dialog_window || capture==handle || vulkan_leases>=4)
+        return NULL;
+    const char *driver=SDL_GetCurrentVideoDriver();
+    if(!driver || (strcmp(driver,"x11") && strcmp(driver,"wayland"))) return NULL;
+    int x,y,width,height;
+    SDL_GetWindowPosition(w->native,&x,&y);
+    SDL_GetWindowSize(w->native,&width,&height);
+    Uint32 flags=SDL_GetWindowFlags(w->native)&(SDL_WINDOW_BORDERLESS|SDL_WINDOW_RESIZABLE|
+        SDL_WINDOW_ALLOW_HIGHDPI|SDL_WINDOW_ALWAYS_ON_TOP);
+    SDL_Window *native=SDL_CreateWindow(w->title,x,y,width,height,flags|SDL_WINDOW_VULKAN|SDL_WINDOW_HIDDEN);
+    if(native) {SDL_SetWindowMaximumSize(native,MAX_SIZE,MAX_SIZE);++vulkan_leases;}
+    return native;
+}
+
+bool nt_runtime_vulkan_window_commit(uintptr_t handle,void *native)
+{
+    struct window *w=find_window(handle);
+    if(!w || !native || w->software_native || w->destroying || w->painting || w->dc_users) return false;
+    w->software_native=w->native;
+    SDL_HideWindow(w->software_native);
+    w->native=native;
+    if(w->visible) SDL_ShowWindow(w->native);
+    return true;
+}
+
+void nt_runtime_vulkan_window_release(uintptr_t handle,void *native)
+{
+    if(!desktop_thread || !native || !vulkan_leases) return;
+    struct window *w=find_window(handle);
+    if(w && w->software_native && w->native==native) {
+        int x,y,width,height;
+        SDL_GetWindowPosition(w->native,&x,&y);
+        SDL_GetWindowSize(w->native,&width,&height);
+        w->native=w->software_native;w->software_native=NULL;
+        SDL_SetWindowTitle(w->native,w->title);
+        SDL_SetWindowPosition(w->native,x,y);
+        SDL_SetWindowSize(w->native,width,height);
+        if(w->visible) SDL_ShowWindow(w->native);
+        invalidate(w,NULL,true);
+    }
+    for(size_t i=0;i<sizeof(detached_vulkan)/sizeof(*detached_vulkan);i++)
+        if(detached_vulkan[i]==native) detached_vulkan[i]=NULL;
+    SDL_DestroyWindow(native);--vulkan_leases;
+}
+
+int nt_runtime_vulkan_window_status(uintptr_t handle,void *native)
+{
+    struct window *w=find_window(handle);
+    if(!w || w->destroying || w->native!=native || !w->software_native) return 0;
+    return !w->visible || (SDL_GetWindowFlags(w->native)&SDL_WINDOW_MINIMIZED)?2:1;
+}
+
 bool nt_runtime_window_pixel(uintptr_t handle, int x, int y, uint32_t *color)
 {
     struct window *window = find_window(handle);
-    SDL_Surface *surface = window != NULL ? SDL_GetWindowSurface(window->native) : NULL;
+    SDL_Surface *surface = window != NULL && !window->software_native ? SDL_GetWindowSurface(window->native) : NULL;
     if (surface == NULL || x < 0 || y < 0 || x >= surface->w || y >= surface->h ||
         color == NULL || SDL_LockSurface(surface) != 0)
         return false;

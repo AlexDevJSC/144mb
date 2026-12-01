@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Exercise the installed-layout launcher with an inert native runner, never a PE."""
 import json
+import hashlib
+import struct
 import os
 from pathlib import Path
 import shutil
@@ -13,7 +15,7 @@ import unittest
 SOURCE = Path(sys.argv.pop(1)).resolve()
 RUNNER = '''#!/usr/bin/env python3
 import json, os, sys
-print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY")}))
+print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY"),"provider_lock":os.getenv("NT_HOST_PROVIDER_LOCK"),"present_mode":os.getenv("NT_HOST_PRESENT_MODE")}))
 sys.exit(37)
 '''
 
@@ -75,6 +77,21 @@ class Launch(unittest.TestCase):
         r3 = json.loads(self.run_launcher("--app-id", "game-1", self.exe, expect=37).stdout)
         self.assertEqual(r["state"], r3["state"])
 
+    def test_model6_present_policy(self):
+        plan=json.loads(self.run_launcher("--plan",self.exe).stdout)
+        self.assertEqual(plan["present_mode"],"direct")
+        self.assertFalse(plan["direct_dxgi_ready"])
+        cfg=self.config('present_mode = "diagnostic-readback"\n')
+        plan=json.loads(self.run_launcher("--plan","--config",cfg).stdout)
+        self.assertEqual(plan["present_mode"],"diagnostic-readback")
+        result=json.loads(self.run_launcher("--config",cfg,expect=37).stdout)
+        self.assertEqual(result["present_mode"],"diagnostic-readback")
+        for extra in ('present_mode = "auto"\n','present_mode = ""\n','present_mode = 1\n',
+                      'present_mode = "direct"\nruntime = "'+"a"*40+'"\n'):
+            self.run_launcher("--plan","--config",self.config(extra),expect=2)
+        self.run_launcher("--plan",self.exe,env=dict(self.env,NT_HOST_PRESENT_MODE="auto"),expect=2)
+        self.run_launcher("--plan",self.exe,env=dict(self.env,NT_HOST_PRESENT_MODE="diagnostic-readback",NT_FS_SERVICE="1"),expect=2)
+
     def test_provider_allowlist(self):
         cfg = self.config('dll_external_allow = ["guest_companion.dll"]\n')
         p = json.loads(self.run_launcher("--plan", "--config", cfg).stdout)
@@ -88,6 +105,35 @@ class Launch(unittest.TestCase):
             self.run_launcher("--plan", "--config", self.config(extra), expect=2)
         self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_DLL_EXTERNAL_ALLOW="../bad.dll"), expect=2)
         self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_DLL_EXTERNAL_ALLOW="", NT_FS_SERVICE="1"), expect=2)
+
+    def test_provider_lock(self):
+        lock = "1:fixture:" + "a"*40 + ":guest_companion.dll=" + "b"*64
+        cfg = self.config('provider_lock = "' + lock + '"\n')
+        p = json.loads(self.run_launcher("--plan", "--config", cfg).stdout)
+        self.assertEqual(p["provider_lock"], lock)
+        r = json.loads(self.run_launcher("--config", cfg, expect=37).stdout)
+        self.assertEqual(r["provider_lock"], lock)
+        for bad in ("", lock.replace("1:", "2:", 1), lock + ",", lock.replace("guest_", "../"), lock + ",guest_companion.dll=" + "b"*64):
+            self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_PROVIDER_LOCK=bad), expect=2)
+        self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_PROVIDER_LOCK=lock, NT_FS_SERVICE="1"), expect=2)
+        self.run_launcher("--plan", "--config", self.config('provider_lock = "' + lock + '"\nruntime = "' + "a"*40 + '"\n'), expect=2)
+
+    def test_verify_provider_files(self):
+        image=bytearray(512); image[:2]=b'MZ'; struct.pack_into('<I',image,60,64)
+        image[64:68]=b'PE\0\0'; struct.pack_into('<HH',image,68,0x8664,1)
+        struct.pack_into('<HHH',image,84,112,0x2002,0x20b)
+        dll=self.root/'Guest.dll'; dll.write_bytes(image)
+        digest=hashlib.sha256(image).hexdigest()
+        cfg=self.config('provider_lock = "1:fixture:'+'a'*40+':guest.dll='+digest+'"\n')
+        report=json.loads(self.run_launcher('--verify-providers','--config',cfg).stdout)
+        self.assertEqual(report['files'][0]['sha256'],digest)
+        self.assertFalse((self.home/'.local/state').exists())
+        other=self.root/'guest.dll'; other.write_bytes(image)
+        self.run_launcher('--verify-providers','--config',cfg,expect=2)
+        other.unlink(); dll.write_bytes(image+b'x')
+        self.run_launcher('--verify-providers','--config',cfg,expect=2)
+        dll.unlink(); dll.symlink_to(self.exe)
+        self.run_launcher('--verify-providers','--config',cfg,expect=2)
 
     def test_explicit_grants(self):
         r = json.loads(self.run_launcher("--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", self.exe, expect=37).stdout)

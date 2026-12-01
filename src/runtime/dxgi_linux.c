@@ -1,8 +1,22 @@
 /* SPDX-License-Identifier: MIT */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "graphics_linux.h"
 #include "desktop.h"
+#include "host_profile_policy.h"
 
 #include <stdatomic.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <string.h>
+
+static pthread_once_t present_policy_once=PTHREAD_ONCE_INIT;
+static enum nt_present_mode present_policy;
+static void init_present_policy(void)
+{
+    present_policy=nt_host_present_mode(getenv("NT_HOST_PRESENT_MODE"));
+}
 
 static const GUID iid_unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const GUID iid_object = {0xaec22fb8,0x76f3,0x4639,{0x9b,0xe0,0x28,0xeb,0x43,0xa6,0x7a,0x2e}};
@@ -30,17 +44,29 @@ struct adapter_desc1 { struct adapter_desc base; UINT flags; };
 _Static_assert(sizeof(struct adapter_desc) == 304, "DXGI_ADAPTER_DESC ABI");
 _Static_assert(sizeof(struct adapter_desc1) == 312, "DXGI_ADAPTER_DESC1 ABI");
 
+enum { PRIVATE_SLOTS=16, PRIVATE_MAX_BYTES=65536 };
+struct private_blob {GUID id;UINT size;void *bytes;};
+struct private_store {struct private_blob slots[PRIVATE_SLOTS];};
+static pthread_mutex_t private_lock=PTHREAD_MUTEX_INITIALIZER;
+
+static void private_clear(struct private_store *store)
+{
+    for(size_t i=0;i<PRIVATE_SLOTS;++i) free(store->slots[i].bytes);
+}
+
 struct dxgi_factory {
     const struct factory_api *vtable;
     atomic_uint refs;
     atomic_uintptr_t window;
     struct nt_vulkan_adapters adapters;
+    struct private_store private;
 };
 struct dxgi_adapter {
     const struct adapter_api *vtable;
     atomic_uint refs;
     struct dxgi_factory *factory;
     uint32_t index;
+    struct private_store private;
 };
 
 #define DXGI_OBJECT \
@@ -88,6 +114,9 @@ struct factory_api {
 };
 #undef DXGI_OBJECT
 
+static const struct factory_api factory_vtable;
+static const struct adapter_api adapter_vtable;
+
 _Static_assert(offsetof(struct adapter_api, desc1) == 10 * sizeof(void *), "IDXGIAdapter1 vtable");
 _Static_assert(offsetof(struct factory_api, by_preference) == 29 * sizeof(void *), "IDXGIFactory6 vtable");
 
@@ -115,6 +144,7 @@ static ULONG NT_MS_ABI factory_release(IUnknown *object)
     struct dxgi_factory *factory = (void *)object;
     ULONG left = atomic_fetch_sub(&factory->refs, 1) - 1;
     if (!left) {
+        private_clear(&factory->private);
         nt_vulkan_adapters_close(&factory->adapters);
         free(factory);
     }
@@ -132,6 +162,7 @@ static ULONG NT_MS_ABI adapter_release(IUnknown *object)
     struct dxgi_adapter *adapter = (void *)object;
     ULONG left = atomic_fetch_sub(&adapter->refs, 1) - 1;
     if (!left) {
+        private_clear(&adapter->private);
         factory_release((void *)adapter->factory);
         free(adapter);
     }
@@ -172,23 +203,67 @@ static HRESULT NT_MS_ABI adapter_parent(IUnknown *object, REFIID iid, void **out
     return factory_query((void *)adapter->factory, iid, out);
 }
 
+static struct private_store *swapchain_private(IUnknown *object);
+static struct private_store *private_store(IUnknown *object)
+{
+    if(!object) return NULL;
+    if((const void*)object->lpVtbl==&factory_vtable)
+        return &((struct dxgi_factory*)object)->private;
+    if((const void*)object->lpVtbl==&adapter_vtable)
+        return &((struct dxgi_adapter*)object)->private;
+    return swapchain_private(object);
+}
+
+static struct private_blob *private_find(struct private_store *store,REFGUID id,bool empty)
+{
+    struct private_blob *slot=NULL;
+    for(size_t i=0;i<PRIVATE_SLOTS;++i) {
+        struct private_blob *entry=&store->slots[i];
+        if(entry->bytes && IsEqualGUID(&entry->id,id)) return entry;
+        if(!entry->bytes && !slot) slot=entry;
+    }
+    return empty?slot:NULL;
+}
+
 static HRESULT NT_MS_ABI set_data(IUnknown *object, REFGUID guid, UINT size, const void *data)
 {
-    (void)object; (void)guid; (void)size; (void)data;
-    return E_NOTIMPL;
+    struct private_store *store=private_store(object);
+    if(!store || !guid || (size && !data)) return E_INVALIDARG;
+    if(size>PRIVATE_MAX_BYTES) return E_OUTOFMEMORY;
+    void *copy=size?malloc(size):NULL;
+    if(size && !copy) return E_OUTOFMEMORY;
+    if(size) memcpy(copy,data,size);
+    pthread_mutex_lock(&private_lock);
+    struct private_blob *entry=private_find(store,guid,size!=0);
+    HRESULT hr=S_OK;
+    if(!entry) hr=size?E_OUTOFMEMORY:S_FALSE;
+    else {
+        free(entry->bytes);
+        *entry=(struct private_blob){.id=*guid,.size=size,.bytes=copy};
+        copy=NULL;
+    }
+    pthread_mutex_unlock(&private_lock);
+    free(copy);
+    return hr;
 }
 static HRESULT NT_MS_ABI set_interface(IUnknown *object, REFGUID guid, const IUnknown *data)
 {
-    (void)object; (void)guid; (void)data;
-    return E_NOTIMPL;
+    /* COM interface lifetime/refcount and callback ABI remain separate. */
+    return data?E_NOTIMPL:set_data(object,guid,0,NULL);
 }
 static HRESULT NT_MS_ABI get_data(IUnknown *object, REFGUID guid, UINT *size, void *data)
 {
-    (void)object; (void)guid; (void)data;
-    if (!size)
-        return E_INVALIDARG;
-    *size = 0;
-    return DXGI_ERROR_NOT_FOUND;
+    struct private_store *store=private_store(object);
+    if(!store || !guid || !size) return E_INVALIDARG;
+    pthread_mutex_lock(&private_lock);
+    struct private_blob *entry=private_find(store,guid,false);
+    UINT capacity=*size;
+    *size=entry?entry->size:0;
+    HRESULT hr=!entry?DXGI_ERROR_NOT_FOUND:
+        data && capacity<entry->size?(HRESULT)0x887a0003:S_OK;
+    if(hr==S_OK && data) memcpy(data,entry->bytes,entry->size);
+    pthread_mutex_unlock(&private_lock);
+    return hr;
 }
 
 static HRESULT NT_MS_ABI adapter_outputs(IUnknown *object, UINT index, void **out)
@@ -228,7 +303,7 @@ static HRESULT NT_MS_ABI adapter_desc1(IUnknown *object, struct adapter_desc1 *d
     free(name);
     desc->base.vendor = props.vendorID;
     desc->base.device = props.deviceID;
-    desc->base.luid = nt_vulkan_adapter_luid(adapter->index);
+    desc->base.luid = nt_vulkan_adapter_luid(&adapter->factory->adapters,adapter->index);
     if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
         desc->flags = 2; /* DXGI_ADAPTER_FLAG_SOFTWARE */
     for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
@@ -272,7 +347,7 @@ bool nt_dxgi_adapter_info(IUnknown *object, struct vkd3d_instance **instance,
     struct dxgi_adapter *adapter = (void *)object;
     *instance = adapter->factory->adapters.instance;
     *physical = adapter->factory->adapters.devices[adapter->index];
-    *luid = nt_vulkan_adapter_luid(adapter->index);
+    *luid = nt_vulkan_adapter_luid(&adapter->factory->adapters,adapter->index);
     return true;
 }
 
@@ -285,7 +360,7 @@ static HRESULT factory_adapter(struct dxgi_factory *factory, UINT index, REFIID 
         return DXGI_ERROR_NOT_FOUND;
     if (!supports(iid, iid_adapters, ARRAY_COUNT(iid_adapters)))
         return E_NOINTERFACE;
-    struct dxgi_adapter *adapter = malloc(sizeof(*adapter));
+    struct dxgi_adapter *adapter = calloc(1,sizeof(*adapter));
     if (!adapter)
         return E_OUTOFMEMORY;
     adapter->vtable = &adapter_vtable;
@@ -307,9 +382,13 @@ static HRESULT NT_MS_ABI enum_adapters1(IUnknown *object, UINT index, void **out
 }
 static HRESULT NT_MS_ABI enum_by_luid(IUnknown *object, LUID luid, REFIID iid, void **out)
 {
-    const LUID first = nt_vulkan_adapter_luid(0);
-    UINT index = luid.HighPart == first.HighPart ? luid.LowPart - first.LowPart : UINT32_MAX;
-    return factory_adapter((void *)object, index, iid, out);
+    struct dxgi_factory *factory=(void*)object;
+    for(uint32_t i=0;i<factory->adapters.count;++i) {
+        const LUID candidate=nt_vulkan_adapter_luid(&factory->adapters,i);
+        if(candidate.LowPart==luid.LowPart && candidate.HighPart==luid.HighPart)
+            return factory_adapter(factory,i,iid,out);
+    }
+    return factory_adapter(factory,UINT32_MAX,iid,out);
 }
 
 static uint32_t rank_adapter(VkPhysicalDevice physical, UINT preference)
@@ -393,10 +472,20 @@ static HRESULT unavailable_output(void **out)
     *out = NULL;
     return NT_DXGI_ERROR_UNSUPPORTED;
 }
+#include "dxgi_readback.inc"
+
 static HRESULT NT_MS_ABI swapchain(IUnknown *factory, IUnknown *device, const void *desc, void **out)
 {
-    (void)factory; (void)device; (void)desc;
-    return unavailable_output(out);
+    if(!out) return E_POINTER;
+    *out=NULL;
+    if(!desc) return E_INVALIDARG;
+    const struct chain_desc *old=desc;
+    if(!old->windowed || old->mode.refresh_num || old->mode.refresh_den ||
+       old->mode.scanline || old->mode.scaling) return NT_DXGI_ERROR_UNSUPPORTED;
+    const struct chain_desc1 next={.width=old->mode.width,.height=old->mode.height,
+        .format=old->mode.format,.sample_count=old->sample_count,.sample_quality=old->sample_quality,
+        .usage=old->usage,.count=old->count,.effect=old->effect,.flags=old->flags};
+    return readback_create(factory,device,old->window,&next,NULL,NULL,out);
 }
 static HRESULT NT_MS_ABI create_software(IUnknown *factory, uintptr_t module, void **out)
 {
@@ -411,20 +500,19 @@ static BOOL NT_MS_ABI stereo_enabled(IUnknown *factory)
 static HRESULT NT_MS_ABI swapchain_hwnd(IUnknown *factory, IUnknown *device, uintptr_t window,
         const void *desc, const void *fullscreen, IUnknown *output, void **out)
 {
-    (void)window; (void)fullscreen; (void)output;
-    return swapchain(factory, device, desc, out);
+    return readback_create(factory,device,window,desc,fullscreen,output,out);
 }
 static HRESULT NT_MS_ABI swapchain_core(IUnknown *factory, IUnknown *device, IUnknown *window,
         const void *desc, IUnknown *output, void **out)
 {
-    (void)window; (void)output;
-    return swapchain(factory, device, desc, out);
+    (void)factory;(void)device;(void)window;(void)desc;(void)output;
+    return unavailable_output(out);
 }
 static HRESULT NT_MS_ABI swapchain_composition(IUnknown *factory, IUnknown *device,
         const void *desc, IUnknown *output, void **out)
 {
-    (void)output;
-    return swapchain(factory, device, desc, out);
+    (void)factory;(void)device;(void)desc;(void)output;
+    return unavailable_output(out);
 }
 static HRESULT NT_MS_ABI shared_luid(IUnknown *factory, HANDLE resource, LUID *out)
 {
@@ -475,6 +563,8 @@ int32_t NT_MS_ABI nt_CreateDXGIFactory2(uint32_t flags, const void *iid, void **
     if (!out)
         return E_POINTER;
     *out = NULL;
+    pthread_once(&present_policy_once,init_present_policy);
+    if(present_policy==NT_PRESENT_INVALID) return E_INVALIDARG;
     if (flags & ~1u)
         return E_INVALIDARG;
     if (flags)

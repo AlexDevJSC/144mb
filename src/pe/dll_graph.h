@@ -10,6 +10,10 @@ struct pe_dll_graph;
 /* Directory must have been provisioned by the Linux launcher. Guest DLL
  * lookups are bounded to single regular filenames beneath this directory. */
 struct pe_dll_graph *pe_dll_graph_create(const char *directory);
+/* Host-only proof of replacement: exact locked msimg32.dll fixture.
+ * Never called by the production launcher, no environment switch enables it.
+ * A real provider family must be reviewed separately. */
+struct pe_dll_graph *pe_dll_graph_create_reviewed_fixture(const char *directory);
 void pe_dll_graph_destroy(struct pe_dll_graph *graph);
 
 /* Install/uninstall this graph as the provider of mapped guest DLLs for the

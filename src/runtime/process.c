@@ -11,6 +11,7 @@
 #include "ntnative/guest_boundary_runtime.h"
 
 #include <errno.h>
+#include <sys/random.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -879,6 +880,110 @@ void NT_MS_ABI nt_CoUninitialize(void)
     if (com_initializations != 0)
         --com_initializations;
 }
+
+int32_t NT_MS_ABI nt_CoInitialize(void *reserved)
+{
+    return nt_CoInitializeEx(reserved,2); /* COINIT_APARTMENTTHREADED */
+}
+
+void *NT_MS_ABI nt_CoTaskMemAlloc(size_t bytes)
+{
+    return malloc(bytes?bytes:1);
+}
+
+void *NT_MS_ABI nt_CoTaskMemRealloc(void *ptr,size_t bytes)
+{
+    if(!ptr) return nt_CoTaskMemAlloc(bytes);
+    if(!bytes) {free(ptr);return NULL;}
+    return realloc(ptr,bytes);
+}
+
+struct nt_com_guid { uint32_t first; uint16_t second,third; uint8_t tail[8]; };
+_Static_assert(sizeof(struct nt_com_guid)==16,"COM GUID layout");
+
+static int guid_hex(uint16_t c)
+{
+    if(c>='0' && c<='9') return c-'0';
+    if(c>='A' && c<='F') return c-'A'+10;
+    if(c>='a' && c<='f') return c-'a'+10;
+    return -1;
+}
+
+static bool guid_parse_group(const uint16_t **cursor,unsigned count,uint32_t *value)
+{
+    *value=0;
+    for(unsigned i=0;i<count;++i) {
+        int n=guid_hex(**cursor);
+        if(n<0) return false;
+        *value=(*value<<4)|(uint32_t)n;
+        ++*cursor;
+    }
+    return true;
+}
+
+/* Canonical braced GUID only. ProgID resolution requires registry class
+ * activation support, not a Linux library search. No guessed CLSID. */
+int32_t NT_MS_ABI nt_CLSIDFromString(const uint16_t *text,void *output)
+{
+    if(!output) return (int32_t)UINT32_C(0x80070057);
+    struct nt_com_guid guid={0};
+    if(!text) {memcpy(output,&guid,sizeof(guid));return 0;}
+    const uint16_t *p=text;
+    uint32_t value;
+    if(*p++!='{' || !guid_parse_group(&p,8,&guid.first) || *p++!='-' ||
+       !guid_parse_group(&p,4,&value)) return (int32_t)UINT32_C(0x800401f3);
+    guid.second=(uint16_t)value;
+    if(*p++!='-' || !guid_parse_group(&p,4,&value) || *p++!='-')
+        return (int32_t)UINT32_C(0x800401f3);
+    guid.third=(uint16_t)value;
+    for(unsigned i=0;i<8;++i) {
+        if(i==2 && *p++!='-') return (int32_t)UINT32_C(0x800401f3);
+        if(!guid_parse_group(&p,2,&value)) return (int32_t)UINT32_C(0x800401f3);
+        guid.tail[i]=(uint8_t)value;
+    }
+    if(*p++!='}' || *p) return (int32_t)UINT32_C(0x800401f3);
+    memcpy(output,&guid,sizeof(guid));
+    return 0;
+}
+
+int32_t NT_MS_ABI nt_IIDFromString(const uint16_t *text,void *output)
+{
+    return nt_CLSIDFromString(text,output);
+}
+
+int32_t NT_MS_ABI nt_StringFromGUID2(const void *input,uint16_t *output,int32_t capacity)
+{
+    if(!input || !output || capacity<39) return 0;
+    struct nt_com_guid guid;
+    memcpy(&guid,input,sizeof(guid));
+    char text[39];
+    int n=snprintf(text,sizeof(text),"{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+        (unsigned)guid.first,(unsigned)guid.second,(unsigned)guid.third,
+        (unsigned)guid.tail[0],(unsigned)guid.tail[1],(unsigned)guid.tail[2],
+        (unsigned)guid.tail[3],(unsigned)guid.tail[4],(unsigned)guid.tail[5],
+        (unsigned)guid.tail[6],(unsigned)guid.tail[7]);
+    if(n!=38) return 0;
+    for(int i=0;i<=n;++i) output[i]=(uint16_t)(unsigned char)text[i];
+    return 39;
+}
+
+int32_t NT_MS_ABI nt_CoCreateGuid(void *output)
+{
+    if(!output) return (int32_t)UINT32_C(0x80070057);
+    struct nt_com_guid guid;
+    size_t done=0;
+    while(done<sizeof(guid)) {
+        ssize_t got=getrandom((unsigned char*)&guid+done,sizeof(guid)-done,0);
+        if(got<0 && errno==EINTR) continue;
+        if(got<=0) return (int32_t)UINT32_C(0x80004005);
+        done+=(size_t)got;
+    }
+    guid.third=(uint16_t)((guid.third&0x0fff)|0x4000);
+    guid.tail[0]=(uint8_t)((guid.tail[0]&0x3f)|0x80);
+    memcpy(output,&guid,sizeof(guid));
+    return 0;
+}
+
 
 static pthread_mutex_t protection_lock = PTHREAD_MUTEX_INITIALIZER;
 

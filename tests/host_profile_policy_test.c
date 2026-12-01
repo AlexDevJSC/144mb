@@ -4,6 +4,11 @@
 #include <stdio.h>
 int main(void)
 {
+    assert(nt_host_present_mode(NULL)==NT_PRESENT_DIRECT);
+    assert(nt_host_present_mode("direct")==NT_PRESENT_DIRECT);
+    assert(nt_host_present_mode("diagnostic-readback")==NT_PRESENT_DIAGNOSTIC);
+    assert(nt_host_present_mode("")==NT_PRESENT_INVALID);
+    assert(nt_host_present_mode("auto")==NT_PRESENT_INVALID);
     assert(nt_host_gpu_valid(NULL) && nt_host_gpu_valid("auto") && nt_host_gpu_valid("amd"));
     assert(!nt_host_gpu_valid("") && !nt_host_gpu_valid("AMD"));
     assert(nt_host_gpu_match("auto",0,true)==0);

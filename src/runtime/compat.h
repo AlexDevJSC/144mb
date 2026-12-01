@@ -326,6 +326,7 @@ int32_t NT_MS_ABI nt_DeleteDC(uintptr_t dc);
 int32_t NT_MS_ABI nt_SetBkMode(uintptr_t dc, int32_t mode);
 int32_t NT_MS_ABI nt_SetMapMode(uintptr_t dc, int32_t mode);
 uint32_t NT_MS_ABI nt_SetTextColor(uintptr_t dc, uint32_t color);
+uint32_t NT_MS_ABI nt_GetPixel(uintptr_t dc,int32_t x,int32_t y);
 uint32_t NT_MS_ABI nt_SetPixel(uintptr_t dc, int32_t x, int32_t y, uint32_t color);
 int32_t NT_MS_ABI nt_IntersectClipRect(uintptr_t dc, int32_t left, int32_t top,
                                       int32_t right, int32_t bottom);

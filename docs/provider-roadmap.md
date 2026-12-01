@@ -25,6 +25,13 @@ propias dependencias. No adelantar sustituciones de proveedores sin M5-02.
 La arquitectura no exige terminar todo COM o todo NTFS para cada entrega
 acotada de una API independiente.
 
+## Estado de la revisión incremental
+[Matriz de implementación y criterios de cierre M5-01..10](provider-model5-implementation.md).
+Segunda fase: implementación parcial de FS4 capture, COM/OLE, identidad DXGI
+y Winsock UDP; ampliación de loader, registro, instaladores y diagnóstico
+de proveedores. La matriz enlazada distingue alcance real de objetivos.
+No se modifica la clasificación de las 24 tecnologías.
+
 ## Próxima contribución
 M5-02: definir y probar un conjunto proveedor de módulos experimental
 con ABI versionada, hashes y ciclo de vida; no activar un backend

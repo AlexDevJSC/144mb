@@ -71,6 +71,30 @@ def analyze(path):
     return result
 
 
+def diagnose(ident):
+    api=runpy.run_path(tool('ntnative-open'))
+    cfg=api['catalog_profile'](ident)
+    result={'id':ident,'executable_available':cfg['exe'].is_file(),
+            'host':health(),'checks':{},'compatibility_verified':False}
+    def check(name,callback):
+        try: result['checks'][name]={'status':'pass','result':callback()}
+        except (OSError,ValueError,TypeError,subprocess.SubprocessError) as error:
+            result['checks'][name]={'status':'fail','error':str(error)[:500]}
+    check('launch_plan',lambda:json.loads(call('ntnative-open','--plan','--profile',ident)))
+    check('import_audit',lambda:analyze(cfg['exe']))
+    if 'provider_lock' in cfg or 'NT_HOST_PROVIDER_LOCK' in os.environ:
+        check('provider_integrity',lambda:json.loads(call('ntnative-open','--verify-providers','--profile',ident)))
+    else: result['checks']['provider_integrity']={'status':'not_configured'}
+    check('session',lambda:json.loads(call('ntnative-session','status',ident)))
+    # An audit can complete successfully yet report unresolved imports.
+    audit=result['checks']['import_audit']
+    if audit['status']=='pass':
+        data=audit['result']
+        if not data['native_amd64_candidate'] or data.get('audit_exit')!=0:
+            audit['status']='incompatible_or_unresolved'
+    return result
+
+
 def gui():
     kd='/usr/bin/kdialog'; need(os.path.isfile(kd) and os.access(kd,os.X_OK),'install optional Fedora kdialog package for KDE UI')
     def dialog(*args):
@@ -96,10 +120,10 @@ def gui():
                         except (OSError,ValueError,subprocess.SubprocessError) as e: msg=str(e)
                         dialog('--msgbox',msg)
             continue
-        ident=options[i][0]; action=dialog('--menu',ident,'run','Ejecutar con seguimiento','stop','Detener sesión','stats','Estadísticas','doctor','Diagnóstico del perfil','history','Historial de sesiones')
+        ident=options[i][0]; action=dialog('--menu',ident,'run','Ejecutar con seguimiento','stop','Detener sesión','stats','Estadísticas','doctor','Diagnóstico del perfil','diagnose','Validar PE y proveedores','history','Historial de sesiones')
         if action=='run': children.append(subprocess.Popen([tool('ntnative-session'),'run',ident],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,close_fds=True))
-        elif action in ('stop','stats','doctor','history'):
-            try: msg=call('ntnative-profile','doctor',ident) if action=='doctor' else call('ntnative-session',action,ident)
+        elif action in ('stop','stats','doctor','diagnose','history'):
+            try: msg=json.dumps(diagnose(ident),ensure_ascii=False,indent=2) if action=='diagnose' else call('ntnative-profile','doctor',ident) if action=='doctor' else call('ntnative-session',action,ident)
             except (OSError,ValueError,subprocess.SubprocessError) as e: msg=str(e)
             dialog('--msgbox',msg or 'Solicitud enviada')
 
@@ -108,10 +132,11 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__); s=p.add_subparsers(dest='action',required=True)
     for a in ('list','health','gui'): s.add_parser(a)
     a=s.add_parser('analyze'); a.add_argument('exe')
+    a=s.add_parser('diagnose'); a.add_argument('id')
     a=p.parse_args(argv)
     try:
         if a.action=='gui': return gui()
-        print(json.dumps({'list':library,'health':health,'analyze':lambda:analyze(a.exe)}[a.action](),ensure_ascii=False)); return 0
+        print(json.dumps({'list':library,'health':health,'analyze':lambda:analyze(a.exe),'diagnose':lambda:diagnose(a.id)}[a.action](),ensure_ascii=False)); return 0
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         print('ntnative-library: '+str(e),file=sys.stderr); return 2
 

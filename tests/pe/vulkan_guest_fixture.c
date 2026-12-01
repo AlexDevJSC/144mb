@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: MIT */
+#include <vulkan_core.h>
+#include <stdint.h>
+void *memset(void *destination,int value,size_t size) {
+    volatile unsigned char *p=destination;
+    for(size_t i=0;i<size;i++) p[i]=(unsigned char)value;
+    return destination;
+}
+static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice device,VkQueue queue,
+                         uint32_t family,PFN_vkGetDeviceProcAddr gdpa) {
+#define GET(name) PFN_##name name=(PFN_##name)gdpa(device,#name); if(!name) return 20
+    GET(vkCreateBuffer);GET(vkDestroyBuffer);GET(vkGetBufferMemoryRequirements);
+    GET(vkAllocateMemory);GET(vkFreeMemory);GET(vkBindBufferMemory);GET(vkMapMemory);GET(vkUnmapMemory);
+    GET(vkCreateCommandPool);GET(vkDestroyCommandPool);GET(vkAllocateCommandBuffers);GET(vkFreeCommandBuffers);
+    GET(vkBeginCommandBuffer);GET(vkEndCommandBuffer);GET(vkResetCommandBuffer);
+    GET(vkCmdFillBuffer);GET(vkCmdCopyBuffer);GET(vkCreateFence);GET(vkDestroyFence);
+    GET(vkGetFenceStatus);GET(vkResetFences);GET(vkWaitForFences);GET(vkQueueSubmit);
+#undef GET
+    PFN_vkGetPhysicalDeviceMemoryProperties get_memory=(PFN_vkGetPhysicalDeviceMemoryProperties)
+        vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceMemoryProperties");
+    if(!get_memory) return 21;
+    VkPhysicalDeviceMemoryProperties props;
+    get_memory(physical,&props);
+    VkBuffer buffers[2]={0};
+    VkDeviceMemory memory[2]={0};
+    const VkBufferCreateInfo b={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=256,
+        .usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        .sharingMode=VK_SHARING_MODE_EXCLUSIVE};
+    for(unsigned i=0;i<2;i++) {
+        if(vkCreateBuffer(device,&b,NULL,&buffers[i])!=VK_SUCCESS || !buffers[i]) return 22;
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(device,buffers[i],&req);
+        uint32_t type=UINT32_MAX;
+        VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        for(uint32_t n=0;n<props.memoryTypeCount;n++)
+            if((req.memoryTypeBits&(1u<<n)) && (props.memoryTypes[n].propertyFlags&required)==required) {
+                type=n;break;
+            }
+        if(type==UINT32_MAX || req.size<256) return 23;
+        VkMemoryAllocateInfo a={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=req.size,.memoryTypeIndex=type};
+        if(vkAllocateMemory(device,&a,NULL,&memory[i])!=VK_SUCCESS || !memory[i] ||
+           vkBindBufferMemory(device,buffers[i],memory[i],1)!=VK_ERROR_INITIALIZATION_FAILED ||
+           vkBindBufferMemory(device,buffers[i],memory[i],0)!=VK_SUCCESS) return 24;
+    }
+    void *pixels=NULL;
+    if(vkMapMemory(device,memory[0],0,256,0,&pixels)!=VK_SUCCESS || !pixels) return 25;
+    volatile uint32_t *words=pixels;
+    for(uint32_t i=0;i<64;i++) words[i]=i^UINT32_C(0xa5a51234);
+    vkUnmapMemory(device,memory[0]);
+    const VkCommandPoolCreateInfo pool_info={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,.queueFamilyIndex=family};
+    VkCommandPool pool=VK_NULL_HANDLE;
+    if(vkCreateCommandPool(device,&pool_info,NULL,&pool)!=VK_SUCCESS) return 26;
+    VkCommandBufferAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool=pool,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
+    VkCommandBuffer command=VK_NULL_HANDLE;
+    if(vkAllocateCommandBuffers(device,&alloc,&command)!=VK_SUCCESS) return 27;
+    const VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    const VkFenceCreateInfo fence_info={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFence fence=VK_NULL_HANDLE;
+    if(vkCreateFence(device,&fence_info,NULL,&fence)!=VK_SUCCESS ||
+       vkGetFenceStatus(device,fence)!=VK_NOT_READY ||
+       vkWaitForFences(device,1,&fence,VK_TRUE,0)!=VK_TIMEOUT) return 28;
+    if(vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 29;
+    vkCmdFillBuffer(command,buffers[1],0,256,UINT32_C(0x12345678));
+    const VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&command};
+    if(vkEndCommandBuffer(command)!=VK_SUCCESS || vkQueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS ||
+       vkGetFenceStatus(device,fence)!=VK_SUCCESS || vkWaitForFences(device,1,&fence,VK_TRUE,0)!=VK_SUCCESS) return 30;
+    if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 31;
+    words=pixels;
+    for(uint32_t i=0;i<64;i++) if(words[i]!=UINT32_C(0x12345678)) return 32;
+    vkUnmapMemory(device,memory[1]);
+    if(vkResetFences(device,1,&fence)!=VK_SUCCESS || vkResetCommandBuffer(command,0)!=VK_SUCCESS ||
+       vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 33;
+    const VkBufferCopy copy={0,0,256};
+    vkCmdCopyBuffer(command,buffers[0],buffers[1],1,&copy);
+    if(vkEndCommandBuffer(command)!=VK_SUCCESS || vkQueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS) return 34;
+    if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 35;
+    words=pixels;
+    for(uint32_t i=0;i<64;i++) if(words[i]!=(i^UINT32_C(0xa5a51234))) return 36;
+    vkUnmapMemory(device,memory[1]);
+    if(vkResetCommandBuffer(command,0)!=VK_SUCCESS || vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 37;
+    vkCmdFillBuffer(command,buffers[1],256,4,0); /* out of range: poison, never submit */
+    if(vkEndCommandBuffer(command)==VK_SUCCESS || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE)==VK_SUCCESS) return 38;
+    vkFreeCommandBuffers(device,pool,1,&command);
+    vkDestroyCommandPool(device,pool,NULL);
+    vkDestroyFence(device,fence,NULL);
+    for(unsigned i=0;i<2;i++) {vkDestroyBuffer(device,buffers[i],NULL);vkFreeMemory(device,memory[i],NULL);}
+    return 0;
+}
+int import_fixture_entry(void) {
+    PFN_vkCreateInstance create=(PFN_vkCreateInstance)vkGetInstanceProcAddr(NULL,"vkCreateInstance");
+    PFN_vkEnumerateInstanceVersion version=(PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(NULL,"vkEnumerateInstanceVersion");
+    uint32_t api=0;
+    if(!create || !version || version(&api)!=VK_SUCCESS || api!=VK_API_VERSION_1_0 ||
+       vkGetInstanceProcAddr(NULL,"vkCreateWin32SurfaceKHR")) return 1;
+    VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    const char *extension="VK_KHR_win32_surface";
+    ci.enabledExtensionCount=1; ci.ppEnabledExtensionNames=&extension;
+    VkInstance instance=VK_NULL_HANDLE;
+    if(create(&ci,NULL,&instance)!=VK_ERROR_EXTENSION_NOT_PRESENT || instance) return 2;
+    ci.enabledExtensionCount=0; ci.ppEnabledExtensionNames=NULL;
+    if(create(&ci,NULL,&instance)!=VK_SUCCESS || !instance) return 3;
+    PFN_vkEnumeratePhysicalDevices enumerate=(PFN_vkEnumeratePhysicalDevices)vkGetInstanceProcAddr(instance,"vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties families=(PFN_vkGetPhysicalDeviceQueueFamilyProperties)vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceQueueFamilyProperties");
+    PFN_vkCreateDevice create_device=(PFN_vkCreateDevice)vkGetInstanceProcAddr(instance,"vkCreateDevice");
+    PFN_vkGetDeviceProcAddr gdpa=(PFN_vkGetDeviceProcAddr)vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr");
+    PFN_vkDestroyInstance destroy_instance=(PFN_vkDestroyInstance)vkGetInstanceProcAddr(instance,"vkDestroyInstance");
+    if(!enumerate || !families || !create_device || !gdpa || !destroy_instance) return 4;
+    uint32_t count=0;
+    if(enumerate(instance,&count,NULL)!=VK_SUCCESS || !count || count>32) return 5;
+    VkPhysicalDevice physical[32];
+    if(enumerate(instance,&count,physical)!=VK_SUCCESS) return 6;
+    uint32_t n=0;
+    families(physical[0],&n,NULL);
+    if(!n || n>256) return 7;
+    VkQueueFamilyProperties properties[256]; families(physical[0],&n,properties);
+    uint32_t family=0;
+    while(family<n && (!properties[family].queueCount || !(properties[family].queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT|VK_QUEUE_TRANSFER_BIT)))) family++;
+    if(family==n) return 8;
+    float priority=1.0f;
+    VkDeviceQueueCreateInfo q={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=family,.queueCount=1,.pQueuePriorities=&priority};
+    VkDeviceCreateInfo d={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,.pQueueCreateInfos=&q};
+    VkDevice device=VK_NULL_HANDLE;
+    if(create_device(physical[0],&d,NULL,&device)!=VK_SUCCESS || !device) return 9;
+    PFN_vkGetDeviceQueue get_queue=(PFN_vkGetDeviceQueue)gdpa(device,"vkGetDeviceQueue");
+    PFN_vkQueueWaitIdle wait_queue=(PFN_vkQueueWaitIdle)gdpa(device,"vkQueueWaitIdle");
+    PFN_vkDeviceWaitIdle wait_device=(PFN_vkDeviceWaitIdle)gdpa(device,"vkDeviceWaitIdle");
+    PFN_vkDestroyDevice destroy_device=(PFN_vkDestroyDevice)gdpa(device,"vkDestroyDevice");
+    if(!get_queue || !wait_queue || !wait_device || !destroy_device || !gdpa(device,"vkQueueSubmit")) return 10;
+    VkQueue queue=VK_NULL_HANDLE;
+    get_queue(device,family,0,&queue);
+    if(!queue || wait_queue(queue)!=VK_SUCCESS || wait_device(device)!=VK_SUCCESS) return 11;
+    int transfer=transfer_test(instance,physical[0],device,queue,family,gdpa);
+    if(transfer) return transfer;
+    destroy_device(device,NULL); destroy_instance(instance,NULL);
+    return 0;
+}

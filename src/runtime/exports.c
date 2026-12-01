@@ -23,6 +23,7 @@
 #include "nls.h"
 #include "gdi_ext.h"
 #include "registry.h"
+#include "automation.h"
 #include "raw_input.h"
 #include "task_dialog.h"
 #include "windesktop.h"
@@ -33,6 +34,7 @@
 #include "graphics.h"
 #include "shader.h"
 #include "streamline.h"
+#include "vulkan_guest.h"
 #endif
 #include "display_config.h"
 
@@ -765,6 +767,7 @@ static const struct runtime_export gdi32_exports[] = {
     WIN_EXPORT(SelectObject),
     WIN_EXPORT(SetBkMode),
     WIN_EXPORT(SetMapMode),
+    WIN_EXPORT(GetPixel),
     WIN_EXPORT(SetPixel),
     WIN_EXPORT(SetTextColor),
     WIN_EXPORT(StartDocA),
@@ -799,7 +802,43 @@ static const struct runtime_export ole32_exports[] = {
 #endif
     EXPORT("CoTaskMemFree", crt_free),
     WIN_EXPORT(CoInitializeEx),
-    WIN_EXPORT(CoUninitialize)
+    WIN_EXPORT(CoInitialize),
+    WIN_EXPORT(CoUninitialize),
+    WIN_EXPORT(CoTaskMemAlloc),
+    WIN_EXPORT(CoTaskMemRealloc),
+    WIN_EXPORT(CLSIDFromString),
+    WIN_EXPORT(IIDFromString),
+    WIN_EXPORT(StringFromGUID2),
+    WIN_EXPORT(CoCreateGuid)
+};
+
+static const struct runtime_export oleaut32_exports[] = {
+    {"SysAllocString",(nt_guest_proc)nt_SysAllocString,2},
+    {"SysReAllocString",(nt_guest_proc)nt_SysReAllocString,3},
+    {"SysAllocStringLen",(nt_guest_proc)nt_SysAllocStringLen,4},
+    {"SysReAllocStringLen",(nt_guest_proc)nt_SysReAllocStringLen,5},
+    {"SysFreeString",(nt_guest_proc)nt_SysFreeString,6},
+    {"SysStringLen",(nt_guest_proc)nt_SysStringLen,7},
+    {"VariantInit",(nt_guest_proc)nt_VariantInit,8},
+    {"VariantClear",(nt_guest_proc)nt_VariantClear,9},
+    {"VariantCopy",(nt_guest_proc)nt_VariantCopy,10},
+    {"SysStringByteLen",(nt_guest_proc)nt_SysStringByteLen,149},
+    {"SysAllocStringByteLen",(nt_guest_proc)nt_SysAllocStringByteLen,150},
+    WIN_EXPORT(SafeArrayCreate),
+    WIN_EXPORT(SafeArrayCreateVector),
+    WIN_EXPORT(SafeArrayDestroy),
+    WIN_EXPORT(SafeArrayCopy),
+    WIN_EXPORT(SafeArrayGetDim),
+    WIN_EXPORT(SafeArrayGetElemsize),
+    WIN_EXPORT(SafeArrayGetVartype),
+    WIN_EXPORT(SafeArrayGetLBound),
+    WIN_EXPORT(SafeArrayGetUBound),
+    WIN_EXPORT(SafeArrayLock),
+    WIN_EXPORT(SafeArrayUnlock),
+    WIN_EXPORT(SafeArrayAccessData),
+    WIN_EXPORT(SafeArrayUnaccessData),
+    WIN_EXPORT(SafeArrayGetElement),
+    WIN_EXPORT(SafeArrayPutElement)
 };
 
 static const struct runtime_export imm32_exports[] = {
@@ -817,11 +856,19 @@ static const struct runtime_export advapi32_exports[] = {
     WIN_EXPORT(RegOpenKeyExW),
     WIN_EXPORT(RegQueryValueExW),
     WIN_EXPORT(RegCloseKey),
+    WIN_EXPORT(RegFlushKey),
     WIN_EXPORT(RegCreateKeyExW),
     WIN_EXPORT(RegSetValueExW),
     WIN_EXPORT(RegDeleteValueW),
     WIN_EXPORT(RegEnumKeyExW),
-    WIN_EXPORT(RegEnumValueW)
+    WIN_EXPORT(RegEnumValueW),
+    WIN_EXPORT(RegOpenKeyExA),
+    WIN_EXPORT(RegCreateKeyExA),
+    WIN_EXPORT(RegSetValueExA),
+    WIN_EXPORT(RegQueryValueExA),
+    WIN_EXPORT(RegDeleteValueA),
+    WIN_EXPORT(RegEnumKeyExA),
+    WIN_EXPORT(RegEnumValueA)
 };
 
 static const struct runtime_export bcrypt_exports[] = {
@@ -839,19 +886,29 @@ static const struct runtime_export ws2_32_exports[] = {
     {"bind", (nt_guest_proc)nt_bind, 2},
     {"closesocket", (nt_guest_proc)nt_closesocket, 3},
     {"connect", (nt_guest_proc)nt_connect, 4},
+    {"getpeername", (nt_guest_proc)nt_getpeername, 5},
     {"getsockname", (nt_guest_proc)nt_getsockname, 6},
+    {"getsockopt", (nt_guest_proc)nt_getsockopt, 7},
     {"htonl", (nt_guest_proc)nt_htonl, 8},
     {"htons", (nt_guest_proc)nt_htons, 9},
     {"ioctlsocket", (nt_guest_proc)nt_ioctlsocket, 10},
     {"listen", (nt_guest_proc)nt_listen, 13},
+    {"ntohl", (nt_guest_proc)nt_ntohl, 14},
+    {"ntohs", (nt_guest_proc)nt_ntohs, 15},
     {"recv", (nt_guest_proc)nt_recv, 16},
+    {"recvfrom", (nt_guest_proc)nt_recvfrom, 17},
     {"select", (nt_guest_proc)nt_select, 18},
     {"send", (nt_guest_proc)nt_send, 19},
+    {"sendto", (nt_guest_proc)nt_sendto, 20},
     {"setsockopt", (nt_guest_proc)nt_setsockopt, 21},
+    {"shutdown", (nt_guest_proc)nt_shutdown, 22},
     {"socket", (nt_guest_proc)nt_socket, 23},
     {"WSAGetLastError", (nt_guest_proc)nt_WSAGetLastError, 111},
+    {"WSASetLastError", (nt_guest_proc)nt_WSASetLastError, 112},
     {"WSAStartup", (nt_guest_proc)nt_WSAStartup, 115},
     {"WSACleanup", (nt_guest_proc)nt_WSACleanup, 116},
+    WIN_EXPORT(getaddrinfo),
+    WIN_EXPORT(freeaddrinfo),
 };
 
 static const struct runtime_export fluid_exports[] = {
@@ -968,6 +1025,49 @@ static const struct runtime_export utility_exports[] = {
 };
 
 #ifdef NT_HAVE_VKD3D
+static const struct runtime_export vulkan_guest_exports[] = {
+    WIN_EXPORT(vkGetInstanceProcAddr),
+    WIN_EXPORT(vkGetDeviceProcAddr),
+    WIN_EXPORT(vkEnumerateInstanceVersion),
+    WIN_EXPORT(vkEnumerateInstanceExtensionProperties),
+    WIN_EXPORT(vkEnumerateInstanceLayerProperties),
+    WIN_EXPORT(vkCreateInstance),
+    WIN_EXPORT(vkDestroyInstance),
+    WIN_EXPORT(vkEnumeratePhysicalDevices),
+    WIN_EXPORT(vkGetPhysicalDeviceProperties),
+    WIN_EXPORT(vkGetPhysicalDeviceFeatures),
+    WIN_EXPORT(vkGetPhysicalDeviceMemoryProperties),
+    WIN_EXPORT(vkGetPhysicalDeviceQueueFamilyProperties),
+    WIN_EXPORT(vkEnumerateDeviceExtensionProperties),
+    WIN_EXPORT(vkCreateDevice),
+    WIN_EXPORT(vkDestroyDevice),
+    WIN_EXPORT(vkGetDeviceQueue),
+    WIN_EXPORT(vkQueueWaitIdle),
+    WIN_EXPORT(vkDeviceWaitIdle),
+    WIN_EXPORT(vkCreateBuffer),
+    WIN_EXPORT(vkDestroyBuffer),
+    WIN_EXPORT(vkGetBufferMemoryRequirements),
+    WIN_EXPORT(vkAllocateMemory),
+    WIN_EXPORT(vkFreeMemory),
+    WIN_EXPORT(vkBindBufferMemory),
+    WIN_EXPORT(vkMapMemory),
+    WIN_EXPORT(vkUnmapMemory),
+    WIN_EXPORT(vkCreateCommandPool),
+    WIN_EXPORT(vkDestroyCommandPool),
+    WIN_EXPORT(vkAllocateCommandBuffers),
+    WIN_EXPORT(vkFreeCommandBuffers),
+    WIN_EXPORT(vkBeginCommandBuffer),
+    WIN_EXPORT(vkEndCommandBuffer),
+    WIN_EXPORT(vkResetCommandBuffer),
+    WIN_EXPORT(vkCmdFillBuffer),
+    WIN_EXPORT(vkCmdCopyBuffer),
+    WIN_EXPORT(vkCreateFence),
+    WIN_EXPORT(vkDestroyFence),
+    WIN_EXPORT(vkGetFenceStatus),
+    WIN_EXPORT(vkResetFences),
+    WIN_EXPORT(vkWaitForFences),
+    WIN_EXPORT(vkQueueSubmit),
+};
 static const struct runtime_export d3d12_exports[] = {
     EXPORT("D3D12CreateDevice", nt_D3D12CreateDevice),
     EXPORT("D3D12SerializeRootSignature", nt_D3D12SerializeRootSignature),
@@ -1031,6 +1131,7 @@ static const struct {
     MODULE("comctl32.dll", comctl32_exports),
     MODULE("shell32.dll", shell32_exports),
     MODULE("ole32.dll", ole32_exports),
+    MODULE("oleaut32.dll", oleaut32_exports),
     MODULE("bcrypt.dll", bcrypt_exports),
     MODULE("advapi32.dll", advapi32_exports),
     MODULE("imm32.dll", imm32_exports),
@@ -1039,6 +1140,7 @@ static const struct {
     MODULE("kernelbase.dll", kernel32_exports),
     MODULE("win32u.dll", win32u_exports),
 #ifdef NT_HAVE_VKD3D
+    MODULE("vulkan-1.dll", vulkan_guest_exports),
     MODULE("d3d12.dll", d3d12_exports),
     MODULE("dxgi.dll", dxgi_exports),
     MODULE("d3dcompiler_47.dll", d3dcompiler_exports),
@@ -1094,9 +1196,18 @@ bool nt_runtime_module_declared(const char *name)
     return false;
 }
 
+static struct nt_external_module_backend external_backend;
+
+static bool replaced_native(const char *name)
+{
+    return external_backend.owns_native &&
+           external_backend.owns_native(external_backend.context,name);
+}
+
 static size_t module_index(const char *name)
 {
     name = contract_host(name);
+    if (replaced_native(name)) return MODULE_COUNT;
     for (size_t i = 0; i < MODULE_COUNT; ++i) {
         if (!nt_module_name_equal(name, modules[i].name))
             continue;
@@ -1165,7 +1276,6 @@ static size_t requested_module(const char *name)
     return module_index(with_extension);
 }
 
-static struct nt_external_module_backend external_backend;
 
 void nt_runtime_set_external_module_backend(const struct nt_external_module_backend *backend)
 {
@@ -1293,8 +1403,10 @@ static uintptr_t NT_MS_ABI win_LoadLibraryExW(const uint16_t *name, uintptr_t fi
 
 static size_t module_handle_index(uintptr_t handle)
 {
-    return handle >= MODULE_BASE && handle - MODULE_BASE < MODULE_COUNT ?
-           handle - MODULE_BASE : MODULE_COUNT;
+    if(handle<MODULE_BASE || handle-MODULE_BASE>=MODULE_COUNT)
+        return MODULE_COUNT;
+    size_t index=handle-MODULE_BASE;
+    return replaced_native(modules[index].name)?MODULE_COUNT:index;
 }
 
 static int32_t NT_MS_ABI win_GetModuleHandleExW(uint32_t flags, const uint16_t *name, uintptr_t *handle)
@@ -1322,6 +1434,13 @@ static int32_t NT_MS_ABI win_GetModuleHandleExW(uint32_t flags, const uint16_t *
         pthread_mutex_unlock(&module_lock);
         if (*handle == 0)
             nt_SetLastError(NT_ERROR_NOT_ENOUGH_MEMORY);
+    } else if (module==MODULE_COUNT && *handle!=nt_runtime_guest_module() &&
+               !(flags&UNCHANGED_REFCOUNT)) {
+        if (!external_backend.acquire ||
+            !external_backend.acquire(external_backend.context,*handle,(flags&PIN)!=0)) {
+            *handle=0;
+            nt_SetLastError(NT_ERROR_MOD_NOT_FOUND);
+        }
     }
     return *handle != 0;
 }

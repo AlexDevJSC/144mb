@@ -29,7 +29,7 @@ DOS83_FUSE_TARGET = $(BUILD_DIR)/nt-dos83-fuse
 else
 DOS83_FUSE_TARGET =
 endif
-RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry raw_input exceptions exception_callbacks \
+RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input exceptions exception_callbacks \
                 gdi_memory printer menus menu_view messages desktop desktop_resources controls \
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
@@ -43,19 +43,22 @@ $(BUILD_DIR)/runtime-wic.o: src/runtime/user_folders.h src/runtime/winbase.h
 $(BUILD_DIR)/runtime-wic.o: override CPPFLAGS += $(DESKTOP_CFLAGS) $(IMAGE_CFLAGS)
 endif
 ifneq ($(strip $(VKD3D_LIBS)),)
-RUNTIME_PARTS += d3d12_linux dxgi_linux d3dcompiler dxcompiler streamline
+RUNTIME_PARTS += d3d12_linux dxgi_linux d3dcompiler dxcompiler streamline vulkan_guest
 RUNTIME_LIBS += $(VKD3D_LIBS)
-VKD3D_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,d3d12_linux.o dxgi_linux.o d3dcompiler.o dxcompiler.o streamline.o)
+VKD3D_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,d3d12_linux.o dxgi_linux.o d3dcompiler.o dxcompiler.o streamline.o vulkan_guest.o)
 $(BUILD_DIR)/runtime-exports.o: override CPPFLAGS += -DNT_HAVE_VKD3D
 $(BUILD_DIR)/runtime-exports.o $(VKD3D_OBJECTS): src/runtime/graphics.h
 $(VKD3D_OBJECTS): src/runtime/graphics_linux.h
+$(BUILD_DIR)/runtime-vulkan_guest.o: src/runtime/vulkan_guest.h src/runtime/vulkan_transfer.inc
 $(VKD3D_OBJECTS): override CPPFLAGS += $(VKD3D_CFLAGS)
+$(BUILD_DIR)/runtime-dxgi_linux.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
 $(BUILD_DIR)/runtime-d3d12_linux.o: src/runtime/sync.h
-$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/desktop.h
+$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/dxgi_wsi.inc src/runtime/host_profile_policy.h src/runtime/desktop.h src/runtime/dxgi_readback.inc src/runtime/sync.h src/runtime/winfile.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/shader.h
 $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/winbase.h
 $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/dxcompiler_path.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-streamline.o: src/runtime/streamline.h
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-vulkan_guest.o: src/runtime/vulkan_guest.h
 endif
 PE_IMPORT_HEADERS = src/pe/fixture_import.h src/pe/pe_bytes.h include/ntnative/runtime.h
 PE_IMAGE_HEADERS = src/pe/image.h src/pe/pe_bytes.h include/ntnative/guest_thread.h
@@ -1033,10 +1036,36 @@ $(BUILD_DIR)/fixture-streamline-graphics.a: tests/pe/streamline-graphics.def | $
 	$(MINGW_DLLTOOL) -d "$<" -l "$@"
 
 $(BUILD_DIR)/graphics-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
-	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32 -luser32 -lgdi32
 
-check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe
+$(BUILD_DIR)/fixture-vulkan-guest.a: tests/pe/vulkan_guest.def | $(BUILD_DIR)
+	$(MINGW_DLLTOOL) -d "$<" -l "$@"
+
+# Only Vulkan SDK headers, never Linux libc headers in a Win64 build.
+$(BUILD_DIR)/vulkan-pe-headers/.ready: | $(BUILD_DIR)
+	mkdir -p "$(BUILD_DIR)/vulkan-pe-headers"
+	cp -R "$(shell $(PKG_CONFIG) --variable=includedir vulkan)/vulkan" "$(BUILD_DIR)/vulkan-pe-headers/"
+	if test -d "$(shell $(PKG_CONFIG) --variable=includedir vulkan)/vk_video"; then cp -R "$(shell $(PKG_CONFIG) --variable=includedir vulkan)/vk_video" "$(BUILD_DIR)/vulkan-pe-headers/"; fi
+	touch "$@"
+$(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -lkernel32 -lgcc
+
+$(BUILD_DIR)/graphics-direct-policy-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_REFUSAL -o "$@" $^ -lkernel32 -luser32 -lgdi32
+
+$(BUILD_DIR)/graphics-direct-wsi-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_WSI -o "$@" $^ -lkernel32 -luser32 -lgdi32
+
+.PHONY: check-pe-graphics-direct
+check-pe-graphics-direct: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-wsi-fixture.exe
+	NT_HOST_PRESENT_MODE=direct timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-wsi-fixture.exe
+
+check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/graphics-direct-policy-fixture.exe $(BUILD_DIR)/vulkan-guest-fixture.exe
+	NT_HOST_PRESENT_MODE=direct SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
+	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-policy-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
+	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-guest-fixture.exe
+	NT_HOST_PRESENT_MODE=diagnostic-readback SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
 	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe
 
 $(BUILD_DIR)/fixture-dxcompiler.a: tests/pe/dxcompiler.def | $(BUILD_DIR)
@@ -1057,7 +1086,7 @@ check-pe-graphics-import-names: $(BUILD_DIR)/graphics-import-names-test $(BUILD_
 	timeout 10s $(BUILD_DIR)/graphics-import-names-test $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/shader-fixture.exe
 
 else
-check-pe-graphics check-pe-shaders check-pe-graphics-import-names:
+check-pe-graphics check-pe-graphics-direct check-pe-shaders check-pe-graphics-import-names:
 	@echo 'This check requires libvkd3d, libvkd3d-utils and Vulkan development files.' >&2
 	@exit 1
 endif
@@ -1295,7 +1324,7 @@ $(BUILD_DIR)/native-services.exe: tests/pe/native_services_fixture.c $(BUILD_DIR
 	    $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lbcrypt -lshell32 -lole32 -luser32 -lgdi32 -lmsimg32 -ladvapi32 -limm32 -lkernel32
 
 $(BUILD_DIR)/platform-fixture.exe: tests/pe/platform_fixture.c | $(BUILD_DIR)
-	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $< -lshell32 -lole32 -luser32 -lkernel32
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $< -lshell32 -lole32 -loleaut32 -luser32 -lkernel32
 
 check-pe-platform: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/platform-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s \
@@ -1480,6 +1509,8 @@ install-fs4-storage-service: $(BUILD_DIR)/nt-dos83-fuse $(BUILD_DIR)/nt-dos83-me
 	install -D -m 0755 "$(BUILD_DIR)/nt-storage-handle-broker" "$(DESTDIR)$(PREFIX)/bin/nt-storage-handle-broker"
 	install -D -m 0755 scripts/nt-storage-service.py "$(DESTDIR)$(PREFIX)/libexec/ntnative-storage-service"
 	install -D -m 0644 scripts/fs4_readonly_session.py "$(DESTDIR)$(PREFIX)/libexec/fs4_readonly_session.py"
+	install -D -m 0755 scripts/fs4_snapshot.py "$(DESTDIR)$(PREFIX)/libexec/fs4_snapshot.py"
+	install -D -m 0755 scripts/fs4_archive.py "$(DESTDIR)$(PREFIX)/libexec/fs4_archive.py"
 	install -D -m 0755 scripts/nt-storage-control.py "$(DESTDIR)$(PREFIX)/bin/nt-storage-control"
 	sed 's|@NT_PREFIX@|$(PREFIX)|g' packaging/systemd/ntnative-storage.service > "$(BUILD_DIR)/ntnative-storage.service"
 	install -D -m 0644 "$(BUILD_DIR)/ntnative-storage.service" "$(DESTDIR)/usr/lib/systemd/system/ntnative-storage.service"
@@ -1575,6 +1606,7 @@ $(BUILD_DIR)/host-profile-policy-test: tests/host_profile_policy_test.c src/runt
 	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" -o "$@"
 check-host-profile-policy: $(BUILD_DIR)/host-profile-policy-test
 	"$(BUILD_DIR)/host-profile-policy-test"
+$(BUILD_DIR)/runtime-d3d12_linux.o: src/runtime/nt_kernel_event.h
 $(BUILD_DIR)/runtime-d3d12_linux.o $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/pe-async-supervisor-host $(BUILD_DIR)/pe-isolated-run: src/runtime/host_profile_policy.h
 check-pe-dll-graph: check-nt-dll-native-only
 check-nt-dll-native-only: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-loader-static.exe $(BUILD_DIR)/guest_companion.dll
@@ -1596,6 +1628,8 @@ check-nt-loader-ownership: $(BUILD_DIR)/loader-ownership-test $(BUILD_DIR)/guest
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/msimg32.dll"
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/guest_companion.dll"
 	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership"
+	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/unlisted.dll"
+	python3 -c 'import hashlib,pathlib,subprocess,sys; sys.exit(subprocess.call([sys.argv[1],sys.argv[2],hashlib.sha256(pathlib.Path(sys.argv[3]).read_bytes()).hexdigest()]))' "$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership" "$(BUILD_DIR)/guest_companion.dll"
 
 .PHONY: check-nt-verified-installer
 check: check-nt-verified-installer
@@ -1603,3 +1637,45 @@ check-nt-verified-installer: $(BUILD_DIR)/ntnative-provision
 	python3 -W error::ResourceWarning tests/nt_verified_installer_test.py "$(BUILD_DIR)/ntnative-provision"
 
 $(BUILD_DIR)/loader-ownership-test: src/runtime/host_profile_policy.h
+
+# Model 5 provider set admission: host parser and exact-byte PE fixture.
+.PHONY: check-nt-provider-lock
+check: check-nt-provider-lock
+$(BUILD_DIR)/provider-lock-test: tests/provider_lock_test.c src/runtime/provider_lock.h src/runtime/host_profile_policy.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" -lcrypto -o "$@"
+check-nt-provider-lock: $(BUILD_DIR)/provider-lock-test
+	"$(BUILD_DIR)/provider-lock-test"
+$(BUILD_DIR)/pe-external-host $(BUILD_DIR)/pe-async-supervisor-host $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/loader-ownership-test: src/runtime/provider_lock.h
+
+# Authority-side offline FS4 capture: no mount or privileges required for the fixture.
+.PHONY: check-fs4-snapshot
+check: check-fs4-snapshot
+check-fs4-snapshot:
+	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_fs4_snapshot.py'
+
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-automation.o: src/runtime/automation.h
+
+
+# Actual CFB/MSI fixture via distribution msitools. Optional in local
+# builds, required by the dedicated non-root CI job.
+.PHONY: check-nt-msi-payload check-nt-msi-payload-required
+check-nt-msi-payload check-nt-msi-payload-required: $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-registry
+check-nt-msi-payload:
+	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)"
+check-nt-msi-payload-required:
+	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools
+
+
+# Model 6 direct presentation capability test. Explicitly separate from
+# the guest's DXGI fixture and from the CPU readback diagnostics.
+.PHONY: check-graphics-direct
+ifneq ($(strip $(VKD3D_LIBS)),)
+$(BUILD_DIR)/nt-graphics-direct-probe: src/tools/graphics_direct_probe.c src/runtime/host_profile_policy.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(VKD3D_CFLAGS) $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" $(VKD3D_LIBS) $(DESKTOP_LIBS) -o "$@"
+check-graphics-direct: $(BUILD_DIR)/nt-graphics-direct-probe
+	timeout 45s $(BUILD_DIR)/nt-graphics-direct-probe
+else
+check-graphics-direct:
+	@echo 'Direct graphics check requires libvkd3d, Vulkan and SDL2 development files.' >&2
+	@exit 1
+endif

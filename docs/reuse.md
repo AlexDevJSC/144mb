@@ -1,6 +1,6 @@
 # Inventario y reutilización
 
-El [Modelo 5](provider-architecture.md) gobierna nuevas admisiones. La palabra «backend provisional» de planes históricos no autoriza ejecutar Wine externo como fallback general. Adaptar partes de Wine a sus dominios NT, preservar licencia y pruebas, sin paquete NT-Wine. La lista de proyectos no representa una secuencia de integración.
+El [Modelo 6](model6-native-direct.md) gobierna la ruta directa gráfica y conserva el [contrato del Modelo 5](provider-architecture.md) para nuevas admisiones. La palabra «backend provisional» de planes históricos no autoriza ejecutar Wine externo como fallback general. Adaptar partes de Wine a sus dominios NT, preservar licencia y pruebas, sin paquete NT-Wine. La lista de proyectos no representa una secuencia de integración.
 
 Las decisiones se aplican por módulo. El árbol inicial utiliza glibc y
 la ABI de Linux, con GCC, Make y GNU binutils para la compilación. Los
@@ -129,3 +129,33 @@ comportamiento observado, con su procedencia registrada.
 Referencias [MIT SPDX](https://spdx.org/licenses/MIT.html) ·
 [LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) ·
 [Datos de licencias de Fedora](https://packages.fedoraproject.org/pkgs/fedora-license-data/fedora-license-data/).
+
+
+### Cuarta fase M5: dependencias upstream efectivamente utilizadas
+
+Se utiliza msitools de la distribución (`msiinfo`, biblioteca libmsi
+derivada de Wine; proyecto LGPL-2.1-or-later, verificar avisos de los
+archivos y del paquete concreto). No se redistribuye una DLL de Wine
+ni se ejecuta msiexec externo. El parser CFB/MSI proporciona tablas
+File y Media y el stream CAB; el despliegue y verificación de hashes
+son código propio. msibuild construye el fixture de CI. libarchive
+del sistema (BSD-2-Clause, con avisos por archivo) proporciona la
+extracción limitada del CAB.
+[msitools](https://gitlab.gnome.org/GNOME/msitools) ·
+[Fedora msitools](https://packages.fedoraproject.org/pkgs/msitools/msitools/) ·
+[libarchive](https://github.com/libarchive/libarchive).
+
+El puente experimental vulkan-1.dll emplea libvulkan de la distribución
+y los headers oficiales Vulkan (Apache-2.0 o MIT según archivo);
+no se copia código de Wine Vulkan. El backend D3D12 existente usa
+libvkd3d; la fase añade una ruta de presentación por readback hacia
+SDL. No se ha admitido DXVK ni VKD3D-Proton como propietario de DLL
+en esta revisión.
+[Vulkan Loader](https://github.com/KhronosGroup/Vulkan-Loader) ·
+[Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers).
+
+M6 usa la API pública libvkd3d >= 1.2 de recursos sobre imágenes Vulkan
+para probar render D3D12 hacia WSI sin leer los píxeles a CPU. El código
+propio es MIT; no se ha copiado la implementación de vkd3d ni Wine.
+[Referencia pública vkd3d.h](https://github.com/ValveSoftware/vkd3d/blob/proton_7.0/include/vkd3d.h) · [Vulkan WSI](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateSwapchainKHR.html).
+No equivale a integrar VKD3D-Proton o DXVK.

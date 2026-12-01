@@ -1,4 +1,6 @@
 # Modelo 5 — arquitectura híbrida por proveedores NT
+
+**Vigencia:** base conservada por [Modelo 6 NT Native Direct](model6-native-direct.md), que prevalece en la ruta de presentación gráfica y en la integración selectiva del kernel.
 Estado: decisión adoptada por el propietario; implementación inicial v1.
 Fecha: 2026-11-30. Base: 6f2a5b2066095ca915d5ad97048f3179b9d74c08.
 
@@ -53,6 +55,14 @@ reenviadas. `ntnative-open --plan --profile ID` muestra la lista
 regla requiere runtime actual y no se admite en perfiles supervisados.
 No es una frontera de seguridad contra código invitado que ya ejecuta
 instrucciones nativas, ni un verificador criptográfico de DLL.
+
+##Extensión experimental M5-02
+
+El lock PE-local de revisión y digest fija los bytes admitidos y deniega
+la creación del grafo si algún miembro no es admisible. No modifica la
+autoridad de módulos nativos. No hay certificado de ABI, firma de
+procedencia ni sustitución completa. Véase [contrato y límites de la
+revisión](provider-model5-implementation.md# m5-02-admisión-versionada-experimental).
 
 ## Contrato de admisión de futuros proveedores
 

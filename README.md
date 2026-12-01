@@ -6,9 +6,13 @@ manteniendo el kernel y los controladores de Linux. Cada implementación
 reproduce un contrato observable mediante recursos del anfitrión. El objetivo
 inicial es x86-64 con gráficos AMD mediante amdgpu y Mesa RADV.
 
-## Modelo 5 — arquitectura híbrida por proveedores NT
+## Modelo 6 — NT Native Direct
 
-Decisión arquitectónica vigente: desarrollo por dependencias y selección
+Decisión vigente: [NT Native Direct](docs/model6-native-direct.md), evolución del Modelo 5. NT-Graphics unificado, GPU residente, WSI directo sin readback CPU como ruta normal. Integración selectiva con Linux kernel; sin Wine/Proton externo. La primera prueba host D3D12/WSI se ejecuta con `make check-graphics-direct` (sesión gráfica). DXGI directo desde PE aún pendiente; `present_mode = "diagnostic-readback"` habilita expresamente la ruta experimental anterior. El plan indica `direct_dxgi_ready=false`.
+
+### Base conservada del Modelo 5
+
+Desarrollo por dependencias y selección
 de proveedores coherentes, preservando el runtime actual y Linux como
 kernel. No existe un paquete NT-Wine ni un orden obligatorio por volumen.
 Los 24 proyectos siguen inventariados, con su estado y evidencia.
@@ -24,6 +28,19 @@ El plan offline expone la restricción seleccionada.
 `make check-host-profile-policy check-nt-application` y
 `make check-nt-loader-ownership` (MinGW requerido para este último).
 No se afirma que DXVK, Wine o VKD3D-Proton estén integrados.
+
+### Admisión experimental M5-02
+
+La opción de perfil `provider_lock` (o variable host
+`NT_HOST_PROVIDER_LOCK`) fija un conjunto de DLL PE locales por SHA256.
+Formato `1:ID:REV:DLL=SHA256[,DLL=SHA256...]`, con revisión Git de
+40 hex y digest SHA256 de 64 hex. Sin rutas ni descargas; máximo 16 DLL.
+No reemplaza nativos, no certifica el ABI y no está soportado para
+sesiones FS4 supervisadas ni revisiones antiguas. La ausencia del campo
+mantiene la política v1. El hash debe obtenerse de un artefacto revisado
+y confiable; un hash calculado de código desconocido no autentica el origen.
+`make check-nt-provider-lock check-nt-loader-ownership`.
+[Avances y criterios de cierre M5-01..10](docs/provider-model5-implementation.md).
 
 ## Estado de la base 0.1.0
 
@@ -62,8 +79,7 @@ No se afirma que DXVK, Wine o VKD3D-Proton estén integrados.
 
 `nt-vulkan-probe` comprueba el cargador y los dispositivos Vulkan.
 El perfil D3D12 crea dispositivos, colas y recursos a través de vkd3d y
-Vulkan. El perfil DXGI enumera adaptadores Vulkan. La presentación de
-fotogramas mediante DXGI queda pendiente.
+Vulkan. El perfil DXGI enumera adaptadores Vulkan. La ruta experimental de readback de M5 es únicamente diagnóstico explícito; presentación DXGI/WSI desde PE pendiente. El probe M6 comprueba D3D12 sobre imágenes WSI sin copia al CPU (host, no PE).
 
 ## Compilar y probar
 

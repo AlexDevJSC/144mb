@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Provision values in the existing NT guest registry representation."""
 import argparse
+import ctypes
+import shutil
 import json
 import os
 from pathlib import Path
@@ -19,7 +21,7 @@ MAX_VALUE=65536
 MAX_INPUT=256*1024
 DIR=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
 FILE=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
-FORMATS={'sz':'.sz','dword':'.dword','binary':'.bin'}
+FORMATS={'sz':'.sz','dword':'.dword','binary':'.bin','qword':'.qword','expand_sz':'.expand','none':'.none','multi_sz':'.multi','dword_be':'.dwordbe'}
 NAME=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_. -]{0,119}',re.ASCII)
 
 
@@ -52,10 +54,17 @@ def rules(path):
         key=[part(v) for v in r['key'].split('\\')] if r['key'] else []
         name=part(r['name'],True); typ=r['type']; v=r['value']
         need(type(typ) is str and typ in FORMATS,'unsupported value type')
-        if typ=='sz':
+        if typ in ('sz','expand_sz'):
             need(type(v) is str and '\0' not in v,'invalid REG_SZ'); raw=v.encode('utf-8')
         elif typ=='dword':
             need(type(v) is int and 0<=v<=0xffffffff,'invalid REG_DWORD'); raw=str(v).encode('ascii')
+        elif typ=='multi_sz':
+            need(type(v) is list and all(type(item) is str and item and '\0' not in item for item in v),'invalid REG_MULTI_SZ')
+            raw=('\0'.join(v)+'\0\0').encode('utf-16le')
+        elif typ=='dword_be':
+            need(type(v) is int and 0<=v<=0xffffffff,'invalid REG_DWORD_BIG_ENDIAN'); raw=v.to_bytes(4,'big')
+        elif typ=='qword':
+            need(type(v) is int and 0<=v<=0xffffffffffffffff,'invalid REG_QWORD'); raw=v.to_bytes(8,'little')
         else:
             need(type(v) is str and len(v)<=MAX_VALUE*2 and re.fullmatch(r'(?:[0-9a-fA-F]{2})*',v),'invalid REG_BINARY'); raw=bytes.fromhex(v)
         need(len(raw)<=MAX_VALUE,'value too large')
@@ -91,26 +100,26 @@ def key_dir(api,root,parts,create):
     finally: os.close(fd)
 
 
-def read_existing(fd,name,typ,raw):
+def read_existing(fd,name,typ,raw,allow_type=False):
     existing=[]
     for k,suffix in FORMATS.items():
         actual=match(fd,name+suffix)
         if actual is not None: existing.append((k,actual))
     need(len(existing)<=1,'ambiguous registry value type')
     if not existing: return 'missing',name+FORMATS[typ]
-    k,actual=existing[0]; need(k==typ,'registry type change is not supported')
+    k,actual=existing[0]; need(k==typ or allow_type,'registry type change requires --replace-type')
     with os.fdopen(os.open(actual,FILE,dir_fd=fd),'rb') as f:
         s=os.fstat(f.fileno()); need(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.geteuid() and not s.st_mode&0o077 and not (set(os.listxattr(f.fileno()))-{'security.selinux'}),'unsafe registry value')
         data=f.read(MAX_VALUE+1)
     need(len(data)<=MAX_VALUE,'existing value too large')
-    return ('matching' if data==raw else 'different'),actual
+    return ('different_type' if k!=typ else 'matching' if data==raw else 'different'),actual
 
 
-def statuses(api,fd,items):
+def statuses(api,fd,items,allow_type=False):
     result=[]
     for path,name,typ,raw in items:
         with key_dir(api,fd,path,False) as key:
-            state='missing' if key is None else read_existing(key,name,typ,raw)[0]
+            state='missing' if key is None else read_existing(key,name,typ,raw,allow_type)[0]
         result.append({'hive':path[1],'key':'\\'.join(path[2:]),'name':name,'type':typ,'status':state})
     return result
 
@@ -125,6 +134,80 @@ def write_value(api,fd,name,raw,replace):
     finally:
         try: os.unlink(temp,dir_fd=fd)
         except FileNotFoundError: pass
+
+
+
+def atomic_apply(env,api,fd,items,replace=False,replace_type=False):
+    """One offline Registry namespace transaction, including HKCU and HKLM.
+
+    The caller holds the profile's exclusive migration lock and idle guard.
+    Only ordinary private trees are admitted; identity-bearing FS4 state
+    must remain with its authority. The old tree is never edited in place.
+    """
+    prior=statuses(api,fd,items,replace_type)
+    need(replace or all(row['status']!='different' for row in prior),
+         'existing value differs; use --replace for same-type updates')
+    actual=match(fd,'Registry')
+    original=None
+    before=None
+    parent=os.open('..',DIR,dir_fd=fd)
+    temp='.registry-txn-'+secrets.token_hex(16)
+    stage=None
+    created=False
+    try:
+        api['check_private'](parent)
+        if actual is not None:
+            original=os.open(actual,DIR,dir_fd=fd)
+            api['check_private'](original)
+            before=env['scan'](original)
+        os.mkdir(temp,0o700,dir_fd=parent); created=True
+        stage=os.open(temp,DIR,dir_fd=parent)
+        os.mkdir('Registry',0o700,dir_fd=stage)
+        target=os.open('Registry',DIR,dir_fd=stage)
+        try:
+            if original is not None:
+                need(env['scan'](original,target)==before,'registry changed during staging')
+            for path,name,typ,raw in items:
+                with key_dir(api,stage,path,True) as key:
+                    state,old=read_existing(key,name,typ,raw,replace_type)
+                    if state=='matching': continue
+                    if state=='different_type':
+                        need(replace_type,'type replacement not authorized')
+                        os.unlink(old,dir_fd=key)
+                        write_value(api,key,name+FORMATS[typ],raw,False)
+                    else:
+                        need(state!='different' or replace,'value changed')
+                        write_value(api,key,old,raw,state=='different')
+            result=statuses(api,stage,items)
+            need(all(row['status']=='matching' for row in result),'staged registry readback failed')
+            env['scan'](target)
+            os.fsync(target)
+        finally: os.close(target)
+        os.fsync(stage)
+        if original is not None:
+            # Check both pinned content and currently named source inode.
+            check=os.stat(actual,dir_fd=fd,follow_symlinks=False)
+            old=os.fstat(original)
+            need((check.st_dev,check.st_ino)==(old.st_dev,old.st_ino) and
+                 env['scan'](original)==before,'registry changed before commit')
+        else:
+            need(match(fd,'Registry') is None,'registry appeared during staging')
+        fn=ctypes.CDLL(None,use_errno=True).renameat2
+        fn.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+        fn.restype=ctypes.c_int
+        # EXCHANGE if replacing; NOREPLACE for the first hive.
+        if fn(stage,b'Registry',fd,os.fsencode(actual or 'Registry'),2 if actual else 1):
+            error=ctypes.get_errno()
+            raise OSError(error,os.strerror(error))
+        os.fsync(fd); os.fsync(stage); os.fsync(parent)
+        return result
+    finally:
+        if original is not None: os.close(original)
+        if stage is not None: os.close(stage)
+        if created:
+            shutil.rmtree(temp,dir_fd=parent)
+            os.fsync(parent)
+        os.close(parent)
 
 
 def wine_unescape(value):
@@ -204,7 +287,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='action',required=True)
     for action in ('plan','verify','apply'):
         c=sub.add_parser(action); c.add_argument('--app-id',required=True); c.add_argument('--rules',type=Path,required=True)
-        if action=='apply': c.add_argument('--offline-confirm',action='store_true',required=True); c.add_argument('--replace',action='store_true')
+        if action=='apply': c.add_argument('--offline-confirm',action='store_true',required=True); c.add_argument('--replace',action='store_true'); c.add_argument('--replace-type',action='store_true')
     c=sub.add_parser('convert-wine'); c.add_argument('file',type=Path); c.add_argument('--hive',choices=('HKCU','HKLM'),required=True); c.add_argument('--key-prefix',required=True)
     a=p.parse_args(argv)
     try:
@@ -214,15 +297,7 @@ def main(argv=None):
         app=api['ident'](a.app_id); items=rules(a.rules)
         if a.action=='apply':
             with env['idle_guard'](app),api['drive'](app,True) as fd:
-                prior=statuses(api,fd,items)
-                need(a.replace or all(r['status']!='different' for r in prior),'existing value differs; use --replace for same-type updates')
-                for path,name,typ,raw in items:
-                    with key_dir(api,fd,path,True) as key:
-                        state,actual=read_existing(key,name,typ,raw)
-                        if state!='matching':
-                            need(state!='different' or a.replace,'value changed')
-                            write_value(api,key,actual,raw,state=='different')
-                result=statuses(api,fd,items)
+                result=atomic_apply(env,api,fd,items,a.replace,a.replace_type)
         else:
             try:
                 with api['drive'](app) as fd: result=statuses(api,fd,items)

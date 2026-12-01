@@ -31,4 +31,22 @@ int NT_MS_ABI nt_select(int ignored, struct nt_fd_set *readable, struct nt_fd_se
 uint32_t NT_MS_ABI nt_htonl(uint32_t value);
 uint16_t NT_MS_ABI nt_htons(uint16_t value);
 
+void NT_MS_ABI nt_WSASetLastError(int error);
+uint32_t NT_MS_ABI nt_ntohl(uint32_t value);
+uint16_t NT_MS_ABI nt_ntohs(uint16_t value);
+int NT_MS_ABI nt_getpeername(uintptr_t handle,void *address,int *length);
+int NT_MS_ABI nt_shutdown(uintptr_t handle,int how);
+int NT_MS_ABI nt_sendto(uintptr_t handle,const char *buffer,int length,int flags,const void *address,int address_length);
+int NT_MS_ABI nt_recvfrom(uintptr_t handle,char *buffer,int length,int flags,void *address,int *address_length);
+int NT_MS_ABI nt_getsockopt(uintptr_t handle,int level,int option,void *value,int *length);
+
+struct nt_addrinfo {
+    int flags,family,socktype,protocol;
+    size_t addrlen;
+    char *canonname;
+    void *addr;
+    struct nt_addrinfo *next;
+};
+int NT_MS_ABI nt_getaddrinfo(const char *node,const char *service,const struct nt_addrinfo *hints,struct nt_addrinfo **out);
+void NT_MS_ABI nt_freeaddrinfo(struct nt_addrinfo *list);
 #endif

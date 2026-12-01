@@ -16,13 +16,19 @@
 struct nt_vulkan_adapters {
     struct vkd3d_instance *instance;
     VkPhysicalDevice *devices;
+    LUID *luids;
     uint32_t count;
 };
 
 HRESULT nt_vulkan_adapters_open(struct nt_vulkan_adapters *adapters);
 void nt_vulkan_adapters_close(struct nt_vulkan_adapters *adapters);
-LUID nt_vulkan_adapter_luid(uint32_t index);
+LUID nt_vulkan_adapter_luid(const struct nt_vulkan_adapters *adapters,uint32_t index);
 bool nt_dxgi_adapter_info(IUnknown *object, struct vkd3d_instance **instance,
                           VkPhysicalDevice *physical, LUID *luid);
+
+/* Private fence event for graphics; not a new guest HANDLE authority. */
+uintptr_t nt_graphics_fence_create(void);
+bool nt_graphics_fence_wait(uintptr_t event,uint32_t milliseconds);
+void nt_graphics_fence_close(uintptr_t event);
 
 #endif
