@@ -1132,9 +1132,18 @@ bool nt_runtime_module_declared(const char *name)
     return false;
 }
 
+static struct nt_external_module_backend external_backend;
+
+static bool replaced_native(const char *name)
+{
+    return external_backend.owns_native &&
+           external_backend.owns_native(external_backend.context,name);
+}
+
 static size_t module_index(const char *name)
 {
     name = contract_host(name);
+    if (replaced_native(name)) return MODULE_COUNT;
     for (size_t i = 0; i < MODULE_COUNT; ++i) {
         if (!nt_module_name_equal(name, modules[i].name))
             continue;
@@ -1203,7 +1212,6 @@ static size_t requested_module(const char *name)
     return module_index(with_extension);
 }
 
-static struct nt_external_module_backend external_backend;
 
 void nt_runtime_set_external_module_backend(const struct nt_external_module_backend *backend)
 {
@@ -1331,8 +1339,10 @@ static uintptr_t NT_MS_ABI win_LoadLibraryExW(const uint16_t *name, uintptr_t fi
 
 static size_t module_handle_index(uintptr_t handle)
 {
-    return handle >= MODULE_BASE && handle - MODULE_BASE < MODULE_COUNT ?
-           handle - MODULE_BASE : MODULE_COUNT;
+    if(handle<MODULE_BASE || handle-MODULE_BASE>=MODULE_COUNT)
+        return MODULE_COUNT;
+    size_t index=handle-MODULE_BASE;
+    return replaced_native(modules[index].name)?MODULE_COUNT:index;
 }
 
 static int32_t NT_MS_ABI win_GetModuleHandleExW(uint32_t flags, const uint16_t *name, uintptr_t *handle)
