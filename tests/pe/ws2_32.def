@@ -26,3 +26,6 @@ EXPORTS
   sendto @20 NONAME
   shutdown @22 NONAME
   WSASetLastError @112 NONAME
+
+  getaddrinfo
+  freeaddrinfo
