@@ -1481,6 +1481,7 @@ install-fs4-storage-service: $(BUILD_DIR)/nt-dos83-fuse $(BUILD_DIR)/nt-dos83-me
 	install -D -m 0755 scripts/nt-storage-service.py "$(DESTDIR)$(PREFIX)/libexec/ntnative-storage-service"
 	install -D -m 0644 scripts/fs4_readonly_session.py "$(DESTDIR)$(PREFIX)/libexec/fs4_readonly_session.py"
 	install -D -m 0755 scripts/fs4_snapshot.py "$(DESTDIR)$(PREFIX)/libexec/fs4_snapshot.py"
+	install -D -m 0755 scripts/fs4_archive.py "$(DESTDIR)$(PREFIX)/libexec/fs4_archive.py"
 	install -D -m 0755 scripts/nt-storage-control.py "$(DESTDIR)$(PREFIX)/bin/nt-storage-control"
 	sed 's|@NT_PREFIX@|$(PREFIX)|g' packaging/systemd/ntnative-storage.service > "$(BUILD_DIR)/ntnative-storage.service"
 	install -D -m 0644 "$(BUILD_DIR)/ntnative-storage.service" "$(DESTDIR)/usr/lib/systemd/system/ntnative-storage.service"
