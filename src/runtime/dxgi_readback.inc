@@ -66,12 +66,14 @@ struct readback_chain {
     ID3D12Fence *fence;
     uintptr_t event;
     UINT64 sequence;
-    UINT current,presents;
+    UINT current,presents,source_width,source_height;
     bool broken;
     struct private_store private;
     bool admitted;
 };
 static HRESULT chain_wait(struct readback_chain *c);
+static HRESULT chain_begin_wait(struct readback_chain *c);
+static HRESULT chain_finish_wait(struct readback_chain *c);
 #include "dxgi_wsi.inc"
 
 static const nt_guest_proc readback_vtable[40];
@@ -226,17 +228,30 @@ static HRESULT NT_MS_ABI chain_device(IUnknown *object,REFIID iid,void **out)
     *out=NULL;
     return iid?ID3D12Device_QueryInterface(c->device,iid,out):E_INVALIDARG;
 }
-static HRESULT chain_wait(struct readback_chain *c)
+static HRESULT chain_begin_wait(struct readback_chain *c)
 {
-    if(c->broken || c->sequence==UINT64_MAX) return CHAIN_REMOVED;
-    UINT64 value=++c->sequence;
-    HRESULT hr=ID3D12CommandQueue_Signal(c->queue,c->fence,value);
-    if(SUCCEEDED(hr) && ID3D12Fence_GetCompletedValue(c->fence)==value) return S_OK;
-    if(SUCCEEDED(hr)) hr=ID3D12Fence_SetEventOnCompletion(c->fence,value,(HANDLE)c->event);
+    if(c->broken || c->sequence==UINT64_MAX-1) return CHAIN_REMOVED;
+    HRESULT hr=ID3D12CommandQueue_Signal(c->queue,c->fence,++c->sequence);
+    if(FAILED(hr)) c->broken=true;
+    return hr;
+}
+static HRESULT chain_finish_wait(struct readback_chain *c)
+{
+    if(c->broken) return CHAIN_REMOVED;
+    UINT64 value=c->sequence;
+    UINT64 completed=ID3D12Fence_GetCompletedValue(c->fence);
+    if(completed==value) return S_OK;
+    if(completed==UINT64_MAX) {c->broken=true;return CHAIN_REMOVED;}
+    HRESULT hr=ID3D12Fence_SetEventOnCompletion(c->fence,value,(HANDLE)c->event);
     if(SUCCEEDED(hr) && nt_graphics_fence_wait(c->event,10000) &&
        ID3D12Fence_GetCompletedValue(c->fence)==value) return S_OK;
     c->broken=true;
     return FAILED(hr)?hr:CHAIN_REMOVED;
+}
+static HRESULT chain_wait(struct readback_chain *c)
+{
+    HRESULT hr=chain_begin_wait(c);
+    return FAILED(hr)?hr:chain_finish_wait(c);
 }
 static HRESULT chain_present_impl(IUnknown *object,UINT interval,UINT flags)
 {
@@ -250,10 +265,7 @@ static HRESULT chain_present_impl(IUnknown *object,UINT interval,UINT flags)
         if(!visibility) return NT_DXGI_ERROR_INVALID_CALL;
         if(visibility==2) return CHAIN_OCCLUDED;
         if(flags&1) return c->wsi->stale?NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE:S_OK;
-        uint64_t start=wsi_now();
-        HRESULT ready=chain_wait(c);
-        c->wsi->render_wait_ns+=wsi_now()-start;
-        return FAILED(ready)?ready:wsi_present(c);
+        return wsi_present(c);
     }
     if(flags&1) return S_OK; /* test only; no copy or index change */
     HRESULT hr=ID3D12CommandAllocator_Reset(c->allocator);
@@ -355,7 +367,7 @@ static HRESULT NT_MS_ABI chain_resize(IUnknown *object,UINT count,UINT width,UIN
          * fake success or fallback to readback. */
         if(!c->wsi || !wsi_resources_idle(c->wsi)) return NT_DXGI_ERROR_INVALID_CALL;
         if(!wsi_destroy(c)) {c->broken=true;return CHAIN_REMOVED;}
-        c->desc=d;c->current=0;
+        c->desc=d;c->current=0;c->source_width=d.width;c->source_height=d.height;
         hr=wsi_create(c,&d);
         if(FAILED(hr)) {
             if(!c->broken) (void)wsi_destroy(c);
@@ -430,13 +442,23 @@ static HRESULT NT_MS_ABI chain_get_rotation(IUnknown *object,UINT *rotation)
 static HRESULT NT_MS_ABI chain_set_source(IUnknown *object,UINT w,UINT h)
 {
     struct readback_chain *c=(void*)object;
-    return w==c->desc.width && h==c->desc.height?S_OK:NT_DXGI_ERROR_UNSUPPORTED;
+    if(!w || !h || w>c->desc.width || h>c->desc.height) return NT_DXGI_ERROR_INVALID_CALL;
+    if(c->broken) return CHAIN_REMOVED;
+    if(!c->direct) return w==c->desc.width && h==c->desc.height?S_OK:NT_DXGI_ERROR_UNSUPPORTED;
+    if(!nt_runtime_desktop_active() || !c->wsi) return NT_DXGI_ERROR_INVALID_CALL;
+    if(w==c->source_width && h==c->source_height) return S_OK;
+    HRESULT hr=chain_wait(c);
+    if(FAILED(hr)) return hr;
+    if(wsi_queue_idle(c)!=VK_SUCCESS) {c->broken=true;return CHAIN_REMOVED;}
+    wsi_invalidate_commands(c->wsi);
+    c->source_width=w;c->source_height=h;
+    return S_OK;
 }
 static HRESULT NT_MS_ABI chain_get_source(IUnknown *object,UINT *w,UINT *h)
 {
     struct readback_chain *c=(void*)object;
     if(!w || !h) return E_POINTER;
-    *w=c->desc.width;*h=c->desc.height;return S_OK;
+    *w=c->source_width;*h=c->source_height;return S_OK;
 }
 static HRESULT NT_MS_ABI chain_set_latency(IUnknown *object,UINT latency)
 {(void)object;(void)latency;return NT_DXGI_ERROR_UNSUPPORTED;}
@@ -488,7 +510,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
         return NT_DXGI_ERROR_UNSUPPORTED;
     struct readback_chain *c=calloc(1,sizeof(*c));
     if(!c) return E_OUTOFMEMORY;
-    c->vtable=readback_vtable;atomic_init(&c->refs,1);c->window=hwnd;c->desc=d;
+    c->vtable=readback_vtable;atomic_init(&c->refs,1);c->window=hwnd;c->desc=d;c->source_width=d.width;c->source_height=d.height;
     c->direct=present_policy==NT_PRESENT_DIRECT;
     const char *measure=getenv("NT_GRAPHICS_MEASURE");
     c->measure=measure && !strcmp(measure,"1");

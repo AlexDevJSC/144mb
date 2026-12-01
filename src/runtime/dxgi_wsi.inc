@@ -326,6 +326,14 @@ static HRESULT wsi_create(struct readback_chain *c,const struct chain_desc1 *d)
 /* Recreate only compositor-owned images. Preserve the HWND, native SDL
  * lease, logical D3D12 buffers, COM identity and current DXGI index.
  * oldSwapchain is retired even if vkCreateSwapchainKHR fails. */
+static void wsi_invalidate_commands(struct nt_wsi *w)
+{
+    for(size_t i=0;i<CHAIN_MAX_BUFFERS;i++)
+        for(size_t j=0;j<WSI_MAX_IMAGES;j++) if(w->frames[i].cached[j]) {
+            vkFreeCommandBuffers(w->device,w->pool,1,&w->frames[i].cached[j]);
+            w->frames[i].cached[j]=VK_NULL_HANDLE;
+        }
+}
 static HRESULT wsi_refresh(struct readback_chain *c)
 {
     struct nt_wsi *w=c->wsi;
@@ -344,11 +352,7 @@ static HRESULT wsi_refresh(struct readback_chain *c)
         if(retired) c->broken=true;
         return hr;
     }
-    for(size_t i=0;i<CHAIN_MAX_BUFFERS;i++)
-        for(size_t j=0;j<WSI_MAX_IMAGES;j++) if(w->frames[i].cached[j]) {
-            vkFreeCommandBuffers(w->device,w->pool,1,&w->frames[i].cached[j]);
-            w->frames[i].cached[j]=VK_NULL_HANDLE;
-        }
+    wsi_invalidate_commands(w);
     for(size_t i=0;i<WSI_MAX_IMAGES;i++) if(w->ready[i])
         vkDestroySemaphore(w->device,w->ready[i],NULL);
     vkDestroySwapchainKHR(w->device,w->swapchain,NULL);
@@ -369,6 +373,11 @@ static HRESULT wsi_present(struct readback_chain *c)
         HRESULT refreshed=wsi_refresh(c);
         if(refreshed!=S_OK) return refreshed;
     }
+    /* Start the D3D12 ordering fence before acquisition. While WSI
+     * waits for an image, the already queued D3D12 rendering can finish.
+     * Always prove completion before reading the logical backbuffer. */
+    HRESULT ordered=chain_begin_wait(c);
+    if(FAILED(ordered)) return ordered;
     struct wsi_frame *f=&w->frames[c->current];
     uint64_t start=wsi_now();
     VkResult r=vkGetFenceStatus(w->device,f->fence);
@@ -376,21 +385,25 @@ static HRESULT wsi_present(struct readback_chain *c)
     if(r!=VK_SUCCESS) goto broken;
     uint32_t index=UINT32_MAX;
     r=vkAcquireNextImageKHR(w->device,w->swapchain,WSI_TIMEOUT,f->acquire,VK_NULL_HANDLE,&index);
+    w->wait_ns+=wsi_now()-start;
+    start=wsi_now();
+    ordered=chain_finish_wait(c);
+    w->render_wait_ns+=wsi_now()-start;
+    if(FAILED(ordered)) goto broken;
     if(r==VK_ERROR_OUT_OF_DATE_KHR || r==VK_ERROR_SURFACE_LOST_KHR) {
         w->stale=true;w->surface_lost=r==VK_ERROR_SURFACE_LOST_KHR;return wsi_hr(r);
     }
     if(r==VK_TIMEOUT || r==VK_NOT_READY) return CHAIN_BUSY;
     if((r!=VK_SUCCESS && r!=VK_SUBOPTIMAL_KHR) || index>=w->count) goto broken;
     bool suboptimal=r==VK_SUBOPTIMAL_KHR;
-    w->wait_ns+=wsi_now()-start;
     /* Image acquired: failures after this point quarantine the chain.
      * Each acquire semaphore belongs to a logical frame; each present
      * semaphore belongs to a WSI image and is reused only after reacquire. */
     /* Cache one executable command per logical buffer / WSI image pair.
      * Each pair is only reused after its logical fence has retired.
      * UNDEFINED discards the old WSI image; acquisition is still required. */
-    bool exact=w->source_format==w->format && c->desc.width==w->extent.width &&
-        c->desc.height==w->extent.height;
+    bool exact=w->source_format==w->format && c->source_width==w->extent.width &&
+        c->source_height==w->extent.height;
     VkCommandBuffer cmd=f->cached[index];
     if(!cmd) {
     VkCommandBufferAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -404,7 +417,7 @@ static HRESULT wsi_present(struct readback_chain *c)
     wsi_barrier(cmd,w->images[index],VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         0,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
     const VkImageBlit blit={.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
-        .srcOffsets={{0,0,0},{(int32_t)c->desc.width,(int32_t)c->desc.height,1}},
+        .srcOffsets={{0,0,0},{(int32_t)c->source_width,(int32_t)c->source_height,1}},
         .dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
         .dstOffsets={{0,0,0},{(int32_t)w->extent.width,(int32_t)w->extent.height,1}}};
     if(exact) {
@@ -448,7 +461,7 @@ static HRESULT wsi_present(struct readback_chain *c)
     if(r!=VK_SUCCESS) goto broken;
     w->wait_ns+=wsi_now()-start;
     c->current=next;++c->presents;++w->frames_done;
-    w->gpu_bytes+=(uint64_t)c->desc.width*c->desc.height*4;
+    w->gpu_bytes+=(uint64_t)c->source_width*c->source_height*4;
     if(exact) ++w->copy_frames;else ++w->blit_frames;
     return S_OK;
 broken:

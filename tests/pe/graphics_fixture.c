@@ -304,6 +304,10 @@ static int presentation(ID3D12Device *device)
     if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&after)!=S_OK || after!=identity)
         return 79;
     ID3D12Resource_Release(after);ID3D12Resource_Release(identity);
+    UINT sw=0,sh=0;
+    if(IDXGISwapChain3_SetSourceSize(chain,24,16)!=S_OK ||
+       IDXGISwapChain3_GetSourceSize(chain,&sw,&sh)!=S_OK || sw!=24 || sh!=16 ||
+       IDXGISwapChain3_SetSourceSize(chain,49,32)!=DXGI_ERROR_INVALID_CALL) return 80;
     status=draw_present(device,queue,chain,window,red,RGB(255,0,0));
     if(status) return status;
 #endif
@@ -315,6 +319,9 @@ static int presentation(ID3D12Device *device)
     if(IDXGISwapChain3_ResizeBuffers(chain,2,FIXTURE_NEXT_W,FIXTURE_NEXT_H,DXGI_FORMAT_UNKNOWN,0)!=S_OK ||
        IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=FIXTURE_NEXT_W || actual.Height!=FIXTURE_NEXT_H ||
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0) return 65;
+#ifdef NT_EXPECT_DIRECT_WSI
+    if(IDXGISwapChain3_GetSourceSize(chain,&sw,&sh)!=S_OK || sw!=FIXTURE_NEXT_W || sh!=FIXTURE_NEXT_H) return 81;
+#endif
     status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
     if(status) return status;
 #if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
