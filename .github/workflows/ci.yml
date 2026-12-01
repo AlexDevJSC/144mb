@@ -32,7 +32,7 @@ jobs:
           make -j2 \
             check-fs4-acl-policy check-fs4-acl-storage check-fs4-handle-broker check-fs4-security-metadata check-pe-fs4-security-metadata check-fs4-hardlink-wal check-pe-fs4-hardlink check-fs4-ntfs-diff \
             check-fs4-reparse-wal check-fs4-storage-service \
-            check-fs4-readonly-session check-fs4-service-supervisor \
+            check-fs4-readonly-session check-fs4-service-supervisor check-fs4-snapshot \
             check-fs4-acceptance-gates check-fs4-fuse-staging-sigkill check-fs4-fuse-metadata \
             check-fs-backing-audit check-fs-supervisor \
             check-dos83-mediator check-dos83-fuse check-dos83-wal \
@@ -79,6 +79,8 @@ jobs:
       - name: NT144 QA MinGW16 link, exact graphics import names and execution
         run: |
           make -j2 check-pe-displayconfig check-pe-native check-pe-graphics-import-names
+      - name: Model 5 targeted regression gates before full suite
+        run: make -j2 check-nt-loader-ownership check-nt-provider-lock check-nt-registry-mutation check-pe-platform check-nt-verified-installer check-nt-environment check-nt-application check-nt-bottles-lifecycle check-fs4-snapshot
       - name: NT144 QA scroll/menu and Raw Input regression offscreen
         run: SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 make -j2 check-desktop
       # Bubblewrap might be forbidden on hosted Ubuntu. Run the full
