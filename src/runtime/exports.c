@@ -37,6 +37,9 @@
 #include "vulkan_guest.h"
 #endif
 #include "display_config.h"
+#ifdef NT_HAVE_FAUDIO
+#include "x3daudio.h"
+#endif
 
 #include <math.h>
 #include <pthread.h>
@@ -920,6 +923,15 @@ static const struct runtime_export fluid_exports[] = {
     WIN_EXPORT(fluid_synth_sfload)
 };
 
+#ifdef NT_HAVE_FAUDIO
+/* All legacy AMD64 X3DAudio DLLs expose the same two functions.
+ * Resolve once to the FAudio-backed guest entry points. */
+static const struct runtime_export x3daudio_exports[] = {
+    WIN_EXPORT(X3DAudioInitialize),
+    WIN_EXPORT(X3DAudioCalculate),
+};
+#endif
+
 static const struct runtime_export comctl32_exports[] = {
     {"InitCommonControls", (nt_guest_proc)nt_InitCommonControls, 17},
     {"TaskDialogIndirect", (nt_guest_proc)nt_TaskDialogIndirect, 345}
@@ -1179,6 +1191,16 @@ static const struct {
     MODULE("libfluidsynth-3.dll", fluid_exports),
     MODULE("kernelbase.dll", kernel32_exports),
     MODULE("win32u.dll", win32u_exports),
+#ifdef NT_HAVE_FAUDIO
+    MODULE("x3daudio1_0.dll", x3daudio_exports),
+    MODULE("x3daudio1_1.dll", x3daudio_exports),
+    MODULE("x3daudio1_2.dll", x3daudio_exports),
+    MODULE("x3daudio1_3.dll", x3daudio_exports),
+    MODULE("x3daudio1_4.dll", x3daudio_exports),
+    MODULE("x3daudio1_5.dll", x3daudio_exports),
+    MODULE("x3daudio1_6.dll", x3daudio_exports),
+    MODULE("x3daudio1_7.dll", x3daudio_exports),
+#endif
 #ifdef NT_HAVE_VKD3D
     MODULE("vulkan-1.dll", vulkan_guest_exports),
     MODULE("d3d12.dll", d3d12_exports),

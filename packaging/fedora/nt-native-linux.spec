@@ -26,6 +26,7 @@ BuildRequires:  pkgconfig(fuse3)
 BuildRequires:  pkgconfig(libvkd3d)
 BuildRequires:  pkgconfig(libvkd3d-utils)
 BuildRequires:  pkgconfig(vulkan)
+BuildRequires:  pkgconfig(FAudio)
 BuildRequires:  fluidsynth-libs
 BuildRequires:  libarchive
 BuildRequires:  openssl
@@ -49,7 +50,7 @@ incomplete and must not be represented as general Windows compatibility.
 %make_install PREFIX=%{_prefix} BINDIR=%{_bindir}
 
 %check
-%make_build check check-pe-image check-audio-required check-pe-preflight check-pe-lstrcmp
+%make_build check check-pe-image check-audio-required check-pe-preflight check-pe-lstrcmp check-pe-x3daudio
 
 %files
 %license LICENSE
