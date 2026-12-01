@@ -51,7 +51,7 @@ $(BUILD_DIR)/runtime-exports.o $(VKD3D_OBJECTS): src/runtime/graphics.h
 $(VKD3D_OBJECTS): src/runtime/graphics_linux.h
 $(VKD3D_OBJECTS): override CPPFLAGS += $(VKD3D_CFLAGS)
 $(BUILD_DIR)/runtime-d3d12_linux.o: src/runtime/sync.h
-$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/desktop.h src/runtime/dxgi_readback.inc src/runtime/sync.h src/runtime/winfile.h
+$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/host_profile_policy.h src/runtime/desktop.h src/runtime/dxgi_readback.inc src/runtime/sync.h src/runtime/winfile.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/shader.h
 $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/winbase.h
 $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/dxcompiler_path.h
@@ -1048,10 +1048,15 @@ $(BUILD_DIR)/vulkan-pe-headers/.ready: | $(BUILD_DIR)
 $(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -lkernel32 -lgcc
 
-check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/vulkan-guest-fixture.exe
+$(BUILD_DIR)/graphics-direct-policy-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_REFUSAL -o "$@" $^ -lkernel32 -luser32 -lgdi32
+
+check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/graphics-direct-policy-fixture.exe $(BUILD_DIR)/vulkan-guest-fixture.exe
+	NT_HOST_PRESENT_MODE=direct SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
+	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-policy-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
 	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-guest-fixture.exe
-	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
+	NT_HOST_PRESENT_MODE=diagnostic-readback SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
 	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe
 
 $(BUILD_DIR)/fixture-dxcompiler.a: tests/pe/dxcompiler.def | $(BUILD_DIR)
