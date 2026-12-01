@@ -1,4 +1,6 @@
 # Modelo 5 — arquitectura híbrida por proveedores NT
+
+**Vigencia:** base conservada por [Modelo 6 NT Native Direct](model6-native-direct.md), que prevalece en la ruta de presentación gráfica y en la integración selectiva del kernel.
 Estado: decisión adoptada por el propietario; implementación inicial v1.
 Fecha: 2026-11-30. Base: 6f2a5b2066095ca915d5ad97048f3179b9d74c08.
 
