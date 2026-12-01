@@ -12,3 +12,15 @@ admitido. No se afirma IOCP de sockets ni conformidad Winsock completa.
 Referencia: Wine 11.0 include/winsock2.h, dlls/ws2_32/ws2_32.spec.
 Prueba PE: TCP y UDP loopback reales, vectores, truncado, poll,
 invalidación, EOF y rechazo async. make check-pe-winsock2. CI pendiente.
+
+## Registry
+RegGetValue A/W, RegSetKeyValue A/W, RegDeleteKeyValue A/W use the
+same W/A access gates and persistent hive. Typed reads take one guarded
+snapshot, apply type/size restrictions, RRF_ZEROONFAILURE, and expand
+REG_EXPAND_SZ using the existing guest environment (not host getenv).
+Unknown variables remain literal, expansion bounded to 65537 UTF-16
+units. WOW64 view requests explicitly refused; HKLM still read-only.
+Wine 11.0 dlls/kernelbase/registry.c and include/winreg.h reference.
+Native test verifies A/W, expansion, noexpand, sizing, zeroing, masks,
+binary size restrictions, delete and access denials.
+No claim of transactions, key deletion, notifications or remote FS4.

@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "ntnative/runtime.h"
 #include "registry.h"
+#include "winbase.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -121,6 +122,33 @@ int main(void)
            type==0 && size==4 && !memcmp(ansi_data,big,4));
     assert(nt_RegDeleteValueA(ansi,"None")==0);
     assert(nt_RegQueryValueExA(ansi,"None",NULL,NULL,NULL,NULL)==2);
+    /* Value-level helpers reuse the same persistent hive and access checks. */
+    assert(nt_SetEnvironmentVariableW(u"M73_TEST",u"expanded"));
+    assert(nt_RegSetKeyValueW(key,u"Child",u"Env",2,u"%M73_TEST%/%M73_UNKNOWN%",sizeof(u"%M73_TEST%/%M73_UNKNOWN%"))==0);
+    uint16_t expanded[64];size=sizeof(expanded);
+    assert(nt_RegGetValueW(key,u"Child",u"Env",2,&type,expanded,&size)==0&&type==1&&
+           size==sizeof(u"expanded/%M73_UNKNOWN%")&&!memcmp(expanded,u"expanded/%M73_UNKNOWN%",size));
+    size=0;assert(nt_RegGetValueA(key,"Child","Env",0xffff,&type,NULL,&size)==0&&type==1&&size==sizeof("expanded/%M73_UNKNOWN%"));
+    size=sizeof(expanded);
+    assert(nt_RegGetValueW(key,u"Child",u"Env",0x10000004,&type,expanded,&size)==0&&type==2&&
+           size==sizeof(u"%M73_TEST%/%M73_UNKNOWN%"));
+    memset(expanded,0x55,sizeof(expanded));size=4;
+    assert(nt_RegGetValueW(key,u"Child",u"Env",0x20000002,&type,expanded,&size)==234&&
+           size==sizeof(u"expanded/%M73_UNKNOWN%")&&expanded[0]==0&&expanded[1]==0&&expanded[2]==0x5555);
+    assert(nt_RegSetKeyValueA(key,"Child","Binary",3,big,4)==0);
+    size=sizeof(ansi_data);
+    assert(nt_RegGetValueA(key,"Child","Binary",24,&type,ansi_data,&size)==0&&type==3&&size==4&&!memcmp(ansi_data,big,4));
+    assert(nt_RegGetValueA(key,"Child","Binary",72,&type,ansi_data,&size)==1629);
+    assert(nt_RegGetValueA(key,"Child","Binary",2,&type,ansi_data,&size)==1630);
+    assert(nt_RegDeleteKeyValueA(key,"Child","Binary")==0);
+    assert(nt_RegGetValueA(key,"Child","Binary",0xffff,NULL,NULL,NULL)==2);
+    assert(nt_RegSetKeyValueW(hklm,u"Denied",u"X",4,&v,4)==5);
+    assert(nt_RegOpenKeyExW(key,u"Child",0,1,&read_only)==0);
+    assert(nt_RegSetKeyValueA(read_only,NULL,"Denied",4,&v,4)==5);
+    assert(nt_RegDeleteKeyValueA(read_only,NULL,"Env")==5);
+    assert(nt_RegCloseKey(read_only)==0);
+    assert(nt_RegDeleteKeyValueW(key,u"Child",u"Env")==0);
+    assert(nt_SetEnvironmentVariableW(u"M73_TEST",NULL));
     assert(nt_RegFlushKey(ansi)==0);
     assert(nt_RegCloseKey(ansi)==0);
     assert(nt_RegDeleteValueW(key,u"Number")==0);
