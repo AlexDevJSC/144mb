@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _WIN32_WINNT 0x0a00
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <winternl.h>
 #include <bcrypt.h>
@@ -326,6 +327,22 @@ static int check_sockets(void)
     if(getpeername(client,(struct sockaddr*)&source,&source_len) ||
        source.sin_port!=address.sin_port)
         return 62;
+    ADDRINFOA hints={0},*resolved=NULL;
+    hints.ai_family=AF_INET;
+    hints.ai_socktype=SOCK_STREAM;
+    hints.ai_protocol=IPPROTO_TCP;
+    hints.ai_flags=AI_NUMERICHOST|AI_NUMERICSERV;
+    if(getaddrinfo("127.0.0.1","443",&hints,&resolved)!=0 ||
+       !resolved || resolved->ai_family!=AF_INET ||
+       resolved->ai_addrlen!=sizeof(struct sockaddr_in) ||
+       ((struct sockaddr_in*)resolved->ai_addr)->sin_port!=htons(443) ||
+       ((struct sockaddr_in*)resolved->ai_addr)->sin_addr.s_addr!=htonl(INADDR_LOOPBACK))
+        return 64;
+    freeaddrinfo(resolved);
+    resolved=NULL;
+    if(getaddrinfo("not-an-ip","443",&hints,&resolved)!=WSAHOST_NOT_FOUND ||
+       resolved || WSAGetLastError()!=WSAHOST_NOT_FOUND)
+        return 65;
     WSASetLastError(12345);
     if(WSAGetLastError()!=12345 || shutdown(client,SD_SEND) ||
        closesocket(client) || closesocket(udp) || WSACleanup())
