@@ -174,7 +174,10 @@ nt_status NT_MS_ABI nt_NtAllocateVirtualMemory(uintptr_t process, void **base, u
     if (base == NULL || size == NULL)
         return NT_STATUS_ACCESS_VIOLATION;
     size_t rounded = 0;
-    if (zero_bits != 0 || !page_round(*size, &rounded) ||
+    const size_t delta = type == NT_VM_COMMIT && *base ?
+                         (uintptr_t)*base & (NT_PAGE_SIZE - 1) : 0;
+    if (zero_bits != 0 || !*size || *size > SIZE_MAX - delta ||
+        !page_round(*size + delta, &rounded) ||
         (type & ~(NT_VM_RESERVE | NT_VM_COMMIT)) != 0 ||
         (type & (NT_VM_RESERVE | NT_VM_COMMIT)) == 0)
         return NT_STATUS_INVALID_PARAMETER;

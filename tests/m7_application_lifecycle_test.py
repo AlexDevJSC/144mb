@@ -13,6 +13,7 @@ import tempfile
 def main():
     build = Path(sys.argv[1]).resolve(strict=True)
     fixture = (build / "profile-fixture.exe").resolve(strict=True)
+    failing = (build / "profile-fail-fixture.exe").resolve(strict=True)
     if os.geteuid() == 0:
         raise RuntimeError("run as normal user")
     if not shutil.which("bwrap") or subprocess.run(
@@ -26,6 +27,8 @@ def main():
             (root/d).mkdir(mode=0o700)
         exe=root/"package"/"setup.exe"
         shutil.copyfile(fixture,exe)
+        bad_exe=root/"package"/"fail.exe"
+        shutil.copyfile(failing,bad_exe)
         env={"HOME":str(root/"home"),"XDG_STATE_HOME":str(root/"state"),
              "XDG_CONFIG_HOME":str(root/"config"),"PATH":os.environ["PATH"],
              "LC_ALL":"C.UTF-8","SDL_VIDEODRIVER":"offscreen","SDL_FRAMEBUFFER_ACCELERATION":"0"}
@@ -40,9 +43,9 @@ def main():
             return p.stdout
         def content(ident,expected):
             assert (drive(ident)/relative).read_bytes()==expected,ident
-        def install(ident,expected,code=0):
-            return call("provision","install-exe","seed","--file",exe,
-                        "--sha256",hashlib.sha256(exe.read_bytes()).hexdigest(),
+        def install(ident,expected,code=0,source=exe):
+            return call("provision","install-exe","seed","--file",source,
+                        "--sha256",hashlib.sha256(source.read_bytes()).hexdigest(),
                         "--offline-confirm","--new-app",ident,
                         "--expect-file",relative+"="+hashlib.sha256(expected).hexdigest(),code=code)
         call("profile","create","seed",exe)
@@ -51,6 +54,11 @@ def main():
         # A successful PE exit alone must not publish a failed transaction.
         install("bad",b"incorrect",code=2)
         assert not drive("bad").parent.parent.exists()
+        content("seed",b"P")
+        # The second real PE writes the expected bytes and then returns 42.
+        # Exit failure must prevent publication even if hashes would match.
+        install("failed-after-write",b"PP",code=42,source=bad_exe)
+        assert not drive("failed-after-write").parent.parent.exists()
         content("seed",b"P")
         result=json.loads(install("installed",b"PP"))
         assert result["app_id"]=="installed" and result["postconditions"]==1

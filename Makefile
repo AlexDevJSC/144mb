@@ -1745,5 +1745,7 @@ endif
 
 # M7.1: consolidate existing advanced domains, no new runtime layer.
 .PHONY: check-m7-app-lifecycle
-check-m7-app-lifecycle: $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/profile-fixture.exe $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-registry
+$(BUILD_DIR)/profile-fail-fixture.exe: tests/pe/profile_fixture.c | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_FIXTURE_FAIL_AFTER_WRITE -o "$@" "$<" -lucrt
+check-m7-app-lifecycle: $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/profile-fixture.exe $(BUILD_DIR)/profile-fail-fixture.exe $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-registry
 	python3 tests/m7_application_lifecycle_test.py "$(BUILD_DIR)"

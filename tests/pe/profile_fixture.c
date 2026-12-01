@@ -41,5 +41,11 @@ int import_fixture_entry(void)
         return 5;
     const size_t written = fwrite("P", 1, 1, file);
     const int closed = fclose(file);
-    return written == 1 && closed == 0 ? 0 : 6;
+    if (written != 1 || closed != 0)
+        return 6;
+#ifdef NT_FIXTURE_FAIL_AFTER_WRITE
+    return 42;
+#else
+    return 0;
+#endif
 }

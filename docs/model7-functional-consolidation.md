@@ -54,3 +54,28 @@ Ejecutar las pruebas GPU con la configuración de docs/model6-native-direct.md.
 Los registros CI deben corresponder al HEAD. Entorno del asistente sin
 checkout completo ni MinGW/Vulkan, sin prueba física: no se certifica
 funcionalidad antes de los resultados.
+
+## Revisión tras integrar M7/FAudio
+
+Se fusiona main sin descartar los cambios de FAudio. Se corrige el
+fixture de escritorio para usar la declaración pública PeekMessageW.
+Se amplían los contratos:
+- Core: commit de intervalo no alineado en reserva existente, tanto
+  VirtualAlloc como NtAllocateVirtualMemory, con tamaños redondeados
+  y rechazo fuera de la reserva. No amplía permisos W+X.
+- Graphics: formatos de transferencia RGBA8 y BGRA8 UNORM y sRGB
+  sobre Vulkan nativo; prueba PE de clear, upload y readback en los
+  cuatro formatos. No se añade readback a Present ni se afirma
+  compatibilidad de rasterización o de DXVK.
+- FS4: restore-portable opt-in reutiliza el restaurador offline
+  existente y conserva winattrs/birthtime validados, más hardlinks,
+  contenido y xattrs ordinarios. No restaura identidades, ACL, ADS,
+  WAL ni reparse points. restore-plain conserva su política.
+  Ejecutar como propietario de almacenamiento, no como root:
+      python3 scripts/fs4_archive.py restore-portable capture.tar --destination /ruta/privada/nueva --offline-confirm
+- Application: se agrega PE que escribe y devuelve 42; el test
+  comprueba ausencia del destino tras ese fallo y tras hash incorrecto.
+  Se mantiene la copia aislada y no se cambia la autoridad FS4.
+La nueva revisión necesita CI y pruebas físicas. No se promueve ningún
+dominio solo por el número de funciones ni se confunde una prueba
+de persistencia portable con restauración NTFS gestionada.

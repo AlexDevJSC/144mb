@@ -7,7 +7,7 @@ void *memset(void *destination,int value,size_t size) {
     return destination;
 }
 static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice device,VkQueue queue,
-                         uint32_t family,PFN_vkGetDeviceProcAddr gdpa) {
+                         uint32_t family,PFN_vkGetDeviceProcAddr gdpa,VkFormat image_format) {
 #define GET(name) PFN_##name name=(PFN_##name)gdpa(device,#name); if(!name) return 20
     GET(vkCreateBuffer);GET(vkDestroyBuffer);GET(vkGetBufferMemoryRequirements);
     GET(vkAllocateMemory);GET(vkFreeMemory);GET(vkBindBufferMemory);GET(vkMapMemory);GET(vkUnmapMemory);
@@ -105,7 +105,7 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
     if(vkResetCommandBuffer(command,0)!=VK_SUCCESS || vkResetFences(device,1,&fence)!=VK_SUCCESS) return 42;
     VkImage image=VK_NULL_HANDLE;
     const VkImageCreateInfo image_info={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
-        .format=VK_FORMAT_R8G8B8A8_UNORM,.extent={8,8,1},.mipLevels=1,.arrayLayers=1,
+        .format=image_format,.extent={8,8,1},.mipLevels=1,.arrayLayers=1,
         .samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,
         .usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
         .sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
@@ -123,7 +123,7 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
        vkBindImageMemory(device,image,im_memory,0)!=VK_SUCCESS) return 45;
     VkImageView view=VK_NULL_HANDLE;
     const VkImageViewCreateInfo vi={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=image,
-        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=VK_FORMAT_R8G8B8A8_UNORM,
+        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=image_format,
         .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
     if(vkCreateImageView(device,&vi,NULL,&view)!=VK_SUCCESS || !view) return 46;
     if(vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 47;
@@ -143,7 +143,9 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
        vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_C(10000000000))!=VK_SUCCESS) return 48;
     if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 49;
     words=pixels;
-    for(uint32_t i=0;i<64;i++) if(words[i]!=UINT32_C(0xff0000ff)) return 50;
+    const uint32_t red_bytes=(image_format==VK_FORMAT_B8G8R8A8_UNORM ||
+        image_format==VK_FORMAT_B8G8R8A8_SRGB)?UINT32_C(0xffff0000):UINT32_C(0xff0000ff);
+    for(uint32_t i=0;i<64;i++) if(words[i]!=red_bytes) return 50;
     vkUnmapMemory(device,memory[1]);
     /* Reuse the pool, upload the original nonuniform buffer, then verify
      * every GPU image byte through the diagnostic readback. */
@@ -255,8 +257,15 @@ int import_fixture_entry(void) {
     VkQueue queue=VK_NULL_HANDLE;
     get_queue(device,family,0,&queue);
     if(!queue || wait_queue(queue)!=VK_SUCCESS || wait_device(device)!=VK_SUCCESS) return 11;
-    int transfer=transfer_test(instance,physical[0],device,queue,family,gdpa);
-    if(transfer) return transfer;
+    const VkFormat formats[]={VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8G8B8A8_SRGB,
+                              VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_B8G8R8A8_SRGB};
+    for(unsigned i=0;i<sizeof(formats)/sizeof(formats[0]);i++) {
+        if(image_format(physical[0],formats[i],VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
+           VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+           0,&image_props)!=VK_SUCCESS) return 60+(int)i;
+        int transfer=transfer_test(instance,physical[0],device,queue,family,gdpa,formats[i]);
+        if(transfer) return transfer;
+    }
     destroy_device(device,NULL); destroy_instance(instance,NULL);
     return 0;
 }

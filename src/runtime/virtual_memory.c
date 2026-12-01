@@ -136,7 +136,12 @@ void *NT_MS_ABI nt_VirtualAlloc(void *address, size_t size,
 {
     size_t rounded = 0;
     int native = 0;
-    if (!round_pages(size, &rounded) ||
+    /* Commit into an existing reservation covers every touched page.
+     * Reserve-at-address remains explicitly 64 KiB aligned. */
+    const uintptr_t raw = (uintptr_t)address;
+    const size_t delta = allocation_type == VM_COMMIT && address ?
+                         raw & (VM_PAGE - 1) : 0;
+    if (!size || size > SIZE_MAX - delta || !round_pages(size + delta, &rounded) ||
         (allocation_type & ~(VM_RESERVE | VM_COMMIT)) != 0 ||
         (allocation_type & (VM_RESERVE | VM_COMMIT)) == 0) {
         nt_SetLastError(NT_ERROR_INVALID_PARAMETER);
@@ -197,7 +202,7 @@ void *NT_MS_ABI nt_VirtualAlloc(void *address, size_t size,
     }
 
     /* An existing reservation is required when MEM_COMMIT specifies an address. */
-    const uintptr_t start = (uintptr_t)address;
+    const uintptr_t start = raw - delta;
     pthread_mutex_lock(&memory_lock);
     struct memory_region *region = find_locked(start);
     const bool ok = region != NULL && update_commit(region, start, rounded, protection, native);
@@ -206,7 +211,7 @@ void *NT_MS_ABI nt_VirtualAlloc(void *address, size_t size,
         nt_SetLastError(NT_ERROR_INVALID_ADDRESS);
         return NULL;
     }
-    return address;
+    return (void *)start;
 }
 
 int32_t NT_MS_ABI nt_VirtualFree(void *address, size_t size, uint32_t free_type)
