@@ -19,7 +19,7 @@ MAX_VALUE=65536
 MAX_INPUT=256*1024
 DIR=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
 FILE=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
-FORMATS={'sz':'.sz','dword':'.dword','binary':'.bin'}
+FORMATS={'sz':'.sz','dword':'.dword','binary':'.bin','qword':'.qword','expand_sz':'.expand'}
 NAME=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_. -]{0,119}',re.ASCII)
 
 
@@ -52,10 +52,12 @@ def rules(path):
         key=[part(v) for v in r['key'].split('\\')] if r['key'] else []
         name=part(r['name'],True); typ=r['type']; v=r['value']
         need(type(typ) is str and typ in FORMATS,'unsupported value type')
-        if typ=='sz':
+        if typ in ('sz','expand_sz'):
             need(type(v) is str and '\0' not in v,'invalid REG_SZ'); raw=v.encode('utf-8')
         elif typ=='dword':
             need(type(v) is int and 0<=v<=0xffffffff,'invalid REG_DWORD'); raw=str(v).encode('ascii')
+        elif typ=='qword':
+            need(type(v) is int and 0<=v<=0xffffffffffffffff,'invalid REG_QWORD'); raw=v.to_bytes(8,'little')
         else:
             need(type(v) is str and len(v)<=MAX_VALUE*2 and re.fullmatch(r'(?:[0-9a-fA-F]{2})*',v),'invalid REG_BINARY'); raw=bytes.fromhex(v)
         need(len(raw)<=MAX_VALUE,'value too large')
