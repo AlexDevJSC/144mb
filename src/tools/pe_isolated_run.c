@@ -592,11 +592,12 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         return 2;
     }
     const char *gpu_preference = getenv("NT_HOST_GPU_PREFERENCE");
+    const char *present_mode = getenv("NT_HOST_PRESENT_MODE");
     const char *dll_native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
     const char *dll_external_allow = getenv("NT_HOST_DLL_EXTERNAL_ALLOW");
     const char *provider_lock = getenv("NT_HOST_PROVIDER_LOCK");
     struct nt_provider_lock parsed_lock;
-    if (!nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only) ||
+    if (nt_host_present_mode(present_mode)==NT_PRESENT_INVALID || !nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only) ||
         !nt_host_dll_list_valid(dll_external_allow) ||
         !nt_provider_lock_parse(&parsed_lock, provider_lock)) {
         fputs("Invalid NT host graphics or DLL policy\n", stderr);
@@ -720,6 +721,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     ADD("bwrap");
     ADD("--die-with-parent"); ADD("--unshare-all"); ADD("--new-session"); ADD("--as-pid-1");
     ADD("--clearenv"); ADD("--setenv"); ADD("PATH"); ADD("/usr/bin:/bin");
+    if (present_mode != NULL) { ADD("--setenv"); ADD("NT_HOST_PRESENT_MODE"); ADD(present_mode); }
     if (gpu_preference != NULL) { ADD("--setenv"); ADD("NT_HOST_GPU_PREFERENCE"); ADD(gpu_preference); }
     if (dll_native_only != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_NATIVE_ONLY"); ADD(dll_native_only); }
     if (dll_external_allow != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_EXTERNAL_ALLOW"); ADD(dll_external_allow); }
