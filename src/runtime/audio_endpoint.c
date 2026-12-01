@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include <stdatomic.h>
+#include <math.h>
 
 /* Win64 IMMDeviceEnumerator / IAudioClient shared-mode subset.
  * SDL owns device negotiation, conversion and host audio transport.
@@ -23,7 +25,7 @@ typedef int32_t hr;
 struct guid {uint32_t a;uint16_t b,c;uint8_t d[8];};
 static const struct guid cls={0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
 static const struct guid unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
-enum {ENUM,DEVICE,COLLECTION,CLIENT,RENDER,CAPTURE,ENDPOINT,KIND_COUNT};
+enum {ENUM,DEVICE,COLLECTION,CLIENT,RENDER,CAPTURE,ENDPOINT,VOLUME,SESSION,KIND_COUNT};
 static const struct guid ids[KIND_COUNT]={
     [ENUM]={0xa95664d2,0x9614,0x4f35,{0xa7,0x46,0xde,0x8d,0xb6,0x36,0x17,0xe6}},
     [DEVICE]={0xd666063f,0x1587,0x4e43,{0x81,0xf1,0xb9,0x48,0xe8,0x07,0x36,0x3f}},
@@ -32,10 +34,14 @@ static const struct guid ids[KIND_COUNT]={
     [RENDER]={0xf294acfc,0x3146,0x4483,{0xa7,0xbf,0xad,0xdc,0xa7,0xc2,0x60,0xe2}},
     [CAPTURE]={0xc8adbd64,0xe71e,0x48a0,{0xa4,0xde,0x18,0x5c,0x39,0x5c,0xd3,0x17}},
     [ENDPOINT]={0x1be09788,0x6894,0x4089,{0x85,0x86,0x9a,0x2a,0x6c,0x26,0x5a,0xc5}},
+    [VOLUME]={0x87ce5498,0x68d6,0x44e5,{0x92,0x15,0x6d,0xa4,0x7e,0xf8,0x83,0xd8}},
+    [SESSION]={0xf4b1a599,0x7266,0x4319,{0xa8,0xca,0xe7,0x0a,0xcb,0x11,0xe8,0xcd}},
 };
 struct obj {const nt_guest_proc *vt;unsigned kind,flow,refs;struct obj *owner;};
 struct device {struct obj base,endpoint;};
-struct client {struct obj base,service;struct client *next;SDL_AudioDeviceID dev;
+struct session {struct guid id,group;unsigned refs,flow;_Atomic float volume;atomic_bool mute;uint16_t name[256],icon[256];};
+static struct session sessions[32];
+struct client {struct obj base,service,volume,control;struct session *session;SDL_AudioFormat encoding;struct client *next;SDL_AudioDeviceID dev;
     uint8_t *ring,*staging;uint32_t frames,frame,rate,period,head,used,pending;
     uint32_t stream_flags;uint8_t silence;bool running,discontinuity;
     uint64_t position;struct nt_host_event *event;};
@@ -43,7 +49,7 @@ static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static bool started;
 static struct client *clients;
 static const nt_guest_proc enum_vt[8],device_vt[7],collection_vt[5],
-    client_vt[15],render_vt[5],capture_vt[6],endpoint_vt[4];
+    client_vt[15],render_vt[5],capture_vt[6],endpoint_vt[4],volume_vt[7],session_vt[12];
 static bool same(const void *a,const void *b){return a&&b&&!memcmp(a,b,16);}
 bool nt_audio_endpoint_class(const void *id){return same(id,&cls);}
 static bool init_audio(void)
@@ -52,10 +58,26 @@ static bool available(unsigned flow)
 {return flow<2 && init_audio() && SDL_GetNumAudioDevices((int)flow)>0;}
 static struct obj *root(struct obj *o){return o->owner?o->owner:o;}
 static struct client *as_client(struct obj *o){return (struct client *)root(o);}
+static struct session *join_session(unsigned flow,const void *id)
+{
+    const struct guid zero={0};if(!id)id=&zero;
+    struct session *free_slot=NULL;
+    for(unsigned i=0;i<32;i++){
+        struct session *s=&sessions[i];
+        if(s->refs&&s->flow==flow&&same(&s->id,id)){++s->refs;return s;}
+        if(!s->refs&&!free_slot)free_slot=s;
+    }
+    if(!free_slot)return NULL;
+    memcpy(&free_slot->id,id,16);free_slot->group=(struct guid){0};free_slot->flow=flow;
+    free_slot->refs=1;atomic_store(&free_slot->volume,1.0f);atomic_store(&free_slot->mute,false);
+    memset(free_slot->name,0,sizeof(free_slot->name));memset(free_slot->icon,0,sizeof(free_slot->icon));
+    return free_slot;
+}
 static void shutdown_client(struct client *c)
 {
     if(c->dev)SDL_CloseAudioDevice(c->dev);
-    c->dev=0;c->running=false;c->head=c->used=c->pending=0;c->position=0;c->discontinuity=false;
+    c->dev=0;c->running=false;
+    if(c->session){--c->session->refs;c->session=NULL;}c->head=c->used=c->pending=0;c->position=0;c->discontinuity=false;
     nt_runtime_release_local_event(c->event);c->event=NULL;
     free(c->ring);free(c->staging);c->ring=c->staging=NULL;
 }
@@ -149,6 +171,8 @@ static hr NT_MS_ABI activate(struct obj *o,const void *iid,uint32_t context,cons
     struct client *c=calloc(1,sizeof(*c));if(!c)return NOMEM;
     c->base=(struct obj){client_vt,CLIENT,o->flow,1,NULL};
     c->service=(struct obj){o->flow?capture_vt:render_vt,o->flow?CAPTURE:RENDER,o->flow,0,&c->base};
+    c->volume=(struct obj){volume_vt,VOLUME,o->flow,0,&c->base};
+    c->control=(struct obj){session_vt,SESSION,o->flow,0,&c->base};
     pthread_mutex_lock(&lock);c->next=clients;clients=c;pthread_mutex_unlock(&lock);
     *out=c;return 0;
 }
@@ -212,7 +236,15 @@ static void audio_callback(void *context,Uint8 *stream,int len)
     } else {
         memset(stream,c->silence,(size_t)len);
         uint32_t take=n<c->used?n:c->used;
-        if(take)ring_copy(c,stream,c->head,take,false);
+        if(take){
+            /* Mix straight from the ring into the silent output buffer.
+             * No extra PCM allocation/copy or lock on the mixer thread. */
+            float gain=atomic_load(&c->session->volume);
+            int volume=atomic_load(&c->session->mute)?0:(int)(gain*SDL_MIX_MAXVOLUME+0.5f);
+            uint32_t first=take<c->frames-c->head?take:c->frames-c->head;
+            SDL_MixAudioFormat(stream,c->ring+(size_t)c->head*c->frame,c->encoding,first*c->frame,volume);
+            if(first<take)SDL_MixAudioFormat(stream+(size_t)first*c->frame,c->ring,c->encoding,(take-first)*c->frame,volume);
+        }
         c->head=(c->head+take)%c->frames;c->used-=take;
     }
     c->position+=n;
@@ -225,7 +257,7 @@ static hr NT_MS_ABI initialize(struct obj *o,uint32_t mode,uint32_t flags,int64_
     if(!fmt)return POINTER;
     if(mode)return AC(0x0e);
     if(flags&~0x40000u)return AC(0x21);
-    if(periodicity || session || duration<0 || duration>10000000)return BAD;
+    if(periodicity || duration<0 || duration>10000000)return BAD;
     if(!form)return AC(8);
     pthread_mutex_lock(&lock);hr result=AC(2);
     if(c->dev)goto done;
@@ -233,7 +265,9 @@ static hr NT_MS_ABI initialize(struct obj *o,uint32_t mode,uint32_t flags,int64_
     if(duration<1000000)duration=1000000;
     uint64_t frames=((uint64_t)duration*w.rate+9999999)/10000000;
     if(frames>192000){result=BAD;goto done;}
-    c->frames=(uint32_t)frames;c->frame=w.align;c->rate=w.rate;c->stream_flags=flags;
+    c->session=join_session(o->flow,session);
+    if(!c->session){result=NOMEM;goto done;}
+    c->frames=(uint32_t)frames;c->frame=w.align;c->rate=w.rate;c->stream_flags=flags;c->encoding=form;
     size_t bytes=(size_t)c->frames*c->frame;
     c->ring=malloc(bytes);c->staging=malloc(bytes);
     if(!c->ring||!c->staging){result=NOMEM;shutdown_client(c);goto done;}
@@ -336,6 +370,8 @@ static hr NT_MS_ABI service(struct obj *o,const void *iid,void **out)
     *out=NULL;pthread_mutex_lock(&lock);struct client *c=as_client(o);hr r=AC(1);
     if(c->dev){
         if(same(iid,&ids[c->service.kind])){++c->base.refs;*out=&c->service;r=0;}
+        else if(same(iid,&ids[VOLUME])&&!c->base.flow){++c->base.refs;*out=&c->volume;r=0;}
+        else if(same(iid,&ids[SESSION])){++c->base.refs;*out=&c->control;r=0;}
         else if(same(iid,&ids[RENDER])||same(iid,&ids[CAPTURE]))r=AC(3);
         else r=NOIF;
     }
@@ -413,6 +449,79 @@ static hr NT_MS_ABI capture_next(struct obj *o,uint32_t *out)
     if(!r){SDL_LockAudioDevice(c->dev);*out=c->used<c->period?c->used:c->period;SDL_UnlockAudioDevice(c->dev);}
     pthread_mutex_unlock(&lock);return r;
 }
+/* Session state and metadata are shared among clients with the same
+ * process-local GUID and flow. No cross-process policy or notifications. */
+static hr NT_MS_ABI volume_set(struct obj *o,float value,const void *ctx)
+{
+    (void)ctx;if(!isfinite(value)||value<0||value>1)return BAD;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)atomic_store(&s->volume,value);
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI volume_get(struct obj *o,float *out)
+{
+    if(!out)return POINTER;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)*out=atomic_load(&s->volume);
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI mute_set(struct obj *o,int32_t value,const void *ctx)
+{
+    (void)ctx;pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)atomic_store(&s->mute,value!=0);
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI mute_get(struct obj *o,int32_t *out)
+{
+    if(!out)return POINTER;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)*out=atomic_load(&s->mute);
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI session_state(struct obj *o,uint32_t *out)
+{
+    if(!out)return POINTER;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;
+    *out=s?0:2;
+    if(s)for(struct client *c=clients;c;c=c->next)if(c->session==s&&c->running){*out=1;break;}
+    pthread_mutex_unlock(&lock);return 0;
+}
+static hr session_string(struct obj *o,uint16_t **out,bool icon)
+{
+    if(!out)return POINTER;
+    *out=NULL;pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=AC(1);
+    if(s){
+        const uint16_t *value=icon?s->icon:s->name;size_t n=0;while(value[n])++n;
+        *out=malloc((n+1)*2);r=*out?0:NOMEM;if(*out)memcpy(*out,value,(n+1)*2);
+    }
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr set_session_string(struct obj *o,const uint16_t *value,bool icon)
+{
+    if(!value)return POINTER;
+    size_t n=0;while(n<256&&value[n])++n;if(n==256)return BAD;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)memcpy(icon?s->icon:s->name,value,(n+1)*2);
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI name_get(struct obj *o,uint16_t **p){return session_string(o,p,false);}
+static hr NT_MS_ABI name_set(struct obj *o,const uint16_t *p,const void *ctx){(void)ctx;return set_session_string(o,p,false);}
+static hr NT_MS_ABI icon_get(struct obj *o,uint16_t **p){return session_string(o,p,true);}
+static hr NT_MS_ABI icon_set(struct obj *o,const uint16_t *p,const void *ctx){(void)ctx;return set_session_string(o,p,true);}
+static hr NT_MS_ABI grouping_get(struct obj *o,void *out)
+{
+    if(!out)return POINTER;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)memcpy(out,&s->group,16);
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI grouping_set(struct obj *o,const void *in,const void *ctx)
+{
+    (void)ctx;if(!in)return POINTER;
+    pthread_mutex_lock(&lock);struct session *s=as_client(o)->session;hr r=s?0:AC(1);
+    if(s)memcpy(&s->group,in,16);
+    pthread_mutex_unlock(&lock);return r;
+}
 #define UNKNOWN METHOD(query),METHOD(addref),METHOD(release)
 static const nt_guest_proc enum_vt[8]={UNKNOWN,METHOD(enumerate),METHOD(get_default),METHOD(get_device),METHOD(notifications),METHOD(notifications)};
 static const nt_guest_proc device_vt[7]={UNKNOWN,METHOD(activate),METHOD(properties),METHOD(device_id),METHOD(device_state)};
@@ -421,6 +530,8 @@ static const nt_guest_proc endpoint_vt[4]={UNKNOWN,METHOD(data_flow)};
 static const nt_guest_proc client_vt[15]={UNKNOWN,METHOD(initialize),METHOD(buffer_size),METHOD(latency),METHOD(padding),METHOD(format_supported),METHOD(mix_format),METHOD(period),METHOD(start),METHOD(stop),METHOD(reset),METHOD(set_event),METHOD(service)};
 static const nt_guest_proc render_vt[5]={UNKNOWN,METHOD(render_get),METHOD(render_release)};
 static const nt_guest_proc capture_vt[6]={UNKNOWN,METHOD(capture_get),METHOD(capture_release),METHOD(capture_next)};
+static const nt_guest_proc volume_vt[7]={UNKNOWN,METHOD(volume_set),METHOD(volume_get),METHOD(mute_set),METHOD(mute_get)};
+static const nt_guest_proc session_vt[12]={UNKNOWN,METHOD(session_state),METHOD(name_get),METHOD(name_set),METHOD(icon_get),METHOD(icon_set),METHOD(grouping_get),METHOD(grouping_set),METHOD(notifications),METHOD(notifications)};
 void nt_runtime_close_audio_endpoints(void)
 {
     pthread_mutex_lock(&lock);

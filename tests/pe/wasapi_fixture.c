@@ -3,12 +3,15 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
 #include <stdint.h>
 static const GUID cls={0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
 static const GUID enumerator={0xa95664d2,0x9614,0x4f35,{0xa7,0x46,0xde,0x8d,0xb6,0x36,0x17,0xe6}};
 static const GUID clientid={0x1cb9ad4c,0xdbfa,0x4c32,{0xb1,0x78,0xc2,0xf5,0x68,0xa7,0x03,0xb2}};
 static const GUID renderid={0xf294acfc,0x3146,0x4483,{0xa7,0xbf,0xad,0xdc,0xa7,0xc2,0x60,0xe2}};
 static const GUID captureid={0xc8adbd64,0xe71e,0x48a0,{0xa4,0xde,0x18,0x5c,0x39,0x5c,0xd3,0x17}};
+static const GUID volumeid={0x87ce5498,0x68d6,0x44e5,{0x92,0x15,0x6d,0xa4,0x7e,0xf8,0x83,0xd8}};
+static const GUID sessionid={0xf4b1a599,0x7266,0x4319,{0xa8,0xca,0xe7,0x0a,0xcb,0x11,0xe8,0xcd}};
 static int stream(IMMDeviceEnumerator *e,EDataFlow flow)
 {
     IMMDevice *d=NULL;IAudioClient *c=NULL;
@@ -29,7 +32,17 @@ static int stream(IMMDeviceEnumerator *e,EDataFlow flow)
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
     if(!event||FAILED(IAudioClient_GetBufferSize(c,&size))||size<512||
        FAILED(IAudioClient_SetEventHandle(c,event)))return 7;
+    IAudioSessionControl *control=NULL;AudioSessionState session_state;
+    if(FAILED(IAudioClient_GetService(c,&sessionid,(void **)&control))||
+       FAILED(IAudioSessionControl_GetState(control,&session_state))||session_state!=AudioSessionStateInactive)return 17;
     if(flow==eRender){
+        ISimpleAudioVolume *volume=NULL;float gain=0;BOOL mute=FALSE;
+        if(FAILED(IAudioClient_GetService(c,&volumeid,(void **)&volume))||
+           FAILED(ISimpleAudioVolume_SetMasterVolume(volume,0.5f,NULL))||
+           FAILED(ISimpleAudioVolume_GetMasterVolume(volume,&gain))||gain!=0.5f||
+           FAILED(ISimpleAudioVolume_SetMute(volume,TRUE,NULL))||
+           FAILED(ISimpleAudioVolume_GetMute(volume,&mute))||!mute)return 18;
+        ISimpleAudioVolume_Release(volume);
         IAudioRenderClient *render=NULL;BYTE *data=NULL;
         if(FAILED(IAudioClient_GetService(c,&renderid,(void **)&render))||
            FAILED(IAudioRenderClient_GetBuffer(render,512,&data))||!data)return 8;
@@ -52,7 +65,8 @@ static int stream(IMMDeviceEnumerator *e,EDataFlow flow)
         IAudioCaptureClient_Release(capture);
     }
     if(FAILED(IAudioClient_Stop(c))||FAILED(IAudioClient_Reset(c)))return 16;
-    IAudioClient_Release(c);IMMDevice_Release(d);CloseHandle(event);return 0;
+    if(FAILED(IAudioSessionControl_GetState(control,&session_state))||session_state!=AudioSessionStateInactive)return 19;
+    IAudioSessionControl_Release(control);IAudioClient_Release(c);IMMDevice_Release(d);CloseHandle(event);return 0;
 }
 int import_fixture_entry(void)
 {

@@ -151,3 +151,10 @@ payload transaction. It refuses conditions, custom actions, alternate
 sequences, non-file keypaths and unsupported tables rather than claiming
 success. Product registration, uninstall, repair, registry/shortcut/service
 actions and full MSI engine remain open. Real msibuild fixture added.
+
+WASAPI process-local sessions: clients join a flow/GUID session; shared
+ISimpleAudioVolume gain and mute affect real SDL render mixing, while
+IAudioSessionControl exposes state, name, icon and grouping. No additional
+mixer-thread mutex. Session notification callbacks, global session manager,
+endpoint volume and physical exclusive access remain unsupported.
+PE test checks session and volume contracts. No claim of physical output.
