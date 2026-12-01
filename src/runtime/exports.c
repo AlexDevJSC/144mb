@@ -821,7 +821,22 @@ static const struct runtime_export oleaut32_exports[] = {
     {"VariantClear",(nt_guest_proc)nt_VariantClear,9},
     {"VariantCopy",(nt_guest_proc)nt_VariantCopy,10},
     {"SysStringByteLen",(nt_guest_proc)nt_SysStringByteLen,149},
-    {"SysAllocStringByteLen",(nt_guest_proc)nt_SysAllocStringByteLen,150}
+    {"SysAllocStringByteLen",(nt_guest_proc)nt_SysAllocStringByteLen,150},
+    WIN_EXPORT(SafeArrayCreate),
+    WIN_EXPORT(SafeArrayCreateVector),
+    WIN_EXPORT(SafeArrayDestroy),
+    WIN_EXPORT(SafeArrayCopy),
+    WIN_EXPORT(SafeArrayGetDim),
+    WIN_EXPORT(SafeArrayGetElemsize),
+    WIN_EXPORT(SafeArrayGetVartype),
+    WIN_EXPORT(SafeArrayGetLBound),
+    WIN_EXPORT(SafeArrayGetUBound),
+    WIN_EXPORT(SafeArrayLock),
+    WIN_EXPORT(SafeArrayUnlock),
+    WIN_EXPORT(SafeArrayAccessData),
+    WIN_EXPORT(SafeArrayUnaccessData),
+    WIN_EXPORT(SafeArrayGetElement),
+    WIN_EXPORT(SafeArrayPutElement)
 };
 
 static const struct runtime_export imm32_exports[] = {
