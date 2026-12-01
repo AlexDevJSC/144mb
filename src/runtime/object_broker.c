@@ -5,6 +5,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/futex.h>
+#include <sys/syscall.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -212,8 +214,10 @@ bool nt_broker_lock(const struct nt_broker_resource *resource)
     struct nt_broker_gate *gate = resource->gate;
     int result = pthread_mutex_lock(&gate->mutex);
     if (result == EOWNERDEAD) {
-        if (pthread_mutex_consistent(&gate->mutex) == 0)
+        if (pthread_mutex_consistent(&gate->mutex) == 0) {
+            nt_broker_notify(resource);
             return true;
+        }
         (void)pthread_mutex_unlock(&gate->mutex);
     }
     return result == 0;
@@ -224,5 +228,16 @@ void nt_broker_unlock(const struct nt_broker_resource *resource)
     if (resource && resource->gate) {
         struct nt_broker_gate *gate = resource->gate;
         (void)pthread_mutex_unlock(&gate->mutex);
+    }
+}
+
+/* Called under the shared gate after publishing a potentially ready object.
+ * FUTEX_WAKE is not an authority to consume an NT event or semaphore. */
+void nt_broker_notify(const struct nt_broker_resource *resource)
+{
+    if(resource && resource->gate) {
+        struct nt_broker_gate *gate=resource->gate;
+        atomic_fetch_add_explicit(&gate->generation,1,memory_order_release);
+        (void)syscall(SYS_futex,&gate->generation,FUTEX_WAKE,INT_MAX,NULL,NULL,0);
     }
 }
