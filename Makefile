@@ -1051,6 +1051,15 @@ $(BUILD_DIR)/vulkan-pe-headers/.ready: | $(BUILD_DIR)
 $(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -lkernel32 -lgcc
 
+GLSLANG_VALIDATOR ?= glslangValidator
+$(BUILD_DIR)/vulkan_compute_spv.h: tests/pe/vulkan_compute.comp | $(BUILD_DIR)
+	$(GLSLANG_VALIDATOR) -V --target-env vulkan1.0 --vn nt_compute_spv -o "$@" "$<"
+$(BUILD_DIR)/vulkan-compute-fixture.exe: tests/pe/vulkan_compute_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a $(BUILD_DIR)/vulkan_compute_spv.h | $(BUILD_DIR)/vulkan-pe-headers/.ready
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -I"$(BUILD_DIR)" -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $(filter-out %.h,$^) -lkernel32 -lgcc
+.PHONY: check-pe-vulkan-compute
+check-pe-vulkan-compute: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-compute-fixture.exe
+	SDL_VIDEODRIVER=offscreen timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-compute-fixture.exe
+
 $(BUILD_DIR)/vulkan-wsi-fixture.exe: tests/pe/vulkan_wsi_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -luser32 -lkernel32 -lgcc
 .PHONY: check-pe-vulkan-wsi
@@ -1096,7 +1105,7 @@ check-pe-graphics-import-names: $(BUILD_DIR)/graphics-import-names-test $(BUILD_
 	timeout 10s $(BUILD_DIR)/graphics-import-names-test $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/shader-fixture.exe
 
 else
-check-pe-graphics check-pe-graphics-direct check-pe-vulkan-wsi check-pe-shaders check-pe-graphics-import-names:
+check-pe-graphics check-pe-graphics-direct check-pe-vulkan-wsi check-pe-vulkan-compute check-pe-shaders check-pe-graphics-import-names:
 	@echo 'This check requires libvkd3d, libvkd3d-utils and Vulkan development files.' >&2
 	@exit 1
 endif
