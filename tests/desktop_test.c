@@ -410,6 +410,17 @@ int main(void)
         CHECK(nt_MessageBeep(0x30) && !nt_MessageBeep(123));
         puts("PASS SDL queues an asynchronous alert tone");
     }
+    /* SDL window-state event must reach the Win32 queue without destroying
+     * the drawable GDI surface. Flush preexisting size notifications. */
+    while (nt_PeekMessageW(&message, window, NT_WM_SIZE, NT_WM_SIZE, 1)) {}
+    event = (SDL_Event){.type = SDL_WINDOWEVENT};
+    event.window.windowID = native_id;
+    event.window.event = SDL_WINDOWEVENT_MINIMIZED;
+    CHECK(SDL_PushEvent(&event) == 1);
+    CHECK(nt_GetMessageA(&message, window, NT_WM_SIZE, NT_WM_SIZE) == 1 &&
+          message.wparam == 1 && message.lparam == 0);
+    CHECK(nt_runtime_window_pixel(window, 7, 8, &color) && color == BLUE);
+
     const uintptr_t menu = check_menu_navigation(window, native_id, check_menu(window, native_id));
     check_menu_lifetime();
 

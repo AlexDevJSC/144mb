@@ -91,6 +91,40 @@ class OfflineCapture(unittest.TestCase):
             restore_plain(self.dest,self.root.parent/"managed")
         self.assertFalse((self.root.parent/"managed").exists())
 
+    def test_portable_windows_attributes(self):
+        f=self.root/"data"
+        f.write_bytes(b"portable")
+        os.link(f,self.root/"alias")
+        attrs=(0x26).to_bytes(4,"little")
+        birth=(133000000000000000).to_bytes(8,"little")
+        os.setxattr(f,"user.ntnative.winattrs",attrs)
+        os.setxattr(f,"user.ntnative.birthtime",birth)
+        capture_offline(self.root,self.dest)
+        target=self.root.parent/"portable"
+        with self.assertRaises(SnapshotRefused):
+            restore_plain(self.dest,target)
+        result=restore_plain(self.dest,target,portable_nt_metadata=True)
+        self.assertTrue(result["portable_nt_metadata"])
+        self.assertFalse(result["nt_identity_restored"])
+        self.assertEqual(os.getxattr(target/"data","user.ntnative.winattrs"),attrs)
+        self.assertEqual(os.getxattr(target/"alias","user.ntnative.birthtime"),birth)
+        self.assertEqual((target/"data").stat().st_ino,(target/"alias").stat().st_ino)
+        self.assertEqual((target/"data").read_bytes(),b"portable")
+        # Even the explicit portable path cannot restore security/identity
+        # attributes or unrecognized bits.
+        self.dest.unlink()
+        os.setxattr(f,"user.ntnative.winattrs",(0x400).to_bytes(4,"little"))
+        capture_offline(self.root,self.dest)
+        with self.assertRaises(SnapshotRefused):
+            restore_plain(self.dest,self.root.parent/"invalid",portable_nt_metadata=True)
+        self.dest.unlink()
+        os.setxattr(f,"user.ntnative.winattrs",attrs)
+        os.setxattr(f,"user.ntnative.security.sd",b"identity-bearing")
+        capture_offline(self.root,self.dest)
+        with self.assertRaises(SnapshotRefused):
+            restore_plain(self.dest,self.root.parent/"managed-portable",portable_nt_metadata=True)
+        self.assertFalse((self.root.parent/"managed-portable").exists())
+
     def test_quiesce_conflict_and_recovery(self):
         with namespace_lease(self.root,False):
             with self.assertRaises(SnapshotRefused):

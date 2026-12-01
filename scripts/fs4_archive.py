@@ -184,15 +184,28 @@ def verify_archive(path):
     return {"entries":len(paths),"objects":len(objects),"bytes":total,"verified":True}
 
 
-def plain_record(rec):
-    # NTFS internal names, DOS8.3, ACLs, ADS, birthtime, leases, WAL and
-    # any identity-bearing metadata need a native remapping protocol.
+def plain_record(rec, portable_nt_metadata=False):
+    # NTFS internal names, DOS8.3, ACLs, ADS, leases, WAL and any
+    # identity-bearing metadata need a native remapping protocol.
+    # An explicit portable profile may preserve two non-identity-bearing
+    # attributes used by guest_files.c (fixed little-endian Windows data).
     need(not any(":" in p or "\\" in p or p.casefold().startswith(("dos83-",".ntdep-",".ntnative","__ntnative",".reg-",".stage-"))
                  for p in rec["path"].split("/") if p),
          "managed NT namespace cannot be restored as plain data")
     need(rec["uid"]==os.geteuid() and rec["gid"]==os.getegid() and
          rec["mode"]&0o7022==0, "identity or special mode requires native restore")
-    for name in rec["xattrs_b64"]:
+    for name,value in rec["xattrs_b64"].items():
+        if portable_nt_metadata and name=="user.ntnative.winattrs":
+            raw=base64.b64decode(value,validate=True)
+            allowed=0x26 | (1 if rec["kind"]=="directory" else 0)
+            need(len(raw)==4 and not int.from_bytes(raw,"little") & ~allowed,
+                 "invalid portable Windows attributes")
+            continue
+        if portable_nt_metadata and name=="user.ntnative.birthtime":
+            raw=base64.b64decode(value,validate=True)
+            need(len(raw)==8 and int.from_bytes(raw,"little")!=0,
+                 "invalid portable Windows creation time")
+            continue
         need(name=="security.selinux" or
              (name.startswith("user.") and not name.startswith("user.ntnative")),
              "managed ACL or security metadata requires native restore")
@@ -222,7 +235,7 @@ def publish_directory(stage,dest):
         raise OSError(err,os.strerror(err),str(dest))
 
 
-def restore_plain(archive,destination):
+def restore_plain(archive,destination,*,portable_nt_metadata=False):
     destination=Path(destination)
     need(destination.name not in ("",".",".."),"invalid destination")
     parent=destination.parent.resolve(strict=True)
@@ -238,7 +251,7 @@ def restore_plain(archive,destination):
             paths,objects,total=load_manifest(stream,members)
             folded=set()
             for path,rec in paths.items():
-                plain_record(rec)
+                plain_record(rec,portable_nt_metadata)
                 need(path.casefold() not in folded,"case-fold collision in restored NT namespace")
                 folded.add(path.casefold())
             need(paths[""]["mode"]&0o077==0 and paths[""]["mode"]&0o700==0o700,
@@ -271,7 +284,9 @@ def restore_plain(archive,destination):
         publish_directory(stage,dest)
         sync_dir(parent)
         return {"entries":len(paths),"objects":len(objects),"bytes":total,
-                "restored_plain":True,"nt_identity_restored":False,"selinux":"destination-policy"}
+                "restored_plain":not portable_nt_metadata,
+                "portable_nt_metadata":portable_nt_metadata,
+                "nt_identity_restored":False,"selinux":"destination-policy"}
     finally:
         if stage.exists():
             # Restore staging directory accessibility only; never modify a
@@ -284,7 +299,7 @@ def restore_plain(archive,destination):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("verify","restore-plain"))
+    parser.add_argument("action",choices=("verify","restore-plain","restore-portable"))
     parser.add_argument("archive",type=Path)
     parser.add_argument("--destination",type=Path)
     parser.add_argument("--offline-confirm",action="store_true")
@@ -296,7 +311,8 @@ def main():
             result=verify_archive(args.archive)
         else:
             need(args.offline_confirm and args.destination is not None,"explicit offline restore required")
-            result=restore_plain(args.archive,args.destination)
+            result=restore_plain(args.archive,args.destination,
+                                 portable_nt_metadata=args.action=="restore-portable")
         print(json.dumps(result))
         return 0
     except (OSError,ValueError,TypeError,KeyError,AttributeError,tarfile.TarError) as error:

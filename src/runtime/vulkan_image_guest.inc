@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Vulkan transfer textures: bounded 2D RGBA/BGRA8, single level/layer,
+/* Vulkan transfer textures: bounded 2D RGBA/BGRA8 UNORM/sRGB, single level/layer,
  * GPU allocation and explicit layout. No implicit layout or memory
  * aliasing, no sharing across native queues or device ownership. */
 static struct guest_image *transfer_image(struct transfer_state *s,VkImage image)
@@ -9,7 +9,12 @@ static struct guest_image *transfer_image(struct transfer_state *s,VkImage image
     return NULL;
 }
 static bool transfer_image_format(VkFormat format)
-{return format==VK_FORMAT_R8G8B8A8_UNORM || format==VK_FORMAT_B8G8R8A8_UNORM;}
+{
+    /* All four are tightly packed 4-byte color texels. Driver handles
+     * sRGB interpretation; transfer copies preserve encoded bytes. */
+    return format==VK_FORMAT_R8G8B8A8_UNORM || format==VK_FORMAT_B8G8R8A8_UNORM ||
+           format==VK_FORMAT_R8G8B8A8_SRGB || format==VK_FORMAT_B8G8R8A8_SRGB;
+}
 void NT_MS_ABI nt_vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice physical,VkFormat format,VkFormatProperties *out)
 {
     if(!out) return;

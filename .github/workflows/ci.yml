@@ -205,6 +205,13 @@ jobs:
           SDL_VIDEODRIVER: offscreen
           SDL_FRAMEBUFFER_ACCELERATION: "0"
         run: make check-pe-isolated
+      - name: M7.1 real isolated install, rollback, restore and relaunch
+        run: |
+          if bwrap --unshare-all --ro-bind / / -- /bin/true; then
+            make check-m7-app-lifecycle
+          else
+            echo "::warning::M7.1 application lifecycle BLOCKED by host isolation; not accepted"
+          fi
       - name: Undefined behavior sanitizer
         env:
           SDL_VIDEODRIVER: offscreen
