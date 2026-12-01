@@ -9,9 +9,13 @@ int main(void)
     assert(nt_host_present_mode("diagnostic-readback")==NT_PRESENT_DIAGNOSTIC);
     assert(nt_host_present_mode("")==NT_PRESENT_INVALID);
     assert(nt_host_present_mode("auto")==NT_PRESENT_INVALID);
-    assert(nt_host_render_minor("renderD128")==128 && nt_host_render_minor("renderD255")==255);
-    assert(nt_host_render_minor("renderD127")<0 && nt_host_render_minor("card0")<0);
-    assert(nt_host_render_minor("/dev/dri/renderD128")<0);
+    assert(nt_host_render_minor("renderD128")==128);
+    assert(nt_host_render_minor("renderD255")==255);
+    assert(nt_host_render_minor("renderD127")<0 && nt_host_render_minor("renderD256")<0);
+    assert(nt_host_render_minor("/dev/dri/renderD128")<0 && nt_host_render_minor("card0")<0);
+    assert(nt_host_render_minor("../renderD128")<0 && nt_host_render_minor(NULL)<0);
+    assert(nt_host_gpu_sync_valid(NULL) && nt_host_gpu_sync_valid("ntsync") && nt_host_gpu_sync_valid("nt-event"));
+    assert(!nt_host_gpu_sync_valid("") && !nt_host_gpu_sync_valid("auto"));
     assert(nt_host_render_vendor_matches("amd","0x1002\n",7));
     assert(!nt_host_render_vendor_matches("amd","0x8086\n",7));
     assert(!nt_host_render_vendor_matches("amd","0x1002\nextra",12));

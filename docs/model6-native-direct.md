@@ -37,7 +37,7 @@ No se añaden módulos de kernel sin necesidad, ABI estable, modelo de
 amenazas, aislamiento y resultados verificables. No ampliar permisos
 DRM, desactivar SELinux, ni usar acceso DRM master directo desde un PE.
 
-## Primera entrega M6-01 / M6-02
+## Primera entrega M6-01 / M6-02 (histórica)
 
 La política de presentación es inmutable desde la primera fábrica DXGI.
 En el perfil actual:
@@ -88,6 +88,90 @@ El último target verifica PE Vulkan, rechazo directo aún no implementado
 y readback explícito. No sustituir este rechazo por éxito hasta probar
 la ruta directa real desde un PE.
 
+## Segunda entrega — integración experimental M6-01..07
+
+La ruta directa ya tiene implementación PE/DXGI en `dxgi_wsi.inc`.
+No confundir con el probe host de la primera entrega. Se preserva HWND
+y su autoridad NT; se sustituye temporalmente su ventana SDL software
+por una ventana SDL Vulkan (Wayland/X11). No hay composición GDI sobre
+el swapchain 3D. Al liberar la cadena se restaura la ventana software.
+Los backbuffers lógicos son imágenes VkImage con memoria GPU local
+envueltas como ID3D12Resource con la API pública libvkd3d. Present se
+traduce a COPY_SOURCE; una operación vkCmdBlitImage entrega el buffer
+lógico a la imagen WSI adquirida, permite escalado y conversión RGBA/BGRA,
+y transiciona a PRESENT_SRC_KHR. Cero readback CPU del runtime; una
+copia GPU->GPU, no zero-copy global. FIFO, semáforos por imagen,
+fences por buffer, y espera D3D12 antes de blit. No se espera la cola
+completa cada fotograma; aún hay sincronización CPU, y no se garantiza
+rendimiento superior. Resize valida referencias; si la recreación falla,
+se invalida la cadena sin fallback. Límites de memoria, dimensiones,
+cadenas y tiempo de espera. Sin HDR, tearing, modos avanzados ni
+compatibilidad completa con D3D12. La telemetría registra frames,
+bytes GPU, bytes de píxeles CPU, esperas y tiempo de llamada Present.
+
+`make check-pe-graphics-direct` ejecuta PE con creación DXGI HWND,
+presentación múltiple y resize. `make check-pe-graphics` conserva rechazo
+offscreen, diagnóstico explícito y prueba del puente Vulkan Win64.
+Este último incorpora 23 exports adicionales de buffer/memoria,
+pool/command buffer, fill/copy, map y fence/submit con validación de
+propiedad y límites; la ejecución síncrona demuestra transferencia,
+no implementa Vulkan 1.3 completo. No se admite todavía DXVK/VKD3D-Proton.
+
+Acceso GPU opt-in por perfil, ejemplo (verificar nodo real mediante
+lspci y /dev/dri/by-path; no se supone que renderD128 sea AMD):
+
+    [nt]
+    gpu_preference = "amd"
+    gpu_render_node = "renderD128"
+    present_mode = "direct"
+    gpu_sync = "nt-event"
+
+Solo se concede el render node seleccionado, validado como dispositivo
+DRM de carácter, y su árbol sysfs de dispositivo en solo lectura.
+No card*, ni DRM master, ni quitar SELinux, ni ampliar FS4 supervisado.
+El plan indica implementación experimental pero readiness no certificada.
+`gpu_sync = "ntsync"` solicita explícitamente el UAPI de Linux para los
+eventos privados de fences gráficos, no para todos los objetos NT.
+Requiere header de distribución y /dev/ntsync autorizado; no hay
+fallback silencioso. Ver `make check-nt-kernel-event-required`. La
+prueba opcional distingue SKIP; no se cuenta como éxito del kernel real.
+Referencia: Linux v6.14, include/uapi/linux/ntsync.h, commit
+38fec10eb60d687e30c8c6b5420d86e8149f7557.
+
+### Familia upstream
+Preparación explícita de DXVK 2.4.1 (0cf05780abd7250c2cd713b7749cf32180157cf5)
+y VKD3D-Proton 2.13 (81ac2f2cc689fe6b0b729bf4eebfc3580b4b4fb9).
+Se seleccionaron versiones concretas con DXGI compartido, no se afirma
+que sean las últimas. El script `scripts/model6-provider-stage.py`
+obtiene las revisiones/submódulos, compila PE64 con Meson/MinGW,
+registra hashes/licencias y audita importaciones en staging privado.
+No instala ni ejecuta DLL, y no modifica autoridad gráfica del runtime.
+Requiere Internet, toolchain cross, Meson, Ninja y herramientas SPIR-V.
+Los binarios reales, cierre de imports transitivos, ABI Vulkan Win64
+1.3/WSI/extensiones, revisión de licencias transitivas y pruebas de
+juegos son gates pendientes; un manifest STAGED no significa ADMITTED.
+No se incluyen fuentes LGPL o zlib en archivos MIT del runtime.
+
+    make build/pe-import-audit
+    python3 scripts/model6-provider-stage.py --stage /ruta/nueva/staging
+
+### Evidencia
+CI de fe9c6c6: Linux y host D3D12 WSI (dos frames, Lavapipe/X11) correctos,
+Fedora falló en fixture DXGI diagnóstico (62). Revisión intermedia
+12b431d: etapas Linux M6 D3D12 WSI y PE ABI/readback, regresiones M5,
+FS4, Windows scheduler y supervisor completadas correctamente;
+RPM Fedora compilado, instalación y UBSan todavía en curso al consultar.
+No certificar HEAD final por evidencia de un commit anterior.
+Prueba física explícita (no ejecutada por CI):
+
+    python3 scripts/model6-qa.py --gpu amd --report /ruta/nueva/informe --render-node renderD128
+
+Elegir el nodo real, añadir --ntsync solo si autorizado. Los logs
+registran GPU, versión, tiempos, telemetría, estado y SHA256. Los tiempos
+son de proceso/fixture, no FPS comparables de juego; los modos realizan
+cargas distintas. No se ejecutan juegos automáticamente. Windows y
+Mines/Squadron/WoW Forever quedan NOT_RUN hasta prueba real.
+
 ## Plan por dependencias
 
 | ID | Entrega | Criterio |
@@ -124,7 +208,6 @@ CPU, GPU, RAM/VRAM, bytes readback por frame, copies GPU, latencia y
 errores. Comparar misma versión y mismos requisitos de calidad.
 Un fotograma 3840x2160 RGBA8 contiene 33.177.600 bytes; a 60 FPS
 una copia completa equivale a 1.99 GB/s teóricos. No afirmar FPS por ello.
-
 
 ## Modelo 6.1 — M6-04, M6-05 y M6-06
 
