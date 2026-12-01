@@ -228,7 +228,7 @@ static HRESULT NT_MS_ABI adapter_desc1(IUnknown *object, struct adapter_desc1 *d
     free(name);
     desc->base.vendor = props.vendorID;
     desc->base.device = props.deviceID;
-    desc->base.luid = nt_vulkan_adapter_luid(adapter->index);
+    desc->base.luid = nt_vulkan_adapter_luid(&adapter->factory->adapters,adapter->index);
     if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
         desc->flags = 2; /* DXGI_ADAPTER_FLAG_SOFTWARE */
     for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
@@ -272,7 +272,7 @@ bool nt_dxgi_adapter_info(IUnknown *object, struct vkd3d_instance **instance,
     struct dxgi_adapter *adapter = (void *)object;
     *instance = adapter->factory->adapters.instance;
     *physical = adapter->factory->adapters.devices[adapter->index];
-    *luid = nt_vulkan_adapter_luid(adapter->index);
+    *luid = nt_vulkan_adapter_luid(&adapter->factory->adapters,adapter->index);
     return true;
 }
 
@@ -307,9 +307,13 @@ static HRESULT NT_MS_ABI enum_adapters1(IUnknown *object, UINT index, void **out
 }
 static HRESULT NT_MS_ABI enum_by_luid(IUnknown *object, LUID luid, REFIID iid, void **out)
 {
-    const LUID first = nt_vulkan_adapter_luid(0);
-    UINT index = luid.HighPart == first.HighPart ? luid.LowPart - first.LowPart : UINT32_MAX;
-    return factory_adapter((void *)object, index, iid, out);
+    struct dxgi_factory *factory=(void*)object;
+    for(uint32_t i=0;i<factory->adapters.count;++i) {
+        const LUID candidate=nt_vulkan_adapter_luid(&factory->adapters,i);
+        if(candidate.LowPart==luid.LowPart && candidate.HighPart==luid.HighPart)
+            return factory_adapter(factory,i,iid,out);
+    }
+    return factory_adapter(factory,UINT32_MAX,iid,out);
 }
 
 static uint32_t rank_adapter(VkPhysicalDevice physical, UINT preference)
