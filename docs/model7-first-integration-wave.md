@@ -217,3 +217,19 @@ XAudio2 callbacks invitados (provenance/TLS/reentrancia del mixer),
 IXAPO general, WASAPI exclusivo real y gestión global de sesiones;
 ventanas propiedad de hilos UI secundarios; HID general y demás tipos
 de efectos de fuerza. No se reclasifican como simples pruebas físicas.
+
+## Revalidación de contratos M7.2
+
+El commit 2037c1cf347c60003dfe09cfef445d8196b0fd58 superó los tres
+workflows (ACL: 46654867527; supervisor: 46654867465; build: 46654867544),
+con los cinco jobs del build en verde. El alcance acotado de MSI
+InstallFiles, recetas D3DX, XAudio2/medidor FAudioFX, WASAPI compartido,
+foco adjunto, DirectInput buffered y Raw Input queda validado en CI.
+
+La revisión de pruebas posterior añade una conversión háptica compartida
+entre producción y test (sin duplicar la lógica), casos límite del
+formato Win64 DIEFFECT, notificación NT real, desbordamiento de la cola
+con transiciones reales de joystick virtual, formato legado de 16 bytes
+y cinco iteraciones de aceptación de audio/entrada/escritorio. No hay
+resultado de actuador físico en estas pruebas. Los contratos de software
+abiertos enumerados arriba no se consideran completados por CI.

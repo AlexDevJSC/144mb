@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _POSIX_C_SOURCE 200809L
 #include "directinput_guest.h"
+#include "directinput_haptic.h"
 #include "winbase.h"
 #include "sync.h"
 #include "windesktop.h"
@@ -456,10 +457,6 @@ static hr NT_MS_ABI dev_init(struct dev *d,uintptr_t h,uint32_t v,const void *g)
  * arbitrary HID reports or claim exclusive access outside this runtime. */
 static const struct guid constant_guid={0x13541c20,0x8e33,0x11d0,{0x9a,0xd0,0,0xa0,0xc9,0xa0,0x6e,0x35}};
 static const struct guid effect_iid={0xe7e1f7c0,0x88d2,0x11d0,{0x9a,0xd0,0,0xa0,0xc9,0xa0,0x6e,0x35}};
-struct guest_effect {uint32_t size,flags,duration,sample,gain,trigger,repeat,axes;
-    const uint32_t *axis_ids;const int32_t *direction;const void *envelope;
-    uint32_t bytes;const void *params;uint32_t delay;};
-_Static_assert(sizeof(struct guest_effect)==80,"DIEFFECT Win64");
 struct ff_effect {const nt_guest_proc *vt;unsigned refs;struct dev *dev;struct ff_effect *next;SDL_HapticEffect native;int slot;};
 static const nt_guest_proc ff_vt[13];
 static void ff_stop_device(struct dev *d)
@@ -473,26 +470,6 @@ static void ff_close_device(struct dev *d)
         e->slot=-1;e->dev=NULL;
     }
     SDL_HapticClose(d->haptic);d->haptic=NULL;d->effects=NULL;
-}
-static bool constant_parameters(const struct guest_effect *p,SDL_HapticEffect *out)
-{
-    if(!p||p->size!=sizeof(*p)||p->flags!=0x11u||!p->duration||p->gain>10000||
-       p->sample||p->trigger!=UINT32_MAX||p->repeat||p->axes<1||p->axes>2||
-       !p->axis_ids||!p->direction||p->envelope||p->bytes!=4||!p->params||p->delay>65535000u)return false;
-    int32_t magnitude;memcpy(&magnitude,p->params,4);
-    if(magnitude< -10000||magnitude>10000)return false;
-    memset(out,0,sizeof(*out));out->type=SDL_HAPTIC_CONSTANT;
-    out->constant.direction.type=SDL_HAPTIC_CARTESIAN;
-    for(unsigned i=0;i<p->axes;i++){
-        /* DIPH_BYID: absolute axis instances 0 and 1 only. */
-        if(p->axis_ids[i]!=(2u|(i<<8))||p->direction[i]< -10000||p->direction[i]>10000)return false;
-        out->constant.direction.dir[i]=p->direction[i];
-    }
-    if(!out->constant.direction.dir[0]&&!out->constant.direction.dir[1])return false;
-    out->constant.length=p->duration==UINT32_MAX?SDL_HAPTIC_INFINITY:(uint32_t)(((uint64_t)p->duration+999)/1000);
-    out->constant.delay=(uint16_t)((p->delay+999)/1000);
-    out->constant.level=(int16_t)((int64_t)magnitude*p->gain*32767/100000000);
-    return true;
 }
 static uint32_t NT_MS_ABI ff_addref(struct ff_effect *e){return ++e->refs;}
 static uint32_t NT_MS_ABI ff_release(struct ff_effect *e)

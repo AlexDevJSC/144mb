@@ -117,6 +117,13 @@ jobs:
           if-no-files-found: warn
       - name: NT144 QA scroll/menu and Raw Input regression offscreen
         run: SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 make -j2 check-desktop
+      - name: M7.2 repeat audio, input and cross-thread desktop acceptance
+        run: |
+          set -e
+          for i in 1 2 3 4 5; do
+            echo "M7.2 regression iteration $i/5"
+            SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 make -j2 check-dinput check-pe-dinput check-pe-xaudio check-pe-wasapi check-desktop
+          done
       # Bubblewrap might be forbidden on hosted Ubuntu. Run the full
       # fixture; explicitly flag namespace skips, never call them PASS.
       - name: NT144 QA child PE inside Bubblewrap if namespaces are permitted
