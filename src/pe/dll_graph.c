@@ -81,7 +81,7 @@ static bool reserved_module(const char *name)
         "ntdll.dll", "kernel32.dll", "kernelbase.dll", "user32.dll",
         "gdi32.dll", "advapi32.dll", "ole32.dll", "shell32.dll",
         "comdlg32.dll", "ws2_32.dll", "ucrtbase.dll", "msvcrt.dll",
-        "d3d12.dll", "dxgi.dll", "d3dcompiler_47.dll", "dxcompiler.dll", "sl.interposer.dll"
+        "d3d12.dll", "dxgi.dll", "d3dcompiler_47.dll", "dxcompiler.dll", "sl.interposer.dll", "vulkan-1.dll"
     };
     if (strncasecmp(name, "api-ms-win-", 11) == 0 ||
         strncasecmp(name, "ext-ms-win-", 11) == 0)
