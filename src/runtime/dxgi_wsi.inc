@@ -281,6 +281,13 @@ static HRESULT wsi_create(struct readback_chain *c,const struct chain_desc1 *d)
     w->instance=vkd3d_instance_get_vk_instance(vkd3d_instance_from_device(c->device));
     w->device=vkd3d_get_vk_device(c->device);w->physical=vkd3d_get_vk_physical_device(c->device);
     w->family=vkd3d_get_vk_queue_family_index(c->queue);
+    if(w->physical) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(w->physical,&props);
+        const char *pref=getenv("NT_HOST_GPU_PREFERENCE");
+        if(props.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU && (!pref || strcmp(pref,"cpu")))
+            return NT_DXGI_ERROR_UNSUPPORTED;
+    }
     if(!w->instance || !w->device ||
        !vkGetDeviceProcAddr(w->device,"vkCreateSwapchainKHR") ||
        !vkGetInstanceProcAddr(w->instance,"vkGetPhysicalDeviceSurfaceSupportKHR"))
