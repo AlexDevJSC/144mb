@@ -905,6 +905,8 @@ static const struct runtime_export ws2_32_exports[] = {
     {"WSASetLastError", (nt_guest_proc)nt_WSASetLastError, 112},
     {"WSAStartup", (nt_guest_proc)nt_WSAStartup, 115},
     {"WSACleanup", (nt_guest_proc)nt_WSACleanup, 116},
+    WIN_EXPORT(getaddrinfo),
+    WIN_EXPORT(freeaddrinfo),
 };
 
 static const struct runtime_export fluid_exports[] = {
