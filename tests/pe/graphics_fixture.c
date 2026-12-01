@@ -217,6 +217,19 @@ int import_fixture_entry(void)
         return 17;
     IDXGIAdapter1_Release(same_adapter);
     IDXGIFactory6_Release(independent);
+    const GUID private_id={0xa24c7211,0x1ac4,0x41b0,{1,2,3,4,5,6,7,8}};
+    const UINT marker=0x5a12ff01;
+    UINT bytes=0,actual=0;
+    if(IDXGIFactory6_SetPrivateData(factory,&private_id,sizeof(marker),&marker)!=S_OK ||
+       IDXGIFactory6_GetPrivateData(factory,&private_id,&bytes,NULL)!=S_OK || bytes!=sizeof(marker))
+        return 18;
+    bytes=1;
+    if(IDXGIFactory6_GetPrivateData(factory,&private_id,&bytes,&actual)!=DXGI_ERROR_MORE_DATA ||
+       bytes!=sizeof(marker) || actual) return 19;
+    if(IDXGIFactory6_GetPrivateData(factory,&private_id,&bytes,&actual)!=S_OK ||
+       actual!=marker || IDXGIFactory6_SetPrivateData(factory,&private_id,0,NULL)!=S_OK ||
+       IDXGIFactory6_GetPrivateData(factory,&private_id,&bytes,&actual)!=DXGI_ERROR_NOT_FOUND)
+        return 20;
     IDXGIFactory6_Release(parent);
     IDXGIFactory6_Release(factory);
     if (D3D12CreateDevice((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, NULL) != S_FALSE ||
