@@ -102,6 +102,10 @@ int32_t NT_MS_ABI nt_VariantClear(struct nt_variant *value)
     if(!value) return HRESULT_CODE(0x80070057);
     if(!variant_supported(value->type)) return HRESULT_CODE(0x80004001);
     if(value->type&0x2000) {
+        uint16_t element=0;
+        if(value->value.pointer &&
+           (nt_SafeArrayGetVartype(value->value.pointer,&element) || element!=(value->type&0xfff)))
+            return HRESULT_CODE(0x80020008);
         int32_t result=nt_SafeArrayDestroy(value->value.pointer);
         if(result) return result;
     } else if(value->type==VT_BSTR) nt_SysFreeString(value->value.bstr);
@@ -117,6 +121,10 @@ int32_t NT_MS_ABI nt_VariantCopy(struct nt_variant *destination,const struct nt_
     if(destination==source) return 0;
     struct nt_variant copy=*source;
     if(copy.type&0x2000) {
+        uint16_t element=0;
+        if(copy.value.pointer &&
+           (nt_SafeArrayGetVartype(copy.value.pointer,&element) || element!=(copy.type&0xfff)))
+            return HRESULT_CODE(0x80020008);
         struct nt_safe_array *array=NULL;
         int32_t hr=nt_SafeArrayCopy(copy.value.pointer,&array);
         if(hr) return hr;
