@@ -1597,7 +1597,7 @@ check-nt-loader-ownership: $(BUILD_DIR)/loader-ownership-test $(BUILD_DIR)/guest
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/guest_companion.dll"
 	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership"
 	cp "$(BUILD_DIR)/guest_companion.dll" "$(BUILD_DIR)/loader-ownership/unlisted.dll"
-	"$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership" "$(sha256sum "$(BUILD_DIR)/guest_companion.dll" | cut -d' ' -f1)"
+	python3 -c 'import hashlib,pathlib,subprocess,sys; sys.exit(subprocess.call([sys.argv[1],sys.argv[2],hashlib.sha256(pathlib.Path(sys.argv[3]).read_bytes()).hexdigest()]))' "$(BUILD_DIR)/loader-ownership-test" "$(BUILD_DIR)/loader-ownership" "$(BUILD_DIR)/guest_companion.dll"
 
 .PHONY: check-nt-verified-installer
 check: check-nt-verified-installer
