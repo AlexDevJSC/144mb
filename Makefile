@@ -1039,8 +1039,14 @@ $(BUILD_DIR)/graphics-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixt
 $(BUILD_DIR)/fixture-vulkan-guest.a: tests/pe/vulkan_guest.def | $(BUILD_DIR)
 	$(MINGW_DLLTOOL) -d "$<" -l "$@"
 
-$(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)
-	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem $(shell $(PKG_CONFIG) --variable=includedir vulkan)/vulkan -o "$@" $^ -lkernel32
+# Only Vulkan SDK headers, never Linux libc headers in a Win64 build.
+$(BUILD_DIR)/vulkan-pe-headers/.ready: | $(BUILD_DIR)
+	mkdir -p "$(BUILD_DIR)/vulkan-pe-headers"
+	cp -R "$(shell $(PKG_CONFIG) --variable=includedir vulkan)/vulkan" "$(BUILD_DIR)/vulkan-pe-headers/"
+	if test -d "$(shell $(PKG_CONFIG) --variable=includedir vulkan)/vk_video"; then cp -R "$(shell $(PKG_CONFIG) --variable=includedir vulkan)/vk_video" "$(BUILD_DIR)/vulkan-pe-headers/"; fi
+	touch "$@"
+$(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -lkernel32 -lgcc
 
 check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/vulkan-guest-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
