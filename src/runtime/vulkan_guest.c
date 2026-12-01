@@ -1,0 +1,206 @@
+/* SPDX-License-Identifier: MIT */
+#include "vulkan_guest.h"
+#include <stdbool.h>
+#include <pthread.h>
+#include <string.h>
+
+enum { INSTANCE_MAX=4, PHYSICAL_MAX=32, DEVICE_MAX=8, QUEUE_MAX=16 };
+struct instance_record { VkInstance handle; uint32_t count; VkPhysicalDevice physical[PHYSICAL_MAX]; };
+struct queue_record { uint32_t family,index; VkQueue handle; };
+struct device_record { VkDevice handle; VkInstance parent; uint32_t count; struct queue_record queues[QUEUE_MAX]; };
+static struct instance_record instances[INSTANCE_MAX];
+static struct device_record devices[DEVICE_MAX];
+static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+
+static struct instance_record *instance_find(VkInstance h) {
+    if(h) for(unsigned i=0;i<INSTANCE_MAX;i++) if(instances[i].handle==h) return &instances[i];
+    return NULL;
+}
+static struct instance_record *physical_find(VkPhysicalDevice h) {
+    struct instance_record *found=NULL;
+    if(h) for(unsigned i=0;i<INSTANCE_MAX;i++) for(unsigned j=0;j<instances[i].count;j++)
+        if(instances[i].handle && instances[i].physical[j]==h) {
+            if(found && found!=&instances[i]) return NULL;
+            found=&instances[i];
+        }
+    return found;
+}
+static struct device_record *device_find(VkDevice h) {
+    if(h) for(unsigned i=0;i<DEVICE_MAX;i++) if(devices[i].handle==h) return &devices[i];
+    return NULL;
+}
+VkResult NT_MS_ABI nt_vkEnumerateInstanceVersion(uint32_t *version) {
+    if(!version) return VK_ERROR_INITIALIZATION_FAILED;
+    *version=VK_API_VERSION_1_0; return VK_SUCCESS;
+}
+VkResult NT_MS_ABI nt_vkEnumerateInstanceExtensionProperties(const char *layer,uint32_t *count,VkExtensionProperties *props) {
+    (void)props; if(!count) return VK_ERROR_INITIALIZATION_FAILED;
+    *count=0; return layer?VK_ERROR_LAYER_NOT_PRESENT:VK_SUCCESS;
+}
+VkResult NT_MS_ABI nt_vkEnumerateInstanceLayerProperties(uint32_t *count,VkLayerProperties *props) {
+    (void)props; if(!count) return VK_ERROR_INITIALIZATION_FAILED;
+    *count=0; return VK_SUCCESS;
+}
+VkResult NT_MS_ABI nt_vkCreateInstance(const VkInstanceCreateInfo *info,const VkAllocationCallbacks *allocator,VkInstance *out) {
+    if(!out) return VK_ERROR_INITIALIZATION_FAILED;
+    *out=VK_NULL_HANDLE;
+    if(!info || allocator || info->sType!=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO || info->pNext || info->flags)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    if(info->enabledLayerCount) return VK_ERROR_LAYER_NOT_PRESENT;
+    if(info->enabledExtensionCount) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    if(info->pApplicationInfo && (info->pApplicationInfo->sType!=VK_STRUCTURE_TYPE_APPLICATION_INFO ||
+       info->pApplicationInfo->pNext || info->pApplicationInfo->apiVersion>VK_API_VERSION_1_0))
+        return VK_ERROR_INCOMPATIBLE_DRIVER;
+    pthread_mutex_lock(&lock);
+    struct instance_record *slot=NULL;
+    for(unsigned i=0;i<INSTANCE_MAX;i++) if(!instances[i].handle) { slot=&instances[i]; break; }
+    VkResult result=VK_ERROR_TOO_MANY_OBJECTS;
+    if(slot) {
+        result=vkCreateInstance(info,NULL,&slot->handle);
+        if(result==VK_SUCCESS) {
+            result=vkEnumeratePhysicalDevices(slot->handle,&slot->count,NULL);
+            if(result==VK_SUCCESS && slot->count<=PHYSICAL_MAX)
+                result=vkEnumeratePhysicalDevices(slot->handle,&slot->count,slot->physical);
+            else if(result==VK_SUCCESS) result=VK_ERROR_TOO_MANY_OBJECTS;
+            if(result!=VK_SUCCESS) { vkDestroyInstance(slot->handle,NULL); memset(slot,0,sizeof(*slot)); }
+            else *out=slot->handle;
+        } else memset(slot,0,sizeof(*slot));
+    }
+    pthread_mutex_unlock(&lock); return result;
+}
+void NT_MS_ABI nt_vkDestroyInstance(VkInstance instance,const VkAllocationCallbacks *allocator) {
+    if(allocator) return;
+    pthread_mutex_lock(&lock); struct instance_record *slot=instance_find(instance);
+    if(slot) {
+        for(unsigned i=0;i<DEVICE_MAX;i++) if(devices[i].handle && devices[i].parent==instance) {
+            pthread_mutex_unlock(&lock); return;
+        }
+        vkDestroyInstance(instance,NULL); memset(slot,0,sizeof(*slot));
+    }
+    pthread_mutex_unlock(&lock);
+}
+VkResult NT_MS_ABI nt_vkEnumeratePhysicalDevices(VkInstance instance,uint32_t *count,VkPhysicalDevice *out) {
+    if(!count) return VK_ERROR_INITIALIZATION_FAILED;
+    pthread_mutex_lock(&lock); struct instance_record *slot=instance_find(instance);
+    VkResult result=VK_ERROR_INITIALIZATION_FAILED;
+    if(slot) {
+        uint32_t n=out && *count<slot->count?*count:slot->count;
+        if(out) memcpy(out,slot->physical,n*sizeof(*out));
+        *count=n; result=n<slot->count?VK_INCOMPLETE:VK_SUCCESS;
+    } else *count=0;
+    pthread_mutex_unlock(&lock); return result;
+}
+#define PHYSICAL_QUERY(name,type) \
+void NT_MS_ABI nt_##name(VkPhysicalDevice physical,type *out) { \
+    if(!out) return; \
+    pthread_mutex_lock(&lock); \
+    if(physical_find(physical)) name(physical,out); else memset(out,0,sizeof(*out)); \
+    pthread_mutex_unlock(&lock); \
+}
+PHYSICAL_QUERY(vkGetPhysicalDeviceProperties,VkPhysicalDeviceProperties)
+PHYSICAL_QUERY(vkGetPhysicalDeviceFeatures,VkPhysicalDeviceFeatures)
+PHYSICAL_QUERY(vkGetPhysicalDeviceMemoryProperties,VkPhysicalDeviceMemoryProperties)
+#undef PHYSICAL_QUERY
+void NT_MS_ABI nt_vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice physical,uint32_t *count,VkQueueFamilyProperties *out) {
+    if(!count) return;
+    pthread_mutex_lock(&lock);
+    if(physical_find(physical)) vkGetPhysicalDeviceQueueFamilyProperties(physical,count,out); else *count=0;
+    pthread_mutex_unlock(&lock);
+}
+VkResult NT_MS_ABI nt_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical,const char *layer,uint32_t *count,VkExtensionProperties *props) {
+    (void)props; if(!count) return VK_ERROR_INITIALIZATION_FAILED;
+    pthread_mutex_lock(&lock); bool valid=physical_find(physical)!=NULL; pthread_mutex_unlock(&lock);
+    *count=0; return !valid?VK_ERROR_INITIALIZATION_FAILED:layer?VK_ERROR_LAYER_NOT_PRESENT:VK_SUCCESS;
+}
+VkResult NT_MS_ABI nt_vkCreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo *info,const VkAllocationCallbacks *allocator,VkDevice *out) {
+    if(!out) return VK_ERROR_INITIALIZATION_FAILED;
+    *out=VK_NULL_HANDLE;
+    if(!info || allocator || info->sType!=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO || info->pNext || info->flags ||
+       !info->queueCreateInfoCount || info->queueCreateInfoCount>QUEUE_MAX || !info->pQueueCreateInfos)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    if(info->enabledLayerCount) return VK_ERROR_LAYER_NOT_PRESENT;
+    if(info->enabledExtensionCount) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    pthread_mutex_lock(&lock);
+    struct instance_record *parent=physical_find(physical);
+    struct device_record *slot=NULL;
+    VkResult result=VK_ERROR_INITIALIZATION_FAILED;
+    if(!parent) goto done;
+    uint32_t families=0,total=0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical,&families,NULL);
+    if(!families || families>256) goto done;
+    VkQueueFamilyProperties properties[256];
+    vkGetPhysicalDeviceQueueFamilyProperties(physical,&families,properties);
+    for(uint32_t i=0;i<info->queueCreateInfoCount;i++) {
+        const VkDeviceQueueCreateInfo *q=&info->pQueueCreateInfos[i];
+        if(q->sType!=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO || q->pNext || q->flags ||
+           q->queueFamilyIndex>=families || !q->queueCount || q->queueCount>QUEUE_MAX-total ||
+           q->queueCount>properties[q->queueFamilyIndex].queueCount || !q->pQueuePriorities) goto done;
+        for(uint32_t j=0;j<i;j++) if(info->pQueueCreateInfos[j].queueFamilyIndex==q->queueFamilyIndex) goto done;
+        for(uint32_t j=0;j<q->queueCount;j++) if(!(q->pQueuePriorities[j]>=0 && q->pQueuePriorities[j]<=1)) goto done;
+        total+=q->queueCount;
+    }
+    for(unsigned i=0;i<DEVICE_MAX;i++) if(!devices[i].handle) { slot=&devices[i]; break; }
+    if(!slot) { result=VK_ERROR_TOO_MANY_OBJECTS; goto done; }
+    result=vkCreateDevice(physical,info,NULL,&slot->handle);
+    if(result!=VK_SUCCESS) { memset(slot,0,sizeof(*slot)); goto done; }
+    slot->parent=parent->handle;
+    for(uint32_t i=0;i<info->queueCreateInfoCount;i++) {
+        const VkDeviceQueueCreateInfo *q=&info->pQueueCreateInfos[i];
+        for(uint32_t j=0;j<q->queueCount;j++) {
+            struct queue_record *entry=&slot->queues[slot->count++];
+            entry->family=q->queueFamilyIndex; entry->index=j;
+            vkGetDeviceQueue(slot->handle,entry->family,j,&entry->handle);
+            if(!entry->handle) {
+                vkDestroyDevice(slot->handle,NULL); memset(slot,0,sizeof(*slot));
+                result=VK_ERROR_INITIALIZATION_FAILED; goto done;
+            }
+        }
+    }
+    *out=slot->handle;
+done:
+    pthread_mutex_unlock(&lock); return result;
+}
+void NT_MS_ABI nt_vkDestroyDevice(VkDevice device,const VkAllocationCallbacks *allocator) {
+    if(allocator) return;
+    pthread_mutex_lock(&lock); struct device_record *slot=device_find(device);
+    if(slot) { vkDeviceWaitIdle(device); vkDestroyDevice(device,NULL); memset(slot,0,sizeof(*slot)); }
+    pthread_mutex_unlock(&lock);
+}
+void NT_MS_ABI nt_vkGetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue *out) {
+    if(!out) return;
+    *out=VK_NULL_HANDLE;
+    pthread_mutex_lock(&lock); struct device_record *slot=device_find(device);
+    if(slot) for(unsigned i=0;i<slot->count;i++) if(slot->queues[i].family==family && slot->queues[i].index==index) {
+        *out=slot->queues[i].handle; break;
+    }
+    pthread_mutex_unlock(&lock);
+}
+VkResult NT_MS_ABI nt_vkQueueWaitIdle(VkQueue queue) {
+    pthread_mutex_lock(&lock); VkResult result=VK_ERROR_INITIALIZATION_FAILED;
+    if(queue) for(unsigned i=0;i<DEVICE_MAX;i++) for(unsigned j=0;j<devices[i].count;j++)
+        if(devices[i].queues[j].handle==queue) { result=vkQueueWaitIdle(queue); goto done; }
+done:
+    pthread_mutex_unlock(&lock); return result;
+}
+VkResult NT_MS_ABI nt_vkDeviceWaitIdle(VkDevice device) {
+    pthread_mutex_lock(&lock); VkResult result=device_find(device)?vkDeviceWaitIdle(device):VK_ERROR_INITIALIZATION_FAILED;
+    pthread_mutex_unlock(&lock); return result;
+}
+static const char *const global_names[]={"vkGetInstanceProcAddr","vkCreateInstance","vkEnumerateInstanceVersion","vkEnumerateInstanceExtensionProperties","vkEnumerateInstanceLayerProperties",NULL};
+static const char *const instance_names[]={"vkDestroyInstance","vkEnumeratePhysicalDevices","vkGetPhysicalDeviceProperties","vkGetPhysicalDeviceFeatures","vkGetPhysicalDeviceMemoryProperties","vkGetPhysicalDeviceQueueFamilyProperties","vkEnumerateDeviceExtensionProperties","vkCreateDevice",NULL};
+static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle",NULL};
+static bool named(const char *name,const char *const *list) {
+    if(!name) return false;
+    for(;*list;list++) if(!strcmp(name,*list)) return true;
+    return false;
+}
+nt_guest_proc NT_MS_ABI nt_vkGetInstanceProcAddr(VkInstance instance,const char *name) {
+    pthread_mutex_lock(&lock); bool valid=instance_find(instance)!=NULL; pthread_mutex_unlock(&lock);
+    if((!instance && named(name,global_names)) || (valid && (named(name,global_names)||named(name,instance_names)||named(name,device_names))))
+        return nt_runtime_resolve("vulkan-1.dll",name);
+    return NULL;
+}
+nt_guest_proc NT_MS_ABI nt_vkGetDeviceProcAddr(VkDevice device,const char *name) {
+    pthread_mutex_lock(&lock); bool valid=device_find(device)!=NULL; pthread_mutex_unlock(&lock);
+    return valid && named(name,device_names)?nt_runtime_resolve("vulkan-1.dll",name):NULL;
+}
