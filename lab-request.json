@@ -1,6 +1,6 @@
 {
-  "id": "lab-flag-smoke-20261201-01",
-  "branch": "main",
-  "sha": "8156a475a17152846837ac155ce188ff06ffb643",
-  "profile": "quick"
+  "id": "fs4-acl-01-diag-afed86929c6e",
+  "branch": "feature/nt-autodev-fs4-acl-01",
+  "sha": "afed86929c6e5a38549d0160de35c77481d5caca",
+  "profile": "full"
 }
