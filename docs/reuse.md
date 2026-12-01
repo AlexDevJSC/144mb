@@ -1,6 +1,6 @@
 # Inventario y reutilización
 
-El [Modelo 5](provider-architecture.md) gobierna nuevas admisiones. La palabra «backend provisional» de planes históricos no autoriza ejecutar Wine externo como fallback general. Adaptar partes de Wine a sus dominios NT, preservar licencia y pruebas, sin paquete NT-Wine. La lista de proyectos no representa una secuencia de integración.
+El [Modelo 6](model6-native-direct.md) gobierna la ruta directa gráfica y conserva el [contrato del Modelo 5](provider-architecture.md) para nuevas admisiones. La palabra «backend provisional» de planes históricos no autoriza ejecutar Wine externo como fallback general. Adaptar partes de Wine a sus dominios NT, preservar licencia y pruebas, sin paquete NT-Wine. La lista de proyectos no representa una secuencia de integración.
 
 Las decisiones se aplican por módulo. El árbol inicial utiliza glibc y
 la ABI de Linux, con GCC, Make y GNU binutils para la compilación. Los
@@ -153,3 +153,9 @@ SDL. No se ha admitido DXVK ni VKD3D-Proton como propietario de DLL
 en esta revisión.
 [Vulkan Loader](https://github.com/KhronosGroup/Vulkan-Loader) ·
 [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers).
+
+M6 usa la API pública libvkd3d >= 1.2 de recursos sobre imágenes Vulkan
+para probar render D3D12 hacia WSI sin leer los píxeles a CPU. El código
+propio es MIT; no se ha copiado la implementación de vkd3d ni Wine.
+[Referencia pública vkd3d.h](https://github.com/ValveSoftware/vkd3d/blob/proton_7.0/include/vkd3d.h) · [Vulkan WSI](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateSwapchainKHR.html).
+No equivale a integrar VKD3D-Proton o DXVK.
