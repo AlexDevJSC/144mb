@@ -19,9 +19,37 @@ import sys
 MAX_INSTALLER=512*1024*1024
 
 
+def sidecar_specs(items,exe):
+    if len(items)>16: raise ValueError('at most 16 installer sidecars')
+    result={}; seen={exe.name.lower()}
+    for item in items:
+        name,sep,digest=item.partition('=')
+        if not sep or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,123}',name,re.ASCII) or '..' in name or name.endswith('.') or name.lower() in seen or not re.fullmatch(r'[0-9a-f]{64}',digest):
+            raise ValueError('invalid or duplicate installer sidecar')
+        seen.add(name.lower()); result[name]=digest
+    return result
+
+
+def stage_sidecar(source,target,digest,budget):
+    with os.fdopen(os.open(source,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC),'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size>budget: raise ValueError('sidecar exceeds size budget or is not regular')
+        actual=hashlib.sha256(); total=0
+        with target.open('xb') as dest:
+            while chunk:=stream.read(1024*1024):
+                total+=len(chunk)
+                if total>budget: raise ValueError('sidecar size budget exceeded')
+                actual.update(chunk); dest.write(chunk)
+            dest.flush(); os.fsync(dest.fileno())
+        if total!=info.st_size or actual.hexdigest()!=digest: raise ValueError('sidecar SHA256 or length mismatch')
+    target.chmod(0o400)
+    return total
+
+
 @contextmanager
-def verified_installer(path,digest):
-    """Stage a private, content-verified AMD64 EXE. No shell, no DLL or MSI."""
+def verified_installer(path,digest,sidecars=()):
+    """Stage a private, content-verified AMD64 EXE and explicitly pinned sidecars."""
+    specs=sidecar_specs(sidecars,path)
     if not re.fullmatch(r'[0-9a-f]{64}',digest): raise ValueError('expected lowercase SHA256')
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.exe',path.name,re.ASCII|re.IGNORECASE) or '..' in path.name:
         raise ValueError('installer basename must be a simple .exe')
@@ -50,6 +78,9 @@ def verified_installer(path,digest):
             if (coff[:4]!=b'PE\0\0' or machine!=0x8664 or not 0<sections<=96 or opt<112 or
                 off+24+opt+40*sections>total or not flags&2 or flags&0x2000 or struct.unpack_from('<H',coff,24)[0]!=0x20b):
                 raise ValueError('expected AMD64 PE32+ executable (not DLL)')
+        budget=MAX_INSTALLER-total
+        for name,digest in specs.items():
+            budget-=stage_sidecar(path.parent/name,Path(tmp)/name,digest,budget)
         yield target
 
 
@@ -70,7 +101,7 @@ def installer_command(tool,cfg,target,arguments):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); a=p.parse_args()
     try:
         helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
@@ -81,15 +112,16 @@ def main():
             if not a.offline_confirm or not a.file or not a.sha256 or a.online or a.replace_registry:
                 raise ValueError('install-exe requires --file, --sha256, --offline-confirm; no online or registry replacement')
             installer_policy(cfg)
+            sidecar_specs(a.sidecar,a.file)
             with env['idle_guard'](cfg['app_id']):
                 # Explicitly provision dependencies first if declared. Never
                 # execute network-acquired scripts or use Wine as a fallback.
-                launch['dependency_gate'](cfg,False); launch['registry_gate'](cfg,False)
-                with verified_installer(a.file,a.sha256) as target:
+                with verified_installer(a.file,a.sha256,a.sidecar) as target:
+                    launch['dependency_gate'](cfg,False); launch['registry_gate'](cfg,False)
                     cmd=installer_command(tool('ntnative-open'),cfg,target,a.argument)
                     proc=subprocess.run(cmd,timeout=3600)
                     return proc.returncode if proc.returncode>=0 else 128-proc.returncode
-        if a.file or a.sha256 or a.argument: raise ValueError('installer options require install-exe')
+        if a.file or a.sha256 or a.argument or a.sidecar: raise ValueError('installer options require install-exe')
         if 'dependencies' not in cfg and 'registry_rules' not in cfg: raise ValueError('profile declares no provisioning steps')
         if a.action=='plan' and (a.online or a.replace_registry): raise ValueError('plan is read-only and offline')
         if a.action=='apply' and not a.offline_confirm: raise ValueError('apply requires --offline-confirm')
