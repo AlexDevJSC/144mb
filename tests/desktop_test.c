@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "windesktop.h"
 #include "raw_input.h"
 #include "menu_view.h"
@@ -9,6 +12,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <unistd.h>
 
 #define CHECK(test) do { \
     if (!(test)) { \
@@ -286,11 +290,11 @@ static void *focus_worker(void *arg)
     CHECK(nt_GetWindowThreadProcessId(c->window,NULL)==c->owner);
     struct nt_gui_thread_info info={.size=sizeof(info)};
     CHECK(nt_GetGUIThreadInfo(c->owner,&info)&&info.focus==c->window);
-    CHECK(nt_AttachThreadInput(nt_GetCurrentThreadId(),c->owner,1));
+    CHECK(nt_AttachThreadInput((uint32_t)gettid(),c->owner,1));
     CHECK(nt_GetFocus()==c->window);
     CHECK(nt_SetFocus(0)==c->window);
     CHECK(nt_GetFocus()==0);
-    CHECK(nt_AttachThreadInput(nt_GetCurrentThreadId(),c->owner,0));
+    CHECK(nt_AttachThreadInput((uint32_t)gettid(),c->owner,0));
     atomic_store(&c->done,true);return NULL;
 }
 
@@ -477,7 +481,7 @@ int main(void)
     CHECK(SDL_PushEvent(&event)==1);
     CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
     CHECK(nt_runtime_resolve("user32.dll","SetFocus")!=NULL);
-    struct focus_case focus={.window=window,.owner=nt_GetCurrentThreadId()};
+    struct focus_case focus={.window=window,.owner=(uint32_t)gettid()};
     pthread_t worker;CHECK(pthread_create(&worker,NULL,focus_worker,&focus)==0);
     for(unsigned i=0;i<300&&!atomic_load(&focus.done);i++){
         struct nt_message unused;(void)nt_PeekMessageW(&unused,window,0,0,0);SDL_Delay(10);

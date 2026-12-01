@@ -36,6 +36,14 @@ int main(void)
     struct guid id={0};
     assert(enumerate(root,4,pick,&id,1)==0);
     assert(create(root,&id,(void **)&dev,NULL)==0);
+    typedef int32_t (NT_MS_ABI *caps_fn)(struct iface *,void *);
+    typedef int32_t (NT_MS_ABI *effect_fn)(struct iface *,const void *,const void *,void **,void *);
+    BIND(dev,3,caps_fn,get_caps);BIND(dev,18,effect_fn,create_effect);
+    uint32_t caps[11]={44};
+    assert(get_caps(dev,caps)==0 && !(caps[1]&0x100u));
+    const struct guid constant={0x13541c20,0x8e33,0x11d0,{0x9a,0xd0,0,0xa0,0xc9,0xa0,0x6e,0x35}};
+    void *effect=(void *)(uintptr_t)1;
+    assert(create_effect(dev,&constant,NULL,&effect,NULL)==(int32_t)0x80004001 && !effect);
     BIND(dev,11,format_fn,set_format);BIND(dev,13,coop_fn,coop);
     BIND(dev,7,one_fn,acquire);BIND(dev,9,state_fn,get_state);
     BIND(dev,8,one_fn,unacquire);BIND(dev,2,release_fn,release_dev);

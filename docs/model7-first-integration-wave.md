@@ -201,3 +201,19 @@ an OS-wide device lock), and all effects stop on loss of acquisition.
 No effect is advertised for a non-haptic device. This is a bounded
 constant-force path, not all DirectInput effect types; physical haptic
 hardware validation and additional automated tests remain necessary.
+
+## Estado de validación de la revisión ampliada
+La base b643a02 superó los tres workflows. En 28bcac6 el job Linux
+superó X3DAudio, XInput, WinMM, XAudio2 con medidor nativo, WASAPI
+con sesiones y DirectInput con buffer. La compilación de desktop-test
+falló por una declaración ausente de GetCurrentThreadId en el fixture;
+se usa gettid host para la prueba pthread. El nuevo HEAD requiere CI.
+La prueba de dispositivo virtual comprueba que no se anuncie Force
+Feedback sin hardware y que CreateEffect falle explícitamente. No es
+una validación de fuerza física.
+
+Bloqueos de software aún abiertos: MSI completo y verbos no DLL;
+XAudio2 callbacks invitados (provenance/TLS/reentrancia del mixer),
+IXAPO general, WASAPI exclusivo real y gestión global de sesiones;
+ventanas propiedad de hilos UI secundarios; HID general y demás tipos
+de efectos de fuerza. No se reclasifican como simples pruebas físicas.
