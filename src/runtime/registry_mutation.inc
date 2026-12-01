@@ -40,7 +40,7 @@ static bool registry_leaf(const uint16_t *name, char leaf[512])
 static const char *registry_suffix(uint32_t type)
 {
     switch(type) { case REG_SZ:return ".sz"; case REG_DWORD:return ".dword";
-    case REG_BINARY:return ".bin"; default:return NULL; }
+    case REG_BINARY:return ".bin"; case REG_QWORD:return ".qword"; case REG_EXPAND_SZ:return ".expand"; default:return NULL; }
 }
 
 static bool registry_value_path(const char *key, const char *leaf, uint32_t type,
@@ -67,7 +67,7 @@ static int32_t registry_guard(const char *key,int operation,int *fd)
 
 static int32_t registry_find_type(const char *key,const char *leaf,uint32_t *kind)
 {
-    static const uint32_t types[]={REG_SZ,REG_DWORD,REG_BINARY};
+    static const uint32_t types[]={REG_SZ,REG_DWORD,REG_BINARY,REG_QWORD,REG_EXPAND_SZ};
     *kind=0;
     for(size_t i=0;i<sizeof(types)/sizeof(types[0]);++i) {
         uint16_t wide[PATH_MAX];
@@ -152,7 +152,7 @@ int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32
         int n=snprintf((char*)encoded,MAX_VALUE+1,"%u",(unsigned)v);
         if(n<0) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
         length=(uint32_t)n;
-    } else if(type==REG_SZ) {
+    } else if(type==REG_SZ || type==REG_EXPAND_SZ) {
         /* Legacy hive stores UTF-8 text with no embedded NUL. Require a
          * canonical terminated UTF-16 string rather than lose bytes. */
         if(size<2 || size%2) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
@@ -167,7 +167,8 @@ int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32
         free(w);
         if(!n) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
         length=(uint32_t)n-1;
-    } else if(size) memcpy(encoded,data,size);
+    } else if(type==REG_QWORD && size!=8) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
+    else if(size) memcpy(encoded,data,size);
     uint16_t target[PATH_MAX],temp[PATH_MAX]; char tmp[PATH_MAX];
     pthread_mutex_lock(&registry_mutation_lock);
     uint32_t old=0; int guard=-1;
@@ -241,7 +242,7 @@ static int32_t registry_enum(uintptr_t handle,uint32_t index,bool keys_only,
         if(!nt_WideCharToMultiByte(65001,0x80,entry.name,-1,leaf,sizeof(leaf),NULL,NULL)) continue;
         if(!keys_only) {
             char *dot=strrchr(leaf,'.');
-            if(!dot || (strcasecmp(dot,".sz") && strcasecmp(dot,".dword") && strcasecmp(dot,".bin"))) continue;
+            if(!dot || (strcasecmp(dot,".sz") && strcasecmp(dot,".dword") && strcasecmp(dot,".bin") && strcasecmp(dot,".qword") && strcasecmp(dot,".expand"))) continue;
             *dot=0;
         }
         if((keys_only || *leaf) && !registry_component(leaf,strlen(leaf))) continue;
