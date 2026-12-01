@@ -8,7 +8,7 @@ inicial es x86-64 con gráficos AMD mediante amdgpu y Mesa RADV.
 
 ## Modelo 6 — NT Native Direct
 
-Decisión vigente: [NT Native Direct](docs/model6-native-direct.md), evolución del Modelo 5. NT-Graphics unificado, GPU residente, WSI directo sin readback CPU como ruta normal. Integración selectiva con Linux kernel; sin Wine/Proton externo. La primera prueba host D3D12/WSI se ejecuta con `make check-graphics-direct` (sesión gráfica). DXGI directo desde PE aún pendiente; `present_mode = "diagnostic-readback"` habilita expresamente la ruta experimental anterior. El plan indica `direct_dxgi_ready=false`.
+Decisión vigente: [NT Native Direct](docs/model6-native-direct.md), evolución del Modelo 5. NT-Graphics unificado, GPU residente, WSI directo sin readback CPU como ruta normal. Integración selectiva con Linux kernel; sin Wine/Proton externo. La primera prueba host D3D12/WSI se ejecuta con `make check-graphics-direct` (sesión gráfica). DXGI directo desde PE experimental (`make check-pe-graphics-direct`); `present_mode = "diagnostic-readback"` habilita expresamente la ruta experimental anterior. El plan indica `direct_dxgi_ready=false` (sin certificación física). M6.1 añade caché WSI, envíos Vulkan asíncronos, negociación de superficies Win32 y notificaciones kernel del broker. Ver documentación M6 para los límites y pruebas.
 
 ### Base conservada del Modelo 5
 
@@ -79,7 +79,7 @@ y confiable; un hash calculado de código desconocido no autentica el origen.
 
 `nt-vulkan-probe` comprueba el cargador y los dispositivos Vulkan.
 El perfil D3D12 crea dispositivos, colas y recursos a través de vkd3d y
-Vulkan. El perfil DXGI enumera adaptadores Vulkan. La ruta experimental de readback de M5 es únicamente diagnóstico explícito; presentación DXGI/WSI desde PE pendiente. El probe M6 comprueba D3D12 sobre imágenes WSI sin copia al CPU (host, no PE).
+Vulkan. El perfil DXGI enumera adaptadores Vulkan. La ruta experimental de readback de M5 es únicamente diagnóstico explícito; presentación DXGI/WSI desde PE experimental mediante copia GPU->GPU. El probe M6 comprueba D3D12 sobre imágenes WSI sin copia al CPU (host, no PE).
 
 ## Compilar y probar
 
