@@ -25,12 +25,12 @@ static inline void nt_kernel_event_close(struct nt_kernel_event *e)
     if(e->device>=0) close(e->device);
     *e=(struct nt_kernel_event){-1,-1};
 }
-static inline bool nt_kernel_event_open(struct nt_kernel_event *e)
+static inline bool nt_kernel_event_open_peer(struct nt_kernel_event *e,const struct nt_kernel_event *peer)
 {
     *e=(struct nt_kernel_event){-1,-1};
 #ifdef NT_KERNEL_EVENT_AVAILABLE
     struct stat st;
-    e->device=open("/dev/ntsync",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    e->device=peer?fcntl(peer->device,F_DUPFD_CLOEXEC,3):open("/dev/ntsync",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     if(e->device<0) return false;
     if(fstat(e->device,&st) || !S_ISCHR(st.st_mode) || st.st_uid!=0) {
         nt_kernel_event_close(e);errno=EACCES;return false;
@@ -45,9 +45,11 @@ static inline bool nt_kernel_event_open(struct nt_kernel_event *e)
     }
     return true;
 #else
-    errno=ENOSYS;return false;
+    (void)peer;errno=ENOSYS;return false;
 #endif
 }
+static inline bool nt_kernel_event_open(struct nt_kernel_event *e)
+{return nt_kernel_event_open_peer(e,NULL);}
 static inline bool nt_kernel_event_signal(const struct nt_kernel_event *e)
 {
 #ifdef NT_KERNEL_EVENT_AVAILABLE
@@ -57,20 +59,38 @@ static inline bool nt_kernel_event_signal(const struct nt_kernel_event *e)
     (void)e;errno=ENOSYS;return false;
 #endif
 }
-static inline bool nt_kernel_event_wait(const struct nt_kernel_event *e,uint32_t milliseconds)
+/* All members must originate in the same NTSYNC open-file namespace.
+ * The kernel validates the association and atomically consumes WaitAll. */
+static inline bool nt_kernel_event_wait_many(const struct nt_kernel_event *const *events,
+    uint32_t count,bool all,uint32_t milliseconds,uint32_t *index)
 {
 #ifdef NT_KERNEL_EVENT_AVAILABLE
+    if(!events || !count || count>NTSYNC_MAX_WAIT_COUNT) {errno=EINVAL;return false;}
+    uint32_t fds[NTSYNC_MAX_WAIT_COUNT];
+    for(uint32_t i=0;i<count;i++) {
+        if(!events[i] || events[i]->device<0 || events[i]->event<0) {errno=EINVAL;return false;}
+        fds[i]=(uint32_t)events[i]->event;
+        for(uint32_t j=0;j<i;j++) if(fds[j]==fds[i]) {errno=EINVAL;return false;}
+    }
     struct timespec now;
     if(clock_gettime(CLOCK_MONOTONIC,&now)) return false;
     uint64_t timeout=(uint64_t)now.tv_sec*UINT64_C(1000000000)+(uint64_t)now.tv_nsec+
         (uint64_t)milliseconds*UINT64_C(1000000);
-    uint32_t fd=(uint32_t)e->event;
-    struct ntsync_wait_args args={.timeout=timeout,.objs=(uintptr_t)&fd,.count=1,.owner=1};
+    struct ntsync_wait_args args={.timeout=timeout,.objs=(uintptr_t)fds,.count=count,.owner=1};
     int r;
-    do r=ioctl(e->device,NTSYNC_IOC_WAIT_ANY,&args); while(r<0 && errno==EINTR);
-    return r==0 && args.index==0;
+    do r=ioctl(events[0]->device,all?NTSYNC_IOC_WAIT_ALL:NTSYNC_IOC_WAIT_ANY,&args);
+    while(r<0 && errno==EINTR);
+    if(r) return false;
+    if(args.index>=count || (all && args.index!=0)) {errno=EIO;return false;}
+    if(index) *index=args.index;
+    return true;
 #else
-    (void)e;(void)milliseconds;errno=ENOSYS;return false;
+    (void)events;(void)count;(void)all;(void)milliseconds;(void)index;errno=ENOSYS;return false;
 #endif
+}
+static inline bool nt_kernel_event_wait(const struct nt_kernel_event *e,uint32_t milliseconds)
+{
+    const struct nt_kernel_event *events[]={e};
+    return nt_kernel_event_wait_many(events,1,false,milliseconds,NULL);
 }
 #endif
