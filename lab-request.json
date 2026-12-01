@@ -1,6 +1,6 @@
 {
-  "id": "initial-fedora-m73",
+  "id": "lab-flag-smoke-20261201-01",
   "branch": "main",
-  "sha": "349903b5c8d7bacb0c4350b28c06fbe410b5b49f",
-  "profile": "registry-network"
+  "sha": "8156a475a17152846837ac155ce188ff06ffb643",
+  "profile": "quick"
 }
