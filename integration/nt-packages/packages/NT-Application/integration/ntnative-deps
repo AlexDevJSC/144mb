@@ -248,7 +248,7 @@ def publish(fd, name, data):
     os.fsync(fd)
 
 
-def cab_member(data, name):
+def cab_members(data, names, strict=False):
     # Use the distribution's libarchive ABI. No shell, external command,
     # general-purpose extraction, or writes to archive-supplied paths.
     lib = ctypes.CDLL("libarchive.so.13")
@@ -268,7 +268,9 @@ def cab_member(data, name):
     free = api("archive_read_free", I, P)
     archive = new(); require(archive, "libarchive allocation failed")
     source = ctypes.create_string_buffer(data)
-    result = None; count = 0
+    wanted={name.encode('utf-8'):name for name in names}
+    require(wanted and len(wanted)==len(names) and len(wanted)<=128,'invalid CAB member selection')
+    result = {}; count = 0; total = 0
     try:
         require(support(archive) == 0 and open_memory(archive, source, len(data)) == 0, "invalid CAB archive")
         while True:
@@ -277,11 +279,14 @@ def cab_member(data, name):
             require(status == 0 and entry.value, "CAB header error")
             count += 1; require(count <= 4096, "too many CAB entries")
             rawname = pathname(entry)
-            if rawname != name.encode("utf-8"):
+            if rawname not in wanted:
+                require(not strict,"unexpected CAB member")
                 require(skip(archive) == 0, "CAB skip failed")
                 continue
             expected = size(entry)
-            require(result is None and filetype(entry) == stat.S_IFREG and 0 <= expected <= MAX_BYTES, "unsafe/duplicate CAB member")
+            name=wanted[rawname]
+            require(name not in result and filetype(entry) == stat.S_IFREG and 0 <= expected <= MAX_BYTES, "unsafe/duplicate CAB member")
+            total+=expected; require(total<=MAX_TOTAL,"CAB expanded selection too large")
             chunk = ctypes.create_string_buffer(65536); contents = bytearray()
             while True:
                 n = read_data(archive, chunk, len(chunk))
@@ -290,11 +295,15 @@ def cab_member(data, name):
                 require(len(contents) + n <= expected, "CAB expanded size mismatch")
                 contents.extend(chunk.raw[:n])
             require(len(contents) == expected, "CAB size mismatch")
-            result = bytes(contents)
-        require(result is not None, "CAB member not found")
+            result[name] = bytes(contents)
+        require(set(result)==set(names), "CAB member not found")
         return result
     finally:
         free(archive)
+
+
+def cab_member(data,name):
+    return cab_members(data,[name])[name]
 
 
 def acquire(p, base, online):
