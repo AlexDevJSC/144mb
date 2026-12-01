@@ -290,9 +290,46 @@ static int check_sockets(void)
     const struct timeval timeout = {1, 0};
     if (select(0, &readable, NULL, NULL, &timeout) != 1 || readable.fd_count != 1 ||
         recv(receiver, bytes, sizeof(bytes), 0) != 4 || !bytes_equal(bytes, "PING", 4) ||
-        closesocket(receiver) != 0 || closesocket(sender) != 0 || closesocket(listener) != 0 ||
-        WSACleanup() != 0)
+        closesocket(receiver) != 0 || closesocket(sender) != 0 || closesocket(listener) != 0)
         return 55;
+    SOCKET udp=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    SOCKET client=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    struct sockaddr_in source={0};
+    address.sin_port=htons(0);
+    length=sizeof(address);
+    if(udp==INVALID_SOCKET || client==INVALID_SOCKET ||
+       bind(udp,(const struct sockaddr*)&address,length) ||
+       getsockname(udp,(struct sockaddr*)&address,&length))
+        return 56;
+    int style=0,style_len=sizeof(style);
+    if(getsockopt(udp,SOL_SOCKET,SO_TYPE,(char*)&style,&style_len) ||
+       style!=SOCK_DGRAM || style_len!=sizeof(style) ||
+       ntohs(address.sin_port)==0 || ntohl(address.sin_addr.s_addr)!=INADDR_LOOPBACK)
+        return 57;
+    int timeout_ms=1000;
+    if(setsockopt(udp,SOL_SOCKET,SO_RCVTIMEO,(const char*)&timeout_ms,sizeof(timeout_ms)) ||
+       sendto(client,"ABCDE",5,0,(const struct sockaddr*)&address,length)!=5)
+        return 58;
+    int source_len=sizeof(source);
+    if(recvfrom(udp,bytes,sizeof(bytes),0,(struct sockaddr*)&source,&source_len)!=SOCKET_ERROR ||
+       WSAGetLastError()!=WSAEMSGSIZE || !bytes_equal(bytes,"ABCD",4) ||
+       source.sin_family!=AF_INET || !source.sin_port)
+        return 59;
+    if(sendto(client,"PONG",4,0,(const struct sockaddr*)&address,length)!=4)
+        return 60;
+    source_len=sizeof(source);
+    if(recvfrom(udp,bytes,sizeof(bytes),0,(struct sockaddr*)&source,&source_len)!=4 ||
+       !bytes_equal(bytes,"PONG",4) ||
+       connect(client,(const struct sockaddr*)&address,length))
+        return 61;
+    source_len=sizeof(source);
+    if(getpeername(client,(struct sockaddr*)&source,&source_len) ||
+       source.sin_port!=address.sin_port)
+        return 62;
+    WSASetLastError(12345);
+    if(WSAGetLastError()!=12345 || shutdown(client,SD_SEND) ||
+       closesocket(client) || closesocket(udp) || WSACleanup())
+        return 63;
     return 0;
 }
 
