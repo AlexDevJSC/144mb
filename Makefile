@@ -51,7 +51,7 @@ $(BUILD_DIR)/runtime-exports.o $(VKD3D_OBJECTS): src/runtime/graphics.h
 $(VKD3D_OBJECTS): src/runtime/graphics_linux.h
 $(VKD3D_OBJECTS): override CPPFLAGS += $(VKD3D_CFLAGS)
 $(BUILD_DIR)/runtime-d3d12_linux.o: src/runtime/sync.h
-$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/desktop.h
+$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/desktop.h src/runtime/dxgi_readback.inc src/runtime/sync.h src/runtime/winfile.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/shader.h
 $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/winbase.h
 $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/dxcompiler_path.h
@@ -1624,3 +1624,13 @@ check-fs4-snapshot:
 	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning -m unittest discover -s tests -p 'test_fs4_snapshot.py'
 
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-automation.o: src/runtime/automation.h
+
+
+# Actual CFB/MSI fixture via distribution msitools. Optional in local
+# builds, required by the dedicated non-root CI job.
+.PHONY: check-nt-msi-payload check-nt-msi-payload-required
+check-nt-msi-payload check-nt-msi-payload-required: $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-registry
+check-nt-msi-payload:
+	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)"
+check-nt-msi-payload-required:
+	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools
