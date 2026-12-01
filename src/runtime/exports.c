@@ -23,6 +23,7 @@
 #include "nls.h"
 #include "gdi_ext.h"
 #include "registry.h"
+#include "automation.h"
 #include "raw_input.h"
 #include "task_dialog.h"
 #include "windesktop.h"
@@ -799,7 +800,28 @@ static const struct runtime_export ole32_exports[] = {
 #endif
     EXPORT("CoTaskMemFree", crt_free),
     WIN_EXPORT(CoInitializeEx),
-    WIN_EXPORT(CoUninitialize)
+    WIN_EXPORT(CoInitialize),
+    WIN_EXPORT(CoUninitialize),
+    WIN_EXPORT(CoTaskMemAlloc),
+    WIN_EXPORT(CoTaskMemRealloc),
+    WIN_EXPORT(CLSIDFromString),
+    WIN_EXPORT(IIDFromString),
+    WIN_EXPORT(StringFromGUID2),
+    WIN_EXPORT(CoCreateGuid)
+};
+
+static const struct runtime_export oleaut32_exports[] = {
+    {"SysAllocString",(nt_guest_proc)nt_SysAllocString,2},
+    {"SysReAllocString",(nt_guest_proc)nt_SysReAllocString,3},
+    {"SysAllocStringLen",(nt_guest_proc)nt_SysAllocStringLen,4},
+    {"SysReAllocStringLen",(nt_guest_proc)nt_SysReAllocStringLen,5},
+    {"SysFreeString",(nt_guest_proc)nt_SysFreeString,6},
+    {"SysStringLen",(nt_guest_proc)nt_SysStringLen,7},
+    {"VariantInit",(nt_guest_proc)nt_VariantInit,8},
+    {"VariantClear",(nt_guest_proc)nt_VariantClear,9},
+    {"VariantCopy",(nt_guest_proc)nt_VariantCopy,10},
+    {"SysStringByteLen",(nt_guest_proc)nt_SysStringByteLen,149},
+    {"SysAllocStringByteLen",(nt_guest_proc)nt_SysAllocStringByteLen,150}
 };
 
 static const struct runtime_export imm32_exports[] = {
@@ -1046,6 +1068,7 @@ static const struct {
     MODULE("comctl32.dll", comctl32_exports),
     MODULE("shell32.dll", shell32_exports),
     MODULE("ole32.dll", ole32_exports),
+    MODULE("oleaut32.dll", oleaut32_exports),
     MODULE("bcrypt.dll", bcrypt_exports),
     MODULE("advapi32.dll", advapi32_exports),
     MODULE("imm32.dll", imm32_exports),
