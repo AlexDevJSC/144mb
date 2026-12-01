@@ -2003,7 +2003,11 @@ static nt_status acquire_wait_objects(struct waitable **objects, uint32_t count,
             if (a == b)
                 return NT_STATUS_INVALID_PARAMETER;
             if (a->brokered && b->brokered) {
-                struct stat sa, sb;
+                struct stat sa, sb, ga, gb;
+                if(fstat(a->broker.gate_fd,&ga) || fstat(b->broker.gate_fd,&gb))
+                    return NT_STATUS_UNSUCCESSFUL;
+                if(ga.st_dev!=gb.st_dev || ga.st_ino!=gb.st_ino)
+                    return NT_STATUS_INVALID_PARAMETER;
                 if (fstat(a->broker.fd, &sa) != 0 ||
                     fstat(b->broker.fd, &sb) != 0)
                     return NT_STATUS_UNSUCCESSFUL;
