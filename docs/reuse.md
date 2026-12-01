@@ -129,3 +129,27 @@ comportamiento observado, con su procedencia registrada.
 Referencias [MIT SPDX](https://spdx.org/licenses/MIT.html) ·
 [LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) ·
 [Datos de licencias de Fedora](https://packages.fedoraproject.org/pkgs/fedora-license-data/fedora-license-data/).
+
+
+### Cuarta fase M5: dependencias upstream efectivamente utilizadas
+
+Se utiliza msitools de la distribución (`msiinfo`, biblioteca libmsi
+derivada de Wine; proyecto LGPL-2.1-or-later, verificar avisos de los
+archivos y del paquete concreto). No se redistribuye una DLL de Wine
+ni se ejecuta msiexec externo. El parser CFB/MSI proporciona tablas
+File y Media y el stream CAB; el despliegue y verificación de hashes
+son código propio. msibuild construye el fixture de CI. libarchive
+del sistema (BSD-2-Clause, con avisos por archivo) proporciona la
+extracción limitada del CAB.
+[msitools](https://gitlab.gnome.org/GNOME/msitools) ·
+[Fedora msitools](https://packages.fedoraproject.org/pkgs/msitools/msitools/) ·
+[libarchive](https://github.com/libarchive/libarchive).
+
+El puente experimental vulkan-1.dll emplea libvulkan de la distribución
+y los headers oficiales Vulkan (Apache-2.0 o MIT según archivo);
+no se copia código de Wine Vulkan. El backend D3D12 existente usa
+libvkd3d; la fase añade una ruta de presentación por readback hacia
+SDL. No se ha admitido DXVK ni VKD3D-Proton como propietario de DLL
+en esta revisión.
+[Vulkan Loader](https://github.com/KhronosGroup/Vulkan-Loader) ·
+[Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers).
