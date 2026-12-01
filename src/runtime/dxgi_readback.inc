@@ -65,8 +65,47 @@ struct readback_chain {
     UINT current,presents;
     bool broken;
     struct private_store private;
+    bool admitted;
 };
 static const nt_guest_proc readback_vtable[40];
+static pthread_mutex_t chain_admission_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct readback_chain *active_chains[4];
+static bool chain_admit(struct readback_chain *c)
+{
+    pthread_mutex_lock(&chain_admission_lock);
+    struct readback_chain **slot=NULL;
+    for(size_t i=0;i<ARRAY_COUNT(active_chains);++i) {
+        if(active_chains[i] && active_chains[i]->window==c->window) {
+            slot=NULL;break;
+        }
+        if(!active_chains[i] && !slot) slot=&active_chains[i];
+    }
+    if(slot) {*slot=c;c->admitted=true;}
+    pthread_mutex_unlock(&chain_admission_lock);
+    return c->admitted;
+}
+static void chain_remove(struct readback_chain *c)
+{
+    if(!c->admitted) return;
+    pthread_mutex_lock(&chain_admission_lock);
+    for(size_t i=0;i<ARRAY_COUNT(active_chains);++i)
+        if(active_chains[i]==c) active_chains[i]=NULL;
+    pthread_mutex_unlock(&chain_admission_lock);
+}
+static bool chain_native_object(IUnknown *object)
+{
+    if(!object) return false;
+    Dl_info actual={0},provider={0};
+    /* No conversion between incompatible COM object implementations.
+     * dladdr accepts an address in the read-only ELF vtable mapping. */
+    __typeof__(&vkd3d_create_device) fn=&vkd3d_create_device;
+    void *address=NULL;
+    _Static_assert(sizeof(fn)==sizeof(address),"ELF symbol pointer ABI");
+    memcpy(&address,&fn,sizeof(address));
+    return dladdr(object->lpVtbl,&actual) && dladdr(address,&provider) &&
+           actual.dli_fbase==provider.dli_fbase;
+}
+
 
 static struct private_store *swapchain_private(IUnknown *object)
 {
@@ -149,6 +188,7 @@ static ULONG NT_MS_ABI chain_release(IUnknown *object)
          * Quarantine this object's bounded resources until process exit.
          * Do not release potentially live command buffers on a timeout. */
         if(c->broken) return 0;
+        chain_remove(c);
         private_clear(&c->private);
         if(c->event) nt_CloseHandle(c->event);
         if(c->fence) ID3D12Fence_Release(c->fence);
@@ -371,7 +411,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
 {
     if(!out) return E_POINTER;
     *out=NULL;
-    if(!device || !desc || output || (fullscreen && !fullscreen->windowed))
+    if(!chain_native_object(device) || !desc || output || (fullscreen && !fullscreen->windowed))
         return NT_DXGI_ERROR_INVALID_CALL;
     struct chain_desc1 d=*desc;
     if(!chain_supported(&d) || !chain_dimensions(hwnd,&d))
@@ -379,8 +419,11 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     struct readback_chain *c=calloc(1,sizeof(*c));
     if(!c) return E_OUTOFMEMORY;
     c->vtable=readback_vtable;atomic_init(&c->refs,1);c->window=hwnd;c->desc=d;
-    HRESULT hr=IUnknown_QueryInterface(device,&chain_queue_iid,(void**)&c->queue);
+    HRESULT hr=NT_DXGI_ERROR_INVALID_CALL;
+    if(!chain_admit(c)) goto fail;
+    hr=IUnknown_QueryInterface(device,&chain_queue_iid,(void**)&c->queue);
     if(FAILED(hr)) goto fail;
+    if(!chain_native_object((IUnknown*)c->queue)) {hr=NT_DXGI_ERROR_UNSUPPORTED;goto fail;}
     /* libvkd3d's public MS-x64 aggregate-return ABI uses an explicit
      * output pointer after This (also on older generated C headers). */
     typedef D3D12_COMMAND_QUEUE_DESC *(NT_MS_ABI *queue_desc_fn)(ID3D12CommandQueue*,D3D12_COMMAND_QUEUE_DESC*);
@@ -394,6 +437,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     }
     hr=ID3D12CommandQueue_GetDevice(c->queue,&chain_device_iid,(void**)&c->device);
     if(FAILED(hr)) goto fail;
+    if(!chain_native_object((IUnknown*)c->device)) {hr=NT_DXGI_ERROR_UNSUPPORTED;goto fail;}
     hr=chain_buffers_new(c->device,&d,&c->buffers);
     if(FAILED(hr)) goto fail;
     hr=ID3D12Device_CreateCommandAllocator(c->device,D3D12_COMMAND_LIST_TYPE_DIRECT,
