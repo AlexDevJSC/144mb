@@ -209,6 +209,14 @@ int import_fixture_entry(void)
         same_desc.AdapterLuid.LowPart != desc.AdapterLuid.LowPart || same_desc.VendorId != desc.VendorId)
         return 13;
     IDXGIAdapter1_Release(same_adapter);
+    IDXGIFactory6 *independent = NULL;
+    if (CreateDXGIFactory2(0, &IID_IDXGIFactory6, (void **)&independent) != S_OK || !independent ||
+        IDXGIFactory6_EnumAdapterByLuid(independent, desc.AdapterLuid, &IID_IDXGIAdapter1, (void **)&same_adapter) != S_OK ||
+        IDXGIAdapter1_GetDesc1(same_adapter, &same_desc) != S_OK ||
+        same_desc.AdapterLuid.HighPart != desc.AdapterLuid.HighPart || same_desc.AdapterLuid.LowPart != desc.AdapterLuid.LowPart)
+        return 17;
+    IDXGIAdapter1_Release(same_adapter);
+    IDXGIFactory6_Release(independent);
     IDXGIFactory6_Release(parent);
     IDXGIFactory6_Release(factory);
     if (D3D12CreateDevice((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, NULL) != S_FALSE ||
