@@ -191,6 +191,7 @@ static HRESULT NT_MS_ABI adapter_parent(IUnknown *object, REFIID iid, void **out
     return factory_query((void *)adapter->factory, iid, out);
 }
 
+static struct private_store *swapchain_private(IUnknown *object);
 static struct private_store *private_store(IUnknown *object)
 {
     if(!object) return NULL;
@@ -198,7 +199,7 @@ static struct private_store *private_store(IUnknown *object)
         return &((struct dxgi_factory*)object)->private;
     if((const void*)object->lpVtbl==&adapter_vtable)
         return &((struct dxgi_adapter*)object)->private;
-    return NULL;
+    return swapchain_private(object);
 }
 
 static struct private_blob *private_find(struct private_store *store,REFGUID id,bool empty)
@@ -459,10 +460,20 @@ static HRESULT unavailable_output(void **out)
     *out = NULL;
     return NT_DXGI_ERROR_UNSUPPORTED;
 }
+#include "dxgi_readback.inc"
+
 static HRESULT NT_MS_ABI swapchain(IUnknown *factory, IUnknown *device, const void *desc, void **out)
 {
-    (void)factory; (void)device; (void)desc;
-    return unavailable_output(out);
+    if(!out) return E_POINTER;
+    *out=NULL;
+    if(!desc) return E_INVALIDARG;
+    const struct chain_desc *old=desc;
+    if(!old->windowed || old->mode.refresh_num || old->mode.refresh_den ||
+       old->mode.scanline || old->mode.scaling) return NT_DXGI_ERROR_UNSUPPORTED;
+    const struct chain_desc1 next={.width=old->mode.width,.height=old->mode.height,
+        .format=old->mode.format,.sample_count=old->sample_count,.sample_quality=old->sample_quality,
+        .usage=old->usage,.count=old->count,.effect=old->effect,.flags=old->flags};
+    return readback_create(factory,device,old->window,&next,NULL,NULL,out);
 }
 static HRESULT NT_MS_ABI create_software(IUnknown *factory, uintptr_t module, void **out)
 {
@@ -477,20 +488,19 @@ static BOOL NT_MS_ABI stereo_enabled(IUnknown *factory)
 static HRESULT NT_MS_ABI swapchain_hwnd(IUnknown *factory, IUnknown *device, uintptr_t window,
         const void *desc, const void *fullscreen, IUnknown *output, void **out)
 {
-    (void)window; (void)fullscreen; (void)output;
-    return swapchain(factory, device, desc, out);
+    return readback_create(factory,device,window,desc,fullscreen,output,out);
 }
 static HRESULT NT_MS_ABI swapchain_core(IUnknown *factory, IUnknown *device, IUnknown *window,
         const void *desc, IUnknown *output, void **out)
 {
-    (void)window; (void)output;
-    return swapchain(factory, device, desc, out);
+    (void)factory;(void)device;(void)window;(void)desc;(void)output;
+    return unavailable_output(out);
 }
 static HRESULT NT_MS_ABI swapchain_composition(IUnknown *factory, IUnknown *device,
         const void *desc, IUnknown *output, void **out)
 {
-    (void)output;
-    return swapchain(factory, device, desc, out);
+    (void)factory;(void)device;(void)desc;(void)output;
+    return unavailable_output(out);
 }
 static HRESULT NT_MS_ABI shared_luid(IUnknown *factory, HANDLE resource, LUID *out)
 {
