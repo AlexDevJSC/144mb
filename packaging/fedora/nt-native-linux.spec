@@ -10,6 +10,7 @@ Requires:       fuse3
 Requires:       python3
 Requires:       fluidsynth-libs
 Requires:       libarchive
+Recommends:     msitools
 
 BuildRequires:  binutils
 BuildRequires:  gcc
