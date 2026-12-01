@@ -19,6 +19,8 @@ typedef int32_t (NT_MS_ABI *format_fn)(struct iface *,const struct data_format *
 typedef int32_t (NT_MS_ABI *coop_fn)(struct iface *,uintptr_t,uint32_t);
 typedef int32_t (NT_MS_ABI *one_fn)(struct iface *);
 typedef int32_t (NT_MS_ABI *state_fn)(struct iface *,uint32_t,void *);
+typedef int32_t (NT_MS_ABI *prop_fn)(struct iface *,const void *,const void *);
+typedef int32_t (NT_MS_ABI *data_fn)(struct iface *,uint32_t,void *,uint32_t *,uint32_t);
 typedef uint32_t (NT_MS_ABI *release_fn)(struct iface *);
 #define BIND(o,i,t,n) t n;memcpy(&n,&(o)->vt[i],sizeof(n))
 int main(void)
@@ -41,6 +43,9 @@ int main(void)
     struct object_format fields[]={{NULL,0,2,0},{NULL,4,2|(1u<<8),0},
                                    {NULL,8,4,0},{NULL,12,16,0}};
     struct data_format fmt={32,24,1,16,4,fields};
+    BIND(dev,6,prop_fn,set_prop);BIND(dev,10,data_fn,get_data);
+    uint32_t prop[]={20,16,0,0,8};
+    assert(set_prop(dev,(void *)(uintptr_t)1,prop)==0);
     assert(set_format(dev,&fmt)==0 && coop(dev,0,10)==0 && acquire(dev)==0);
     assert(SDL_JoystickSetVirtualAxis(joy,0,INT16_MIN)==0);
     assert(SDL_JoystickSetVirtualAxis(joy,1,INT16_MAX)==0);
@@ -49,6 +54,14 @@ int main(void)
     uint32_t state[4]={0};
     assert(get_state(dev,sizeof(state),state)==0 && state[0]==0 && state[1]==65535 &&
            state[2]==0x80 && state[3]==4500);
+    struct {uint32_t offset,data,time,sequence;uintptr_t appdata;} events[8];
+    uint32_t n=8;
+    assert(get_data(dev,24,events,&n,1)==0 && n>=3);
+    bool button=false,hat=false;
+    for(unsigned i=0;i<n;i++){if(events[i].offset==8&&events[i].data==0x80)button=true;if(events[i].offset==12&&events[i].data==4500)hat=true;}
+    assert(button&&hat);
+    unsigned peeked=n;n=8;assert(get_data(dev,24,events,&n,0)==0&&n==peeked);
+    n=8;assert(get_data(dev,24,events,&n,0)==0&&!n);
     assert(unacquire(dev)==0 && get_state(dev,sizeof(state),state)==(int32_t)0x8007000c);
     assert(acquire(dev)==0);
     SDL_JoystickClose(joy);assert(SDL_JoystickDetachVirtual(index)==0);

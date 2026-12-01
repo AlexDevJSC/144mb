@@ -135,3 +135,10 @@ sets axes/button/POV, acquires the device through the Win64 vtable,
 checks state and input loss. This is actual backend state, not a
 constant successful result. Physical gamepads, keyboard layouts and
 compositor input still need on-device verification.
+
+DirectInput buffered: DIPROP_BUFFERSIZE (0..4096 records per device),
+DIDEVICEOBJECTDATA 16/24-byte layouts, timestamps, sequence, peek,
+overflow and local NT event notification. Keyboard/mouse changes are
+captured from the existing SDL event path; joystick changes are sampled
+on Poll/GetDeviceState/GetDeviceData (no claim of intermediate transitions
+between polls). Native virtual joystick test checks buffer and peek.

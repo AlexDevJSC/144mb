@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "directinput_guest.h"
 #include "winbase.h"
+#include "sync.h"
 #include "windesktop.h"
 #include <SDL.h>
 #include <stdlib.h>
@@ -40,9 +41,13 @@ static const struct guid unknown={0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static bool same(const void *a,const void *b){return a&&b&&!memcmp(a,b,16);}
 struct object {const nt_guest_proc *vt;unsigned refs,kind,wide;};
 struct field {uint32_t offset,type;uint16_t index;uint8_t bytes,present;};
+struct buffered_event {uint32_t offset,data,timestamp,sequence;uintptr_t appdata;};
+_Static_assert(sizeof(struct buffered_event)==24,"DIDEVICEOBJECTDATA");
 struct dev {struct object o;struct guid id;SDL_Joystick *joy;unsigned axes,buttons,povs;
     uintptr_t hwnd;uint32_t coop,size,n;bool acquired;uint64_t last[3];
-    int32_t min,max;struct field fields[MAX_FIELDS];};
+    int32_t min,max;struct field fields[MAX_FIELDS];
+    struct buffered_event *queue;uint32_t capacity,first,count,sequence;
+    bool overflow;uint32_t sampled[MAX_FIELDS];struct nt_host_event *event;};
 struct object_format {const struct guid *guid;uint32_t offset,type,flags;};
 struct data_format {uint32_t size,obj_size,flags,data_size,n;const struct object_format *objects;};
 _Static_assert(sizeof(struct data_format)==32 && sizeof(struct object_format)==24,"DirectInput Win64 format layout");
@@ -78,14 +83,39 @@ static const uint8_t scanmap[SDL_NUM_SCANCODES]={
     [SDL_SCANCODE_PAGEDOWN]=0xd1,[SDL_SCANCODE_INSERT]=0xd2,[SDL_SCANCODE_DELETE]=0xd3,[SDL_SCANCODE_LGUI]=0xdb,
     [SDL_SCANCODE_RGUI]=0xdc,[SDL_SCANCODE_APPLICATION]=0xdd
 };
+static void push_event(struct dev *d,unsigned field,uint32_t value)
+{
+    if(!d->acquired || !d->capacity)return;
+    if(d->count==d->capacity){
+        d->first=(d->first+1)%d->capacity;--d->count;d->overflow=true;
+    }
+    unsigned tail=(d->first+d->count)%d->capacity;
+    d->queue[tail]=(struct buffered_event){d->fields[field].offset,value,SDL_GetTicks(),++d->sequence,0};
+    ++d->count;
+    nt_runtime_signal_local_event(d->event);
+}
+static void input_change(unsigned kind,unsigned type,unsigned index,uint32_t value)
+{
+    for(unsigned i=0;i<MAX_DEVICES;i++){
+        struct dev *d=devices[i];
+        if(!d||!d->acquired||d->o.kind!=kind)continue;
+        for(unsigned j=0;j<d->n;j++)if(d->fields[j].present&&d->fields[j].type==type&&d->fields[j].index==index)
+            push_event(d,j,value);
+    }
+}
 void nt_runtime_dinput_key(unsigned scan,bool down)
-{if(scan<sizeof(scanmap)&&scanmap[scan])keys[scanmap[scan]]=down?0x80:0;}
+{
+    if(scan<sizeof(scanmap)&&scanmap[scan]){
+        unsigned key=scanmap[scan];uint8_t value=down?0x80:0;
+        if(keys[key]!=value){keys[key]=value;input_change(KEYBOARD,2,key,value);}
+    }
+}
 void nt_runtime_dinput_motion(int32_t x,int32_t y,int32_t z)
-{motion[0]+=(uint64_t)(int64_t)x;motion[1]+=(uint64_t)(int64_t)y;motion[2]+=(uint64_t)(int64_t)z;}
+{int32_t delta[]={x,y,z};for(unsigned i=0;i<3;i++)if(delta[i]){motion[i]+=(uint64_t)(int64_t)delta[i];input_change(MOUSE,1,i,(uint32_t)delta[i]);}}
 void nt_runtime_dinput_button(unsigned b,bool down)
 {
     unsigned index=b==SDL_BUTTON_LEFT?0:b==SDL_BUTTON_RIGHT?1:b==SDL_BUTTON_MIDDLE?2:b==SDL_BUTTON_X1?3:b==SDL_BUTTON_X2?4:8;
-    if(index<8)mouse[index]=down?0x80:0;
+    if(index<8 && mouse[index]!=(down?0x80:0)){mouse[index]=down?0x80:0;input_change(MOUSE,2,index,mouse[index]);}
 }
 void nt_runtime_dinput_clear(void)
 {
@@ -109,6 +139,7 @@ static void drop_device(struct dev *d)
 {
     for(unsigned i=0;i<MAX_DEVICES;i++)if(devices[i]==d)devices[i]=NULL;
     if(d->joy)SDL_JoystickClose(d->joy);
+    nt_runtime_release_local_event(d->event);free(d->queue);
     free(d);
 }
 static uint32_t NT_MS_ABI release(struct object *o)
@@ -245,6 +276,7 @@ struct prop {uint32_t size,header,obj,how;};
 static hr NT_MS_ABI property_get(struct dev *d,const void *id,struct prop *p)
 {
     if(!p||p->header!=16||p->how!=0)return BAD;
+    if((uintptr_t)id==1&&p->size==20){memcpy((uint8_t *)p+16,&d->capacity,4);return 0;}
     if((uintptr_t)id==4&&p->size==24&&d->o.kind==JOYSTICK){memcpy((uint8_t *)p+16,&d->min,4);memcpy((uint8_t *)p+20,&d->max,4);return 0;}
     return UNSUP;
 }
@@ -252,6 +284,12 @@ static hr NT_MS_ABI property_set(struct dev *d,const void *id,const struct prop 
 {
     if(!p||p->header!=16||p->how!=0)return BAD;
     if(d->acquired)return ACQUIRED;
+    if((uintptr_t)id==1&&p->size==20){
+        uint32_t n;memcpy(&n,(const uint8_t *)p+16,4);if(n>4096)return BAD;
+        struct buffered_event *q=n?calloc(n,sizeof(*q)):NULL;
+        if(n&&!q)return NOMEM;
+        free(d->queue);d->queue=q;d->capacity=n;d->first=d->count=0;d->overflow=false;return 0;
+    }
     if((uintptr_t)id==4&&p->size==24&&d->o.kind==JOYSTICK){
         int32_t min,max;memcpy(&min,(const uint8_t *)p+16,4);memcpy(&max,(const uint8_t *)p+20,4);
         if(min>=max)return BAD;
@@ -302,13 +340,16 @@ static bool ready(struct dev *d)
     if(d->o.kind==JOYSTICK&&!SDL_JoystickGetAttached(d->joy))return false;
     return !(d->coop&4)||nt_GetForegroundWindow()==d->hwnd;
 }
+static uint32_t joystick_value(struct dev *d,const struct field *f);
 static hr NT_MS_ABI acquire(struct dev *d)
 {
     if(!d->size||!d->coop)return H(0x80070015);
     if(d->acquired)return 1;
     nt_runtime_dinput_pump();
     if(!ready(d))return NOACCESS;
-    memcpy(d->last,motion,sizeof(motion));d->acquired=true;return 0;
+    memcpy(d->last,motion,sizeof(motion));d->first=d->count=0;d->overflow=false;
+    if(d->joy){SDL_JoystickUpdate();for(unsigned i=0;i<d->n;i++)if(d->fields[i].present)d->sampled[i]=joystick_value(d,&d->fields[i]);}
+    d->acquired=true;return 0;
 }
 static hr NT_MS_ABI unacquire(struct dev *d)
 {bool was=d->acquired;d->acquired=false;return was?0:1;}
@@ -317,7 +358,10 @@ static hr NT_MS_ABI poll(struct dev *d)
     nt_runtime_dinput_pump();
     if(!d->acquired)return NOTACQUIRED;
     if(!ready(d)){d->acquired=false;return INPUTLOST;}
-    if(d->joy)SDL_JoystickUpdate();
+    if(d->joy){SDL_JoystickUpdate();for(unsigned i=0;i<d->n;i++)if(d->fields[i].present){
+        uint32_t value=joystick_value(d,&d->fields[i]);
+        if(value!=d->sampled[i]){d->sampled[i]=value;push_event(d,i,value);}
+    }}
     return 0;
 }
 static uint32_t hat_angle(uint8_t h)
@@ -325,6 +369,15 @@ static uint32_t hat_angle(uint8_t h)
     switch(h){case SDL_HAT_UP:return 0;case SDL_HAT_RIGHTUP:return 4500;case SDL_HAT_RIGHT:return 9000;
     case SDL_HAT_RIGHTDOWN:return 13500;case SDL_HAT_DOWN:return 18000;case SDL_HAT_LEFTDOWN:return 22500;
     case SDL_HAT_LEFT:return 27000;case SDL_HAT_LEFTUP:return 31500;default:return UINT32_MAX;}
+}
+static uint32_t joystick_value(struct dev *d,const struct field *f)
+{
+    if(f->type==1){
+        int64_t raw=(int64_t)SDL_JoystickGetAxis(d->joy,f->index)+32768;
+        return (uint32_t)(d->min+raw*((int64_t)d->max-d->min)/65535);
+    }
+    if(f->type==2)return SDL_JoystickGetButton(d->joy,f->index)?0x80:0;
+    return hat_angle(SDL_JoystickGetHat(d->joy,f->index));
 }
 static hr NT_MS_ABI state(struct dev *d,uint32_t size,void *out)
 {
@@ -338,19 +391,30 @@ static hr NT_MS_ABI state(struct dev *d,uint32_t size,void *out)
             else if(d->o.kind==MOUSE){
                 if(f->type==1)value=(uint32_t)(motion[f->index]-d->last[f->index]);
                 else value=mouse[f->index];
-            }else if(f->type==1){
-                int64_t raw=(int64_t)SDL_JoystickGetAxis(d->joy,f->index)+32768;
-                value=(uint32_t)(d->min+raw*((int64_t)d->max-d->min)/65535);
-            }else if(f->type==2)value=SDL_JoystickGetButton(d->joy,f->index)?0x80:0;
-            else value=hat_angle(SDL_JoystickGetHat(d->joy,f->index));
+            }else value=joystick_value(d,f);
         }
         memcpy((uint8_t *)out+f->offset,&value,f->bytes);
     }
     memcpy(d->last,motion,sizeof(motion));return 0;
 }
 static hr NT_MS_ABI data(struct dev *d,uint32_t size,void *p,uint32_t *n,uint32_t flags)
-{(void)d;(void)size;(void)p;(void)flags;if(n)*n=0;return H(0x80040207);}
-static hr NT_MS_ABI notification(struct dev *d,uintptr_t event){(void)d;(void)event;return UNSUP;}
+{
+    if(!n||(size!=16&&size!=24)||(flags&~1u))return BAD;
+    hr result=poll(d);if(result)return result;
+    if(!d->capacity)return H(0x80040207);
+    uint32_t count=*n<d->count?*n:d->count;
+    result=d->overflow?1:0; /* DI_BUFFEROVERFLOW */
+    if(p)for(uint32_t i=0;i<count;i++)memcpy((uint8_t *)p+(size_t)i*size,&d->queue[(d->first+i)%d->capacity],size);
+    if(!(flags&1u)){d->first=(d->first+count)%d->capacity;d->count-=count;d->overflow=false;}
+    *n=count;return result;
+}
+static hr NT_MS_ABI notification(struct dev *d,uintptr_t event)
+{
+    if(d->acquired)return ACQUIRED;
+    struct nt_host_event *retained=event?nt_runtime_retain_local_event(event):NULL;
+    if(event&&!retained)return BAD;
+    nt_runtime_release_local_event(d->event);d->event=retained;return 0;
+}
 static hr NT_MS_ABI info(struct dev *d,void *out,uint32_t object,uint32_t how)
 {
     if(!out)return BAD;

@@ -1796,6 +1796,7 @@ check-pe-wasapi: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
 	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
 
 # M7.2 DirectInput8 shared SDL keyboard, mouse and joystick provider.
+$(BUILD_DIR)/runtime-directinput_guest.o: src/runtime/sync.h
 $(BUILD_DIR)/runtime-directinput_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
 $(BUILD_DIR)/runtime-directinput_guest.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-exports.o: src/runtime/directinput_guest.h
 .PHONY: check-pe-dinput check-dinput
