@@ -12,6 +12,7 @@
 #include "nt_acl_storage.h"
 
 #include <errno.h>
+#include <sys/file.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -1121,12 +1122,21 @@ int main(int argc, char **argv)
         (groups_bytes%sizeof(gid_t))!=0 ||
         groups_bytes>sizeof(supplementary))
         return 3;
-    if (!nt_runtime_set_file_root(argv[2]) ||
-        !nt_runtime_recover_dos83())
+    /* Shared lifetime lease prevents an offline authority snapshot from
+     * racing a HANDLE worker (including startup recovery). No guest IPC
+     * operation can acquire the exclusive lease. */
+    const int pinned_root=open(argv[2],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat pinned;
+    if (pinned_root<0 || fstat(pinned_root,&pinned)!=0 ||
+        pinned.st_dev!=root.st_dev || pinned.st_ino!=root.st_ino ||
+        flock(pinned_root,LOCK_SH|LOCK_NB)!=0) {
+        if(pinned_root>=0) close(pinned_root);
         return 3;
-    const int pinned_root=open(argv[2],O_PATH|O_DIRECTORY|O_CLOEXEC);
-    if (pinned_root<0)
+    }
+    if (!nt_runtime_set_file_root(argv[2]) || !nt_runtime_recover_dos83()) {
+        close(pinned_root);
         return 3;
+    }
     struct session state = {.socket_fd = sock, .view = test ? NULL : argv[8],
                             .offline_test = test, .root_fd=pinned_root};
     if (nt_acl_peer_token_init(&state.identity,peer.uid,peer.gid,
