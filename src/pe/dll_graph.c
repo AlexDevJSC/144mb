@@ -37,6 +37,7 @@ struct pe_dll_graph {
     int directory_fd;
     struct nt_provider_policy providers;
     struct nt_provider_lock provider_lock;
+    bool reviewed_fixture;
     pthread_mutex_t lock; /* Recursive for DLL imports and DllMain callbacks. */
     struct graph_module modules[MAX_DLLS];
     struct graph_module *loading;
@@ -54,7 +55,8 @@ static bool valid_module_name(const char *input, char output[MAX_DLL_NAME])
         return false;
     for (size_t i = 0; i < n; ++i) {
         const unsigned char c = (unsigned char)input[i];
-        if (!(isalnum(c) || c == '_' || c == '-' || c == '.'))
+        if (!((c>='a' && c<='z') || (c>='A' && c<='Z') ||
+              (c>='0' && c<='9') || c=='_' || c=='-' || c=='.'))
             return false;
     }
     const char *dot = strrchr(input, '.');
@@ -87,6 +89,38 @@ static bool reserved_module(const char *name)
         if (strcasecmp(name, reserved[i]) == 0)
             return true;
     return false;
+}
+
+/* No profile string can authorize this reviewed owner replacement.
+ * The only constructor that enables it is the explicit host test API. */
+static bool reviewed_owns(const struct pe_dll_graph *graph,const char *name)
+{
+    return graph && graph->reviewed_fixture &&
+           strcasecmp(name,"msimg32.dll")==0;
+}
+
+static bool graph_native(const struct pe_dll_graph *graph,const char *name)
+{
+    return reserved_module(name) && !reviewed_owns(graph,name);
+}
+
+static bool backend_owns_native(void *context,const char *name)
+{
+    return name && reviewed_owns(context,name);
+}
+
+/* System32 paths were native-only in v1. Keep that behavior for ordinary
+ * external DLLs, but accept the exact reviewed owner after replacement. */
+static const char *external_request_name(struct pe_dll_graph *graph,const char *name)
+{
+    static const char prefix[]="C:\\Windows\\System32\\";
+    if(name && strncasecmp(name,prefix,sizeof(prefix)-1)==0) {
+        const char *leaf=name+sizeof(prefix)-1;
+        char normalized[MAX_DLL_NAME];
+        if(valid_module_name(leaf,normalized) && reviewed_owns(graph,normalized))
+            return leaf;
+    }
+    return name;
 }
 
 static struct graph_module *find_module(struct pe_dll_graph *graph, const char *name)
@@ -256,7 +290,7 @@ static struct graph_module *load_module(struct pe_dll_graph *graph,
 {
     char name[MAX_DLL_NAME];
     if (!valid_module_name(requested, name) ||
-        nt_provider_choose(&graph->providers,name,reserved_module(name)) != NT_PROVIDER_PE_LOCAL ||
+        nt_provider_choose(&graph->providers,name,graph_native(graph,name)) != NT_PROVIDER_PE_LOCAL ||
         (graph->provider_lock.count && !nt_provider_lock_find(&graph->provider_lock, name)))
         return NULL;
     struct graph_module *module = find_module(graph, name);
@@ -329,11 +363,11 @@ uintptr_t pe_dll_graph_resolve(const char *module_name, const char *name,
     struct pe_dll_graph *graph = context;
     char normalized[MAX_DLL_NAME];
     if (!valid_module_name(module_name,normalized)) return 0;
-    const bool native=reserved_module(normalized);
+    const bool native=graph_native(graph,normalized);
     if (graph && nt_provider_choose(&graph->providers,normalized,native)==NT_PROVIDER_DENIED)
         return 0;
-    nt_guest_proc built_in = name != NULL ? nt_runtime_resolve(normalized, name) :
-                              nt_runtime_resolve_ordinal(normalized, ordinal);
+    nt_guest_proc built_in = native ? (name != NULL ? nt_runtime_resolve(normalized, name) :
+                              nt_runtime_resolve_ordinal(normalized, ordinal)) : NULL;
     if (built_in != NULL) {
         uintptr_t result = 0;
         memcpy(&result, &built_in, sizeof(result));
@@ -360,7 +394,7 @@ static uintptr_t backend_load(void *context, const char *name)
 {
     struct pe_dll_graph *graph = context;
     pthread_mutex_lock(&graph->lock);
-    struct graph_module *module = load_module(graph, name, true);
+    struct graph_module *module = load_module(graph, external_request_name(graph,name), true);
     uintptr_t result = module != NULL ? (uintptr_t)module->image.base : 0;
     if (result != 0 && nt_guest_thread_teb() != NULL && !attach_module(graph, module))
         result = 0;
@@ -372,7 +406,7 @@ static uintptr_t backend_find(void *context, const char *name)
 {
     struct pe_dll_graph *graph = context;
     char normalized[MAX_DLL_NAME];
-    if (!valid_module_name(name, normalized))
+    if (!valid_module_name(external_request_name(graph,name), normalized))
         return 0;
     pthread_mutex_lock(&graph->lock);
     struct graph_module *module = find_module(graph, normalized);
@@ -500,6 +534,7 @@ static bool backend_prepare_thread(void *context, struct nt_guest_thread *thread
 }
 
 static const struct nt_external_module_backend host_module_backend = {
+    .owns_native = backend_owns_native,
     .load = backend_load, .find = backend_find, .getproc = backend_getproc,
     .release = backend_release, .at = backend_at, .filename = backend_filename,
     .thread_event = backend_thread_event,
@@ -568,7 +603,7 @@ void pe_dll_graph_uninstall(void)
     nt_runtime_set_external_module_backend(NULL);
 }
 
-struct pe_dll_graph *pe_dll_graph_create(const char *directory)
+static struct pe_dll_graph *create_graph(const char *directory,bool reviewed_fixture)
 {
     if (directory == NULL)
         return NULL;
@@ -583,6 +618,16 @@ struct pe_dll_graph *pe_dll_graph_create(const char *directory)
     if (!nt_provider_policy_init(&graph->providers, getenv("NT_HOST_DLL_NATIVE_ONLY"),
                                  getenv("NT_HOST_DLL_EXTERNAL_ALLOW")) ||
         !nt_provider_lock_parse(&graph->provider_lock, getenv("NT_HOST_PROVIDER_LOCK"))) {
+        close(fd);
+        free(graph);
+        errno=EINVAL;
+        return NULL;
+    }
+    graph->reviewed_fixture=reviewed_fixture;
+    if(reviewed_fixture &&
+       (graph->provider_lock.count!=1 ||
+        strcmp(graph->provider_lock.id,"fixture-override") ||
+        !nt_provider_lock_find(&graph->provider_lock,"msimg32.dll"))) {
         close(fd);
         free(graph);
         errno=EINVAL;
@@ -610,7 +655,7 @@ struct pe_dll_graph *pe_dll_graph_create(const char *directory)
         const char *name = graph->provider_lock.modules[i].name;
         unsigned char *data = NULL;
         size_t length = 0;
-        if (nt_provider_choose(&graph->providers, name, reserved_module(name)) != NT_PROVIDER_PE_LOCAL ||
+        if (nt_provider_choose(&graph->providers, name, graph_native(graph,name)) != NT_PROVIDER_PE_LOCAL ||
             !read_dll(graph, name, &data, &length)) {
             fprintf(stderr, "Provider set admission failed: %s\n", name);
             pe_dll_graph_destroy(graph);
@@ -621,6 +666,16 @@ struct pe_dll_graph *pe_dll_graph_create(const char *directory)
     }
     graph->next_tls_index = 1; /* EXE static TLS is always index zero. */
     return graph;
+}
+
+struct pe_dll_graph *pe_dll_graph_create(const char *directory)
+{
+    return create_graph(directory,false);
+}
+
+struct pe_dll_graph *pe_dll_graph_create_reviewed_fixture(const char *directory)
+{
+    return create_graph(directory,true);
 }
 
 bool pe_dll_graph_attach_all(struct pe_dll_graph *graph)
