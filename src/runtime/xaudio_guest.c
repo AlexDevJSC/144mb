@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "xaudio_guest.h"
 #include <FAudio.h>
+#include <FAudioFX.h>
+#include <FAPO.h>
+#include <stdlib.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,10 +22,12 @@ typedef int32_t hr;
 #define UNSUPPORTED HRESULT(0x80004001)
 #define NOMEM HRESULT(0x8007000e)
 #define METHOD(f) ((nt_guest_proc)(f))
-enum { ENGINE_MAX=4,VOICE_MAX=32,MASTER=1,SOURCE=2,SUBMIX=3 };
+enum { ENGINE_MAX=4,VOICE_MAX=32,MASTER=1,SOURCE=2,SUBMIX=3,EFFECT_MAX=32,METER=1,REVERB=2 };
+struct effect {const nt_guest_proc *vt;FAPO *native;unsigned refs,kind,attached;};
+static struct effect *effect_objects[EFFECT_MAX];
 struct engine {const nt_guest_proc *vt;FAudio *native;unsigned refs,version;};
 struct voice {const nt_guest_proc *vt;FAudioVoice *native;struct engine *owner;
-    unsigned kind,channels,frame,rate;float max_ratio;uint32_t flags;};
+    unsigned kind,channels,frame,rate;float max_ratio;uint32_t flags;struct effect *effect;};
 struct guest_buffer {uint32_t flags,bytes;const uint8_t *data;
     uint32_t play_begin,play_length,loop_begin,loop_length,loop_count;void *context;};
 struct guest_state {void *context;uint32_t queued;uint64_t samples;};
@@ -42,8 +47,58 @@ static struct voice *voice_free(void)
 {for(unsigned i=0;i<VOICE_MAX;i++) if(!voices[i].native) return &voices[i];return NULL;}
 static struct voice *master_find(const struct engine *e)
 {for(unsigned i=0;i<VOICE_MAX;i++) if(voices[i].native && voices[i].owner==e && voices[i].kind==MASTER) return &voices[i];return NULL;}
+static struct effect *effect_find(const void *p)
+{for(unsigned i=0;i<EFFECT_MAX;i++)if(effect_objects[i]&&p==effect_objects[i])return effect_objects[i];return NULL;}
+static void effect_unref(struct effect *e)
+{
+    if(!e||--e->refs)return;
+    for(unsigned i=0;i<EFFECT_MAX;i++)if(effect_objects[i]==e)effect_objects[i]=NULL;
+    e->native->Release(e->native);free(e);
+}
+static uint32_t NT_MS_ABI fx_addref(void *self)
+{
+    pthread_mutex_lock(&lock);struct effect *e=effect_find(self);uint32_t n=e?++e->refs:0;
+    pthread_mutex_unlock(&lock);return n;
+}
+static uint32_t NT_MS_ABI fx_release(void *self)
+{
+    pthread_mutex_lock(&lock);struct effect *e=effect_find(self);uint32_t n=e?e->refs-1:0;
+    if(e)effect_unref(e);
+    pthread_mutex_unlock(&lock);return n;
+}
+static hr NT_MS_ABI fx_query(void *self,const void *iid,void **out)
+{
+    static const unsigned char unknown[16]={0,0,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46};
+    if(!out)return HRESULT(0x80004003);
+    *out=NULL;if(!iid)return BAD;
+    pthread_mutex_lock(&lock);struct effect *e=effect_find(self);hr r=HRESULT(0x80004002);
+    if(e&&!memcmp(iid,unknown,16)){++e->refs;*out=e;r=0;}
+    pthread_mutex_unlock(&lock);return r;
+}
+static const nt_guest_proc fx_vt[]={METHOD(fx_query),METHOD(fx_addref),METHOD(fx_release)};
+static hr create_effect(void **out,unsigned kind)
+{
+    if(!out)return BAD;
+    *out=NULL;pthread_mutex_lock(&lock);hr result=NOMEM;
+    for(unsigned i=0;i<EFFECT_MAX;i++)if(!effect_objects[i]){
+        struct effect *e=calloc(1,sizeof(*e));
+        if(!e)break;
+        FAPO *apo=NULL;
+        result=(hr)(kind==METER?FAudioCreateVolumeMeter(&apo,0):FAudioCreateReverb(&apo,0));
+        if(!result&&apo){*e=(struct effect){fx_vt,apo,1,kind,0};effect_objects[i]=e;*out=e;}
+        else{free(e);if(!result)result=INVALID;}
+        break;
+    }
+    pthread_mutex_unlock(&lock);return result;
+}
+hr NT_MS_ABI nt_CreateAudioVolumeMeter(void **out){return create_effect(out,METER);}
+hr NT_MS_ABI nt_CreateAudioReverb(void **out){return create_effect(out,REVERB);}
+static void detach_effect(struct voice *v)
+{
+    if(v->effect){--v->effect->attached;effect_unref(v->effect);v->effect=NULL;}
+}
 static void drop_voice(struct voice *v)
-{FAudioVoice_DestroyVoice(v->native);*v=(struct voice){0};}
+{FAudioVoice_DestroyVoice(v->native);detach_effect(v);*v=(struct voice){0};}
 static void drop_engine(struct engine *e)
 {
     /* Only default routing is admitted; all non-master voices precede
@@ -114,7 +169,7 @@ static hr NT_MS_ABI master_create(void *self,void **out,uint32_t channels,uint32
         result=(hr)FAudio_CreateMasteringVoice8(e->native,&native,channels,rate,0,NULL,NULL,(FAudioStreamCategory)category);
         if(!result && native) {
             FAudioVoiceDetails d;FAudioVoice_GetVoiceDetails(native,&d);
-            *v=(struct voice){master_vt,native,e,MASTER,d.InputChannels,0,d.InputSampleRate,0,0};*out=v;
+            *v=(struct voice){master_vt,native,e,MASTER,d.InputChannels,0,d.InputSampleRate,0,0,NULL};*out=v;
         } else if(!result)result=INVALID;
     }
     pthread_mutex_unlock(&lock);return result;
@@ -138,7 +193,7 @@ static hr NT_MS_ABI source_create(void *self,void **out,const void *format,uint3
         FAudioSourceVoice *native=NULL;
         result=(hr)FAudio_CreateSourceVoice(e->native,&native,&fmt,flags,ratio,NULL,NULL,NULL);
         if(!result && native) {
-            *v=(struct voice){source_vt,native,e,SOURCE,fmt.nChannels,fmt.nBlockAlign,fmt.nSamplesPerSec,ratio,flags};*out=v;
+            *v=(struct voice){source_vt,native,e,SOURCE,fmt.nChannels,fmt.nBlockAlign,fmt.nSamplesPerSec,ratio,flags,NULL};*out=v;
         } else if(!result)result=INVALID;
     }
     pthread_mutex_unlock(&lock);return result;
@@ -153,7 +208,7 @@ static hr NT_MS_ABI submix_create(void *self,void **out,uint32_t channels,uint32
     if(e && master_find(e) && v) {
         FAudioSubmixVoice *native=NULL;
         result=(hr)FAudio_CreateSubmixVoice(e->native,&native,channels,rate,flags,stage,NULL,NULL);
-        if(!result && native){*v=(struct voice){submix_vt,native,e,SUBMIX,channels,0,rate,0,flags};*out=v;}
+        if(!result && native){*v=(struct voice){submix_vt,native,e,SUBMIX,channels,0,rate,0,flags,NULL};*out=v;}
         else if(!result)result=INVALID;
     }
     pthread_mutex_unlock(&lock);return result;
@@ -172,16 +227,64 @@ static void NT_MS_ABI details(void *self,void *out)
 {pthread_mutex_lock(&lock);struct voice *v=voice_find(self);if(v && out){FAudioVoiceDetails d;FAudioVoice_GetVoiceDetails(v->native,&d);memcpy(out,&d,sizeof(d));}pthread_mutex_unlock(&lock);}
 static hr NT_MS_ABI outputs(void *self,const void *sends)
 {pthread_mutex_lock(&lock);struct voice *v=voice_find(self);hr r=v && v->kind!=MASTER && !sends?(hr)FAudioVoice_SetOutputVoices(v->native,NULL):UNSUPPORTED;pthread_mutex_unlock(&lock);return r;}
+struct guest_effect_desc {void *effect;int32_t enabled;uint32_t channels;};
+struct guest_effect_chain {uint32_t count;const struct guest_effect_desc *desc;};
+_Static_assert(sizeof(struct guest_effect_desc)==16&&sizeof(struct guest_effect_chain)==16,"Win64 effect chain");
+/* Native factories only, one effect and unchanged channel count. FAudio
+ * owns DSP and processing; never call a guest XAPO on its mixer thread. */
+static hr set_effect(struct voice *v,const struct guest_effect_chain *chain)
+{
+    struct effect *e=NULL;FAudioEffectDescriptor desc={0};FAudioEffectChain native={0};
+    if(chain&&chain->count){
+        if(chain->count!=1||!chain->desc)return UNSUPPORTED;
+        e=effect_find(chain->desc->effect);
+        if(!e||e->attached||chain->desc->channels!=v->channels)return UNSUPPORTED;
+        if(e->kind==REVERB&&(v->channels!=1&&v->channels!=2))return UNSUPPORTED;
+        if(e->kind==REVERB&&(v->rate<20000||v->rate>48000))return UNSUPPORTED;
+        desc=(FAudioEffectDescriptor){e->native,chain->desc->enabled!=0,v->channels};
+        native=(FAudioEffectChain){1,&desc};
+    }
+    hr r=(hr)FAudioVoice_SetEffectChain(v->native,e?&native:NULL);
+    if(!r){
+        detach_effect(v);
+        if(e){++e->refs;++e->attached;v->effect=e;}
+    }
+    return r;
+}
 static hr NT_MS_ABI effects(void *self,const void *chain)
-{pthread_mutex_lock(&lock);struct voice *v=voice_find(self);hr r=v && !chain?(hr)FAudioVoice_SetEffectChain(v->native,NULL):UNSUPPORTED;pthread_mutex_unlock(&lock);return r;}
-/* XAPO effects require an additional COM bridge. Filters are native
- * FAudio operations on voices created with USEFILTER. */
-static hr NT_MS_ABI effect_switch(void *s,uint32_t i,uint32_t o){(void)s;(void)i;(void)o;return UNSUPPORTED;}
-static void NT_MS_ABI effect_state(void *s,uint32_t i,int32_t *out){(void)s;(void)i;if(out)*out=0;}
+{pthread_mutex_lock(&lock);struct voice *v=voice_find(self);hr r=v?set_effect(v,chain):INVALID;pthread_mutex_unlock(&lock);return r;}
+static hr effect_switch(void *s,uint32_t i,uint32_t o,bool enabled)
+{
+    pthread_mutex_lock(&lock);struct voice *v=voice_find(s);hr r=INVALID;
+    if(v&&v->effect&&!i&&o!=UINT32_MAX)
+        r=(hr)(enabled?FAudioVoice_EnableEffect(v->native,i,o):FAudioVoice_DisableEffect(v->native,i,o));
+    pthread_mutex_unlock(&lock);return r;
+}
+static hr NT_MS_ABI effect_enable(void *s,uint32_t i,uint32_t o){return effect_switch(s,i,o,true);}
+static hr NT_MS_ABI effect_disable(void *s,uint32_t i,uint32_t o){return effect_switch(s,i,o,false);}
+static void NT_MS_ABI effect_state(void *s,uint32_t i,int32_t *out)
+{
+    if(!out)return;
+    pthread_mutex_lock(&lock);struct voice *v=voice_find(s);*out=0;
+    if(v&&v->effect&&!i)FAudioVoice_GetEffectState(v->native,i,out);
+    pthread_mutex_unlock(&lock);
+}
+/* Reverb uses FAudio's native default parameters. Full XAPO parameter
+ * validation and arbitrary guest XAPO implementations are not admitted. */
 static hr NT_MS_ABI effect_set(void *s,uint32_t i,const void *p,uint32_t n,uint32_t o)
 {(void)s;(void)i;(void)p;(void)n;(void)o;return UNSUPPORTED;}
+struct guest_meter {float *peak,*rms;uint32_t channels;};
 static hr NT_MS_ABI effect_get(void *s,uint32_t i,void *p,uint32_t n)
-{(void)s;(void)i;(void)p;(void)n;return UNSUPPORTED;}
+{
+    if(!p||n!=sizeof(struct guest_meter))return BAD;
+    pthread_mutex_lock(&lock);struct voice *v=voice_find(s);hr r=INVALID;
+    const struct guest_meter *m=p;
+    if(v&&v->effect&&v->effect->kind==METER&&!i&&m->channels==v->channels&&m->peak&&m->rms){
+        FAudioFXVolumeMeterLevels levels={m->peak,m->rms,m->channels};
+        r=(hr)FAudioVoice_GetEffectParameters(v->native,0,&levels,sizeof(levels));
+    }
+    pthread_mutex_unlock(&lock);return r;
+}
 static hr NT_MS_ABI filter_set(void *s,const void *p,uint32_t o)
 {
     if(!p || o==UINT32_MAX)return BAD;
@@ -297,10 +400,10 @@ static hr NT_MS_ABI rate_set(void *self,uint32_t rate)
 }
 static hr NT_MS_ABI channel_mask(void *self,uint32_t *out)
 {pthread_mutex_lock(&lock);struct voice *v=voice_find(self);hr r=v && v->kind==MASTER && out?(hr)FAudioMasteringVoice_GetChannelMask(v->native,out):INVALID;pthread_mutex_unlock(&lock);return r;}
-#define VOICE_BASE METHOD(details),METHOD(outputs),METHOD(effects),METHOD(effect_switch),METHOD(effect_switch),METHOD(effect_state),METHOD(effect_set),METHOD(effect_get),METHOD(filter_set),METHOD(filter_get),METHOD(output_filter_set),METHOD(output_filter_get),METHOD(volume_set),METHOD(volume_get),METHOD(channels_set),METHOD(channels_get),METHOD(matrix_set),METHOD(matrix_get),METHOD(destroy)
+#define VOICE_BASE METHOD(details),METHOD(outputs),METHOD(effects),METHOD(effect_enable),METHOD(effect_disable),METHOD(effect_state),METHOD(effect_set),METHOD(effect_get),METHOD(filter_set),METHOD(filter_get),METHOD(output_filter_set),METHOD(output_filter_get),METHOD(volume_set),METHOD(volume_get),METHOD(channels_set),METHOD(channels_get),METHOD(matrix_set),METHOD(matrix_get),METHOD(destroy)
 static const nt_guest_proc engine_vt[13]={METHOD(query),METHOD(addref),METHOD(release),METHOD(register_callbacks),METHOD(unregister_callbacks),METHOD(source_create),METHOD(submix_create),METHOD(master_create),METHOD(start_engine),METHOD(stop_engine),METHOD(commit),METHOD(performance),METHOD(debug)};
 static const nt_guest_proc source_vt[29]={VOICE_BASE,METHOD(start),METHOD(stop),METHOD(submit),METHOD(flush),METHOD(discontinuity),METHOD(exit_loop),METHOD(state),METHOD(ratio_set),METHOD(ratio_get),METHOD(rate_set)};
 static const nt_guest_proc master_vt[20]={VOICE_BASE,METHOD(channel_mask)};
 static const nt_guest_proc submix_vt[19]={VOICE_BASE};
 void nt_runtime_close_xaudio(void)
-{pthread_mutex_lock(&lock);for(unsigned i=0;i<ENGINE_MAX;i++)if(engines[i].native)drop_engine(&engines[i]);pthread_mutex_unlock(&lock);}
+{pthread_mutex_lock(&lock);for(unsigned i=0;i<ENGINE_MAX;i++)if(engines[i].native)drop_engine(&engines[i]);for(unsigned i=0;i<EFFECT_MAX;i++)if(effect_objects[i]){effect_objects[i]->refs=1;effect_unref(effect_objects[i]);}pthread_mutex_unlock(&lock);}

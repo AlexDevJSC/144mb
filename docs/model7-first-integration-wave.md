@@ -158,3 +158,12 @@ IAudioSessionControl exposes state, name, icon and grouping. No additional
 mixer-thread mutex. Session notification callbacks, global session manager,
 endpoint volume and physical exclusive access remain unsupported.
 PE test checks session and volume contracts. No claim of physical output.
+
+Native XAPO subset: CreateAudioVolumeMeter on XAudio2 2.8/2.9 and
+CreateAudioReverb on 2.8 create retained IUnknown wrappers of FAudioFX.
+SetEffectChain admits a single known native effect with unchanged channel
+count; enable/disable, state and volume meter peak/RMS use actual FAudio.
+The effect stays alive after the caller releases it. Native reverb uses
+default parameters. Guest-defined IXAPO processing, direct IXAPO QI,
+CreateFX and 2.9 reverb parameters remain unsupported. PE fixture checks
+native meter attachment, enable/disable, parameters and ownership.

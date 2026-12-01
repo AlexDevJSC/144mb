@@ -53,6 +53,28 @@ static int run(const char *dll)
     if(set_filter(source,&filter,0))return 16;
     get_filter(source,&actual);
     if(actual.type!=filter.type || actual.frequency!=filter.frequency || actual.q!=filter.q)return 17;
+    typedef HRESULT (WINAPI *fx_factory)(iface **);
+    typedef HRESULT (WINAPI *chain_fn)(iface *,const void *);
+    typedef HRESULT (WINAPI *switch_fn)(iface *,UINT32,UINT32);
+    typedef void (WINAPI *fx_state_fn)(iface *,UINT32,BOOL *);
+    FARPROC fxf=GetProcAddress(module,"CreateAudioVolumeMeter");fx_factory make_meter;
+    if(!fxf)return 18;
+    __builtin_memcpy(&make_meter,&fxf,sizeof(make_meter));
+    iface *meter=NULL;
+    if(make_meter(&meter)||!meter)return 19;
+    struct {void *effect;int32_t enabled;uint32_t channels;} desc={meter,1,1};
+    struct {uint32_t count;const void *desc;} chain={1,&desc};
+    METHOD(source,2,chain_fn,set_chain);
+    METHOD(source,3,switch_fn,enable_fx);
+    METHOD(source,4,switch_fn,disable_fx);
+    METHOD(source,5,fx_state_fn,fx_state);
+    METHOD(meter,2,release_fn,release_meter);
+    BOOL active=FALSE;
+    if(set_chain(source,&chain)||disable_fx(source,0,0))return 20;
+    fx_state(source,0,&active);if(active)return 21;
+    if(enable_fx(source,0,0))return 22;
+    fx_state(source,0,&active);if(!active)return 23;
+    release_meter(meter); /* voice owns the native effect until destruction */
     float volume=0;
     if(set_volume(source,0.5f,0))return 7;
     get_volume(source,&volume);if(volume!=0.5f)return 8;
@@ -71,6 +93,11 @@ static int run(const char *dll)
     get_state(source,&s,0);
     for(unsigned i=0;i<400 && s.queued;i++){Sleep(10);get_state(source,&s,0);}
     if(s.queued || s.samples!=0)return 15;
+    typedef HRESULT (WINAPI *meter_get_fn)(iface *,UINT32,void *,UINT32);
+    METHOD(source,7,meter_get_fn,meter_get);
+    float peak=0,rms=0;
+    struct {float *peak,*rms;uint32_t channels;} levels={&peak,&rms,1};
+    if(meter_get(source,0,&levels,sizeof(levels))||peak<0||rms<0)return 24;
     destroy_source(source);destroy_master(master);
     if(release(engine)!=0 || !FreeLibrary(module))return 13;
     return 0;

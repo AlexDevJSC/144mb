@@ -936,10 +936,13 @@ static const struct runtime_export fluid_exports[] = {
  * Only implemented exports are published; effects and legacy COM are not. */
 static const struct runtime_export xaudio28_exports[] = {
     {"XAudio2Create",(nt_guest_proc)nt_XAudio28Create,1},
+    {"CreateAudioReverb",(nt_guest_proc)nt_CreateAudioReverb,2},
+    {"CreateAudioVolumeMeter",(nt_guest_proc)nt_CreateAudioVolumeMeter,3},
     {"XAudio2CreateWithVersionInfo",(nt_guest_proc)nt_XAudio28CreateWithVersionInfo,7},
 };
 static const struct runtime_export xaudio29_exports[] = {
     {"XAudio2Create",(nt_guest_proc)nt_XAudio29Create,1},
+    {"CreateAudioVolumeMeter",(nt_guest_proc)nt_CreateAudioVolumeMeter,3},
     {"XAudio2CreateWithVersionInfo",(nt_guest_proc)nt_XAudio29CreateWithVersionInfo,7},
 };
 static const struct runtime_export x3daudio_exports[] = {
