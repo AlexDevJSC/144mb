@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager, ExitStack
 import hashlib
 import re
+import resource
 import struct
 import tempfile
 import json
@@ -185,14 +186,207 @@ def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected):
     return 0
 
 
+
+MSI_MAX=64*1024*1024
+MSI_TABLE_MAX=1024*1024
+MSI_ID=re.compile(r'[A-Za-z_][A-Za-z0-9_.]{0,71}',re.ASCII)
+MSI_SAFE_TABLES={'File','Media','Component','Directory','Feature','FeatureComponents',
+                 'Property','MsiFileHash','InstallExecuteSequence','InstallUISequence',
+                 'AdminExecuteSequence','AdminUISequence','AdvtExecuteSequence',
+                 '_SummaryInformation','_ForceCodepage','_Tables','_Columns'}
+
+
+@contextmanager
+def verified_msi(path,digest):
+    if path.suffix.lower()!='.msi' or not re.fullmatch(r'[0-9a-f]{64}',digest):
+        raise ValueError('expected .msi and lowercase SHA256')
+    with tempfile.TemporaryDirectory(prefix='ntnative-msi-') as tmp:
+        target=Path(tmp)/'package.msi'
+        stage_sidecar(path,target,digest,MSI_MAX)
+        with target.open('rb') as stream:
+            if stream.read(8)!=bytes.fromhex('d0cf11e0a1b11ae1'):
+                raise ValueError('expected MSI compound storage header')
+        yield target
+
+
+def msiinfo(package,*args,limit=MSI_TABLE_MAX):
+    """Only call the distribution's msiinfo (libmsi/Wine-derived database
+    parser), never Wine, msiexec, package-supplied code or shell commands."""
+    executable=Path('/usr/bin/msiinfo')
+    info=executable.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+        raise ValueError('untrusted system msiinfo')
+    def limits():
+        resource.setrlimit(resource.RLIMIT_FSIZE,(limit,limit))
+        resource.setrlimit(resource.RLIMIT_CPU,(20,20))
+        resource.setrlimit(resource.RLIMIT_AS,(512*1024*1024,512*1024*1024))
+        resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    with tempfile.TemporaryDirectory(prefix='ntnative-msi-reader-') as tmp:
+        with tempfile.TemporaryFile(dir=tmp) as out,tempfile.TemporaryFile(dir=tmp) as err:
+            cmd=[str(executable),args[0],str(package),*args[1:]]
+            result=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=out,stderr=err,
+                                  cwd=tmp,env={'PATH':'/usr/bin:/bin','LC_ALL':'C.UTF-8',
+                                               'HOME':tmp,'TMPDIR':tmp},
+                                  timeout=30,preexec_fn=limits)
+            out.seek(0)
+            data=out.read(limit+1)
+            if result.returncode or len(data)>limit:
+                raise ValueError('msiinfo failed or exceeded its output limit: '+args[0])
+            return data
+
+
+def msi_table(reader,package,name):
+    text=reader(package,'export',name).decode('utf-8')
+    lines=text.splitlines()
+    if len(lines)<3: raise ValueError('invalid MSI IDT: '+name)
+    columns=lines[0].split('\t')
+    if len(columns)!=len(set(columns)) or len(columns)!=len(lines[1].split('\t')) or \
+       lines[2].split('\t')[0]!=name:
+        raise ValueError('invalid MSI table schema: '+name)
+    if len(lines)>4099: raise ValueError('MSI row limit exceeded')
+    result=[]
+    for line in lines[3:]:
+        cells=line.split('\t')
+        if len(cells)!=len(columns): raise ValueError('invalid MSI row: '+name)
+        result.append(dict(zip(columns,cells)))
+    return result
+
+
+def msi_metadata(package,reader=msiinfo):
+    tables=reader(package,'tables').decode('utf-8').splitlines()
+    if len(tables)>256 or len(set(tables))!=len(tables) or \
+       any(not MSI_ID.fullmatch(t) for t in tables):
+        raise ValueError('invalid MSI table list')
+    if 'File' not in tables or 'Media' not in tables:
+        raise ValueError('MSI does not contain File and Media tables')
+    rows=msi_table(reader,package,'File')
+    media=msi_table(reader,package,'Media')
+    if not 1<=len(rows)<=128 or len(media)!=1:
+        raise ValueError('expected 1..128 files in one cabinet')
+    cabinet=media[0].get('Cabinet','')
+    try:
+        last=int(media[0]['LastSequence'])
+        disk=int(media[0]['DiskId'])
+    except (ValueError,KeyError) as e:
+        raise ValueError('invalid MSI Media table') from e
+    if disk!=1 or not 1<=last<=32767 or not cabinet.startswith('#') or \
+       not MSI_ID.fullmatch(cabinet[1:]):
+        raise ValueError('only one embedded cabinet is supported')
+    files={}; sequences=set(); total=0
+    for row in rows:
+        try:
+            file_id=row['File']; name=row['FileName'].split('|')[-1]
+            size=int(row['FileSize']); sequence=int(row['Sequence'])
+        except (ValueError,KeyError) as e:
+            raise ValueError('invalid MSI File table') from e
+        if not MSI_ID.fullmatch(file_id) or file_id in files or sequence in sequences or \
+           not 1<=sequence<=last or not 0<=size<=MSI_MAX or \
+           not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_. -]{0,119}',name,re.ASCII) or \
+           name.endswith(('.', ' ')) or '..' in name:
+            raise ValueError('unsupported file record')
+        total+=size
+        if total>MSI_MAX: raise ValueError('MSI payload exceeds byte limit')
+        sequences.add(sequence);files[file_id]={'name':name,'size':size,'sequence':sequence}
+    return {'tables':tables,'cabinet':cabinet[1:],'files':files,'bytes':total,
+            'unsupported_tables':sorted(set(tables)-MSI_SAFE_TABLES),
+            'standard_actions_executed':False,'custom_actions_executed':False}
+
+
+def msi_file_map(items,metadata):
+    result={}; destinations=set()
+    for item in items:
+        file_id,sep,rest=item.partition('=')
+        path,sep2,digest=rest.rpartition('=')
+        if not sep or not sep2 or file_id in result or file_id not in metadata['files']:
+            raise ValueError('invalid/duplicate MSI file ID')
+        expected_files([path+'='+digest])
+        if path.casefold() in destinations or path.rsplit('/',1)[-1].casefold()!=metadata['files'][file_id]['name'].casefold():
+            raise ValueError('duplicate destination or filename mismatch')
+        if path.split('/')[0].casefold() not in ('program files','program files (x86)','programdata'):
+            raise ValueError('MSI payload destination must be an application data directory')
+        for component in path.split('/'):
+            if component.split('.')[0].upper() in ('CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]):
+                raise ValueError('reserved Windows path component')
+        result[file_id]=(path,digest);destinations.add(path.casefold())
+    if set(result)!=set(metadata['files']):
+        raise ValueError('explicit path and SHA256 required for every MSI File row')
+    return result
+
+
+def install_msi_payload(env,deps,ident,new_id,package,metadata,mapping):
+    if metadata['unsupported_tables']:
+        raise ValueError('unsupported MSI tables: '+', '.join(metadata['unsupported_tables']))
+    if ident==new_id: raise ValueError('destination must be a different app')
+    state=deps['xdg']('XDG_STATE_HOME','.local/state')
+    if os.path.lexists(state/'nt-native-apps'/new_id):
+        raise ValueError('destination profile already exists')
+    cabinet=msiinfo(package,'extract',metadata['cabinet'],limit=MSI_MAX)
+    payloads=deps['cab_members'](cabinet,list(mapping),True)
+    # Validate every byte before creating or mutating a profile.
+    for file_id,(_,digest) in mapping.items():
+        data=payloads[file_id]
+        if len(data)!=metadata['files'][file_id]['size'] or hashlib.sha256(data).hexdigest()!=digest:
+            raise ValueError('MSI payload size/hash mismatch: '+file_id)
+    with env['idle_guard'](ident),env['idle_guard'](new_id):
+        with tempfile.TemporaryDirectory(prefix='ntnative-msi-stage-') as tmp:
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+            try:
+                with ExitStack() as stack:
+                    try: src=stack.enter_context(deps['drive'](ident))
+                    except FileNotFoundError: src=None
+                    if src is not None:
+                        captured=env['scan'](src,fd)
+                        if env['scan'](src)!=captured:
+                            raise ValueError('source profile changed')
+                for file_id,(path,digest) in mapping.items():
+                    target=Path(tmp)
+                    for part in path.split('/')[:-1]:
+                        hits=[p for p in target.iterdir() if p.name.casefold()==part.casefold()]
+                        if len(hits)>1: raise ValueError('casefold collision')
+                        if hits:
+                            target=hits[0]
+                            if not target.is_dir() or target.is_symlink(): raise ValueError('not a directory')
+                        else:
+                            target=target/part;target.mkdir(mode=0o700)
+                    name=path.rsplit('/',1)[-1]
+                    if any(p.name.casefold()==name.casefold() for p in target.iterdir()):
+                        raise ValueError('MSI payload would overwrite existing file')
+                    with (target/name).open('xb') as stream:
+                        os.fchmod(stream.fileno(),0o600)
+                        stream.write(payloads[file_id]);stream.flush();os.fsync(stream.fileno())
+                result=env['scan'](fd)
+                check_postconditions(result,{path.casefold():digest for path,digest in mapping.values()})
+                env['install_new'](deps,fd,new_id,result)
+            finally: os.close(fd)
+    return {'app_id':new_id,'files':len(mapping),'bytes':metadata['bytes'],
+            'payload_installed':True,'msi_registered':False,'catalog_created':False,
+            'standard_actions_executed':False,'custom_actions_executed':False}
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe','inspect-msi','install-msi-payload')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); p.add_argument('--msi-file',action='append',default=[],metavar='FILE_ID=C_RELATIVE_PATH=SHA256'); a=p.parse_args()
     try:
         helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
         env=runpy.run_path(str(helper))
         tool=env['tool']; deps=runpy.run_path(str(tool('ntnative-deps'))); env['offline'](deps)
         launch=runpy.run_path(str(tool('ntnative-open'))); cfg=launch['catalog_profile'](a.profile)
+        if a.action in ('inspect-msi','install-msi-payload'):
+            if not a.file or not a.sha256 or a.online or a.replace_registry or a.argument or a.sidecar or a.expect_file:
+                raise ValueError('MSI requires --file and --sha256, no EXE or online options')
+            with verified_msi(a.file,a.sha256) as package:
+                metadata=msi_metadata(package)
+                if a.action=='inspect-msi':
+                    if a.new_app or a.msi_file or a.offline_confirm:
+                        raise ValueError('MSI inspection does not accept installation options')
+                    print(json.dumps(metadata));return 0
+                if not a.offline_confirm or not a.new_app:
+                    raise ValueError('MSI payload install requires explicit offline confirmation and new app')
+                installer_policy(cfg)
+                mapping=msi_file_map(a.msi_file,metadata)
+                print(json.dumps(install_msi_payload(env,deps,cfg['app_id'],deps['ident'](a.new_app),package,metadata,mapping)))
+                return 0
+        if a.msi_file: raise ValueError('--msi-file requires install-msi-payload')
         if a.action=='install-exe':
             if not a.offline_confirm or not a.file or not a.sha256 or a.online or a.replace_registry:
                 raise ValueError('install-exe requires --file, --sha256, --offline-confirm; no online or registry replacement')
