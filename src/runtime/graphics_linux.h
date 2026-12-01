@@ -26,4 +26,9 @@ LUID nt_vulkan_adapter_luid(const struct nt_vulkan_adapters *adapters,uint32_t i
 bool nt_dxgi_adapter_info(IUnknown *object, struct vkd3d_instance **instance,
                           VkPhysicalDevice *physical, LUID *luid);
 
+/* Private fence event for graphics; not a new guest HANDLE authority. */
+uintptr_t nt_graphics_fence_create(void);
+bool nt_graphics_fence_wait(uintptr_t event,uint32_t milliseconds);
+void nt_graphics_fence_close(uintptr_t event);
+
 #endif
