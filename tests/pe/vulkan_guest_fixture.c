@@ -6,7 +6,7 @@ void *memset(void *destination,int value,size_t size) {
     for(size_t i=0;i<size;i++) p[i]=(unsigned char)value;
     return destination;
 }
-int fixture_entry(void) {
+int import_fixture_entry(void) {
     PFN_vkCreateInstance create=(PFN_vkCreateInstance)vkGetInstanceProcAddr(NULL,"vkCreateInstance");
     PFN_vkEnumerateInstanceVersion version=(PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(NULL,"vkEnumerateInstanceVersion");
     uint32_t api=0;
