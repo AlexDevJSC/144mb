@@ -32,6 +32,7 @@ static struct device_record *device_find(VkDevice h) {
 }
 #include "vulkan_transfer.inc"
 #include "vulkan_image_guest.inc"
+#include "vulkan_compute_guest.inc"
 #include "vulkan_wsi_guest.inc"
 #include "vulkan_swap_guest.inc"
 
@@ -240,7 +241,7 @@ static const char *const instance_names[]={"vkDestroyInstance","vkEnumeratePhysi
 static const char *const surface_names[]={"vkDestroySurfaceKHR","vkGetPhysicalDeviceSurfaceSupportKHR","vkGetPhysicalDeviceSurfaceCapabilitiesKHR","vkGetPhysicalDeviceSurfaceFormatsKHR","vkGetPhysicalDeviceSurfacePresentModesKHR",NULL};
 static const char *const win32_names[]={"vkCreateWin32SurfaceKHR","vkGetPhysicalDeviceWin32PresentationSupportKHR",NULL};
 static const char *const swap_names[]={"vkCreateSwapchainKHR","vkDestroySwapchainKHR","vkGetSwapchainImagesKHR","vkAcquireNextImageKHR","vkQueuePresentKHR",NULL};
-static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle","vkCreateBuffer","vkDestroyBuffer","vkGetBufferMemoryRequirements","vkAllocateMemory","vkFreeMemory","vkBindBufferMemory","vkMapMemory","vkUnmapMemory","vkCreateCommandPool","vkDestroyCommandPool","vkAllocateCommandBuffers","vkFreeCommandBuffers","vkBeginCommandBuffer","vkEndCommandBuffer","vkResetCommandBuffer","vkCmdFillBuffer","vkCmdCopyBuffer","vkCreateFence","vkDestroyFence","vkGetFenceStatus","vkResetFences","vkWaitForFences","vkQueueSubmit","vkCreateSemaphore","vkDestroySemaphore","vkCmdPipelineBarrier","vkCmdClearColorImage","vkCreateImage","vkDestroyImage","vkGetImageMemoryRequirements","vkBindImageMemory","vkCreateImageView","vkDestroyImageView","vkCmdCopyImageToBuffer",NULL};
+static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle","vkCreateBuffer","vkDestroyBuffer","vkGetBufferMemoryRequirements","vkAllocateMemory","vkFreeMemory","vkBindBufferMemory","vkMapMemory","vkUnmapMemory","vkCreateCommandPool","vkDestroyCommandPool","vkAllocateCommandBuffers","vkFreeCommandBuffers","vkBeginCommandBuffer","vkEndCommandBuffer","vkResetCommandBuffer","vkCmdFillBuffer","vkCmdCopyBuffer","vkCreateFence","vkDestroyFence","vkGetFenceStatus","vkResetFences","vkWaitForFences","vkQueueSubmit","vkCreateSemaphore","vkDestroySemaphore","vkCmdPipelineBarrier","vkCmdClearColorImage","vkCreateImage","vkDestroyImage","vkGetImageMemoryRequirements","vkBindImageMemory","vkCreateImageView","vkDestroyImageView","vkCmdCopyImageToBuffer","vkCreateShaderModule","vkDestroyShaderModule","vkCreateDescriptorSetLayout","vkDestroyDescriptorSetLayout","vkCreateDescriptorPool","vkDestroyDescriptorPool","vkAllocateDescriptorSets","vkUpdateDescriptorSets","vkCreatePipelineLayout","vkDestroyPipelineLayout","vkCreateComputePipelines","vkDestroyPipeline","vkCmdBindPipeline","vkCmdBindDescriptorSets","vkCmdDispatch",NULL};
 static bool named(const char *name,const char *const *list) {
     if(!name) return false;
     for(;*list;list++) if(!strcmp(name,*list)) return true;

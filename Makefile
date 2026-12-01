@@ -49,7 +49,7 @@ VKD3D_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,d3d12_linux.o dxgi_linux.o d3d
 $(BUILD_DIR)/runtime-exports.o: override CPPFLAGS += -DNT_HAVE_VKD3D
 $(BUILD_DIR)/runtime-exports.o $(VKD3D_OBJECTS): src/runtime/graphics.h
 $(VKD3D_OBJECTS): src/runtime/graphics_linux.h
-$(BUILD_DIR)/runtime-vulkan_guest.o: src/runtime/vulkan_guest.h src/runtime/vulkan_transfer.inc src/runtime/vulkan_wsi_guest.inc src/runtime/vulkan_swap_guest.inc src/runtime/vulkan_image_guest.inc src/runtime/desktop.h
+$(BUILD_DIR)/runtime-vulkan_guest.o: src/runtime/vulkan_guest.h src/runtime/vulkan_transfer.inc src/runtime/vulkan_wsi_guest.inc src/runtime/vulkan_swap_guest.inc src/runtime/vulkan_image_guest.inc src/runtime/vulkan_compute_guest.inc src/runtime/desktop.h
 $(BUILD_DIR)/runtime-vulkan_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
 $(VKD3D_OBJECTS): override CPPFLAGS += $(VKD3D_CFLAGS)
 $(BUILD_DIR)/runtime-dxgi_linux.o: override CPPFLAGS += $(DESKTOP_CFLAGS)

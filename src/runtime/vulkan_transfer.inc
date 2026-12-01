@@ -11,7 +11,9 @@ struct guest_buffer {VkBuffer handle; VkDeviceSize size; VkBufferUsageFlags usag
 struct guest_memory {VkDeviceMemory handle; VkDeviceSize size; uint32_t type; bool mapped;};
 struct guest_pool {VkCommandPool handle; uint32_t family; VkCommandPoolCreateFlags flags;};
 enum guest_cmd_state {CMD_FREE,CMD_INITIAL,CMD_RECORDING,CMD_EXECUTABLE,CMD_PENDING,CMD_POISONED};
-struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state; VkCommandBufferUsageFlags usage;VkImage wsi_image;VkImageLayout first_layout,layout;};
+struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state; VkCommandBufferUsageFlags usage;VkImage wsi_image;VkImageLayout first_layout,layout;VkPipeline compute_pipeline;VkDescriptorSet compute_set;VkPipelineLayout compute_layout;};
+static void guest_compute_cleanup(struct device_record *d);
+static bool guest_compute_buffer_ref(struct device_record *d,VkBuffer buffer);
 static bool guest_wsi_submit_validate(struct device_record *d,VkQueue queue,struct guest_command *c);
 static void guest_wsi_submit_apply(struct device_record *d,VkQueue queue,struct guest_command *c);
 enum semaphore_state {SEM_IDLE,SEM_SIGNAL_SUBMITTED,SEM_WAIT_SUBMITTED};
@@ -130,6 +132,7 @@ static void transfer_cleanup(struct device_record *d)
 {
     struct transfer_state *s=&transfer[d-devices];
     for(size_t i=0;i<TRANSFER_POOLS;i++) if(s->pools[i].handle) vkDestroyCommandPool(d->handle,s->pools[i].handle,NULL);
+    guest_compute_cleanup(d);
     for(size_t i=0;i<TRANSFER_BUFFERS;i++) if(s->buffers[i].handle) vkDestroyBuffer(d->handle,s->buffers[i].handle,NULL);
     for(size_t i=0;i<TRANSFER_VIEWS;i++) if(s->views[i].handle) vkDestroyImageView(d->handle,s->views[i].handle,NULL);
     for(size_t i=0;i<TRANSFER_IMAGES;i++) if(s->images[i].handle) vkDestroyImage(d->handle,s->images[i].handle,NULL);
@@ -151,7 +154,7 @@ VkResult NT_MS_ABI nt_vkCreateBuffer(VkDevice device,const VkBufferCreateInfo *i
     *out=VK_NULL_HANDLE;
     if(!info || allocator || info->sType!=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO || info->pNext ||
        info->flags || !info->size || info->size>TRANSFER_LIMIT || !info->usage ||
-       (info->usage&~(VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT)) ||
+       (info->usage&~(VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) ||
        info->sharingMode!=VK_SHARING_MODE_EXCLUSIVE || info->queueFamilyIndexCount)
         return VK_ERROR_FEATURE_NOT_PRESENT;
     pthread_mutex_lock(&lock);
@@ -170,7 +173,7 @@ void NT_MS_ABI nt_vkDestroyBuffer(VkDevice device,VkBuffer buffer,const VkAlloca
     pthread_mutex_lock(&lock);
     struct transfer_state *s=transfer_find(device,NULL);
     struct guest_buffer *b=transfer_buffer(s,buffer);
-    if(b && !transfer_has_commands(s)) {vkDestroyBuffer(device,buffer,NULL);*b=(struct guest_buffer){0};}
+    if(b && !transfer_has_commands(s) && !guest_compute_buffer_ref(&devices[s-transfer],buffer)) {vkDestroyBuffer(device,buffer,NULL);*b=(struct guest_buffer){0};}
     pthread_mutex_unlock(&lock);
 }
 void NT_MS_ABI nt_vkGetBufferMemoryRequirements(VkDevice device,VkBuffer buffer,VkMemoryRequirements *out)
@@ -375,7 +378,7 @@ VkResult NT_MS_ABI nt_vkBeginCommandBuffer(VkCommandBuffer command,const VkComma
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
     if(c && c->state==CMD_INITIAL) {
         r=vkBeginCommandBuffer(command,info);
-        if(r==VK_SUCCESS) {c->state=CMD_RECORDING;c->usage=info->flags;c->wsi_image=VK_NULL_HANDLE;}
+        if(r==VK_SUCCESS) {c->state=CMD_RECORDING;c->usage=info->flags;c->wsi_image=VK_NULL_HANDLE;c->compute_pipeline=VK_NULL_HANDLE;c->compute_set=VK_NULL_HANDLE;c->compute_layout=VK_NULL_HANDLE;}
     }
     pthread_mutex_unlock(&lock);return r;
 }
@@ -400,7 +403,7 @@ VkResult NT_MS_ABI nt_vkResetCommandBuffer(VkCommandBuffer command,VkCommandBuff
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
     if(p && c->state!=CMD_PENDING && (p->flags&VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)) {
         r=vkResetCommandBuffer(command,flags);
-        if(r==VK_SUCCESS) {c->state=CMD_INITIAL;c->wsi_image=VK_NULL_HANDLE;}
+        if(r==VK_SUCCESS) {c->state=CMD_INITIAL;c->wsi_image=VK_NULL_HANDLE;c->compute_pipeline=VK_NULL_HANDLE;c->compute_set=VK_NULL_HANDLE;c->compute_layout=VK_NULL_HANDLE;}
     }
     pthread_mutex_unlock(&lock);return r;
 }
@@ -572,7 +575,7 @@ VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitI
         commands|=bit;
     }
     const VkPipelineStageFlags allowed=VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT|
-        VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     for(uint32_t i=0;i<info->waitSemaphoreCount;i++) {
         int n=transfer_semaphore_index(s,info->pWaitSemaphores[i]);
         if(n<0 || s->semaphores[n].state!=SEM_SIGNAL_SUBMITTED || (waits&(1u<<n)) ||
