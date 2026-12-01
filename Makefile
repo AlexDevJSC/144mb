@@ -1033,7 +1033,7 @@ $(BUILD_DIR)/fixture-streamline-graphics.a: tests/pe/streamline-graphics.def | $
 	$(MINGW_DLLTOOL) -d "$<" -l "$@"
 
 $(BUILD_DIR)/graphics-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
-	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32 -luser32 -lgdi32
 
 check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
