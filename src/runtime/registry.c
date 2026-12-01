@@ -16,11 +16,12 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { MAX_KEYS = 128, MAX_VALUE = 64 * 1024, REG_SZ = 1, REG_BINARY = 3, REG_DWORD = 4 };
+enum { MAX_KEYS = 128, MAX_VALUE = 64 * 1024, REG_SZ = 1, REG_EXPAND_SZ = 2, REG_BINARY = 3, REG_DWORD = 4, REG_QWORD = 11 };
 struct key { uintptr_t handle; char *path; uint32_t access; };
 static struct key keys[MAX_KEYS];
 static uintptr_t next_handle = 0x7a000001;
 static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static const char *registry_suffix(uint32_t type);
 static bool registry_subpath(const char *s);
 static bool registry_leaf(const uint16_t *name,char leaf[512]);
 static int32_t registry_guard(const char *key,int operation,int *fd);
@@ -162,7 +163,7 @@ static int32_t registry_query_value(uintptr_t handle, const uint16_t *name, uint
     int32_t error=registry_find_type(path,leaf,&kind);
     if(error) return error;
     if(!kind) return NT_ERROR_FILE_NOT_FOUND;
-    const char *suffix=kind==REG_SZ?".sz":kind==REG_DWORD?".dword":".bin";
+    const char *suffix=registry_suffix(kind);
     char filename[PATH_MAX];
     int written=snprintf(filename,sizeof(filename),"%s\\%s%s",path,leaf,suffix);
     if(written<0 || (size_t)written>=sizeof(filename)) return NT_ERROR_INVALID_NAME;
@@ -173,7 +174,7 @@ static int32_t registry_query_value(uintptr_t handle, const uint16_t *name, uint
     uint16_t *wide = NULL;
     uint32_t number;
     const void *bytes = content;
-    if (kind == REG_SZ) {
+    if (kind == REG_SZ || kind == REG_EXPAND_SZ) {
         const int32_t units = nt_MultiByteToWideChar(65001, 8, (const char *)content, (int32_t)length + 1, NULL, 0);
         if (units <= 0 || memchr(content, '\0', length) != NULL) {
             free(content);
@@ -201,6 +202,7 @@ static int32_t registry_query_value(uintptr_t handle, const uint16_t *name, uint
         length = sizeof(number);
         bytes = &number;
     }
+    if (kind == REG_QWORD && length != 8) { free(wide); free(content); return 13; }
     const bool fits = data == NULL || *size >= length;
     if (size != NULL)
         *size = length;
@@ -263,7 +265,7 @@ int32_t NT_MS_ABI nt_RegSetValueExA(uintptr_t handle,const char *name,uint32_t r
 {
     uint16_t wide[512];
     if(!registry_ansi_name(name,wide,512)) return NT_ERROR_INVALID_NAME;
-    if(type!=REG_SZ) return nt_RegSetValueExW(handle,name?wide:NULL,reserved,type,data,size);
+    if(type!=REG_SZ && type!=REG_EXPAND_SZ) return nt_RegSetValueExW(handle,name?wide:NULL,reserved,type,data,size);
     if(reserved || !data || !size || size>MAX_VALUE/2 || data[size-1] ||
        memchr(data,0,size-1)) return NT_ERROR_INVALID_PARAMETER;
     uint16_t *converted=malloc((size_t)size*sizeof(*converted));
@@ -289,7 +291,7 @@ static int32_t registry_query_ansi(uintptr_t handle,const uint16_t *name,
     if(status) {free(value);return status;}
     char *ansi=NULL;
     const unsigned char *bytes=value;
-    if(kind==REG_SZ) {
+    if(kind==REG_SZ || kind==REG_EXPAND_SZ) {
         int32_t n=nt_WideCharToMultiByte(0,0,(const uint16_t*)value,(int32_t)(length/2),NULL,0,NULL,NULL);
         if(n<=0) {free(value);return 13;}
         ansi=malloc((size_t)n);
