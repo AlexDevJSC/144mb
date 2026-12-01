@@ -35,6 +35,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/prctl.h>
 #include <sys/vfs.h>
 #include <unistd.h>
@@ -593,11 +594,15 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     }
     const char *gpu_preference = getenv("NT_HOST_GPU_PREFERENCE");
     const char *present_mode = getenv("NT_HOST_PRESENT_MODE");
+    const char *render_node=getenv("NT_HOST_GPU_RENDER_NODE");
+    const char *gpu_sync=getenv("NT_HOST_GPU_SYNC");
     const char *dll_native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
     const char *dll_external_allow = getenv("NT_HOST_DLL_EXTERNAL_ALLOW");
     const char *provider_lock = getenv("NT_HOST_PROVIDER_LOCK");
     struct nt_provider_lock parsed_lock;
-    if (nt_host_present_mode(present_mode)==NT_PRESENT_INVALID || !nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only) ||
+    if ((render_node && nt_host_render_minor(render_node)<0) || !nt_host_gpu_sync_valid(gpu_sync) ||
+        (render_node && gpu_preference && !strcmp(gpu_preference,"cpu")) ||
+        nt_host_present_mode(present_mode)==NT_PRESENT_INVALID || !nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only) ||
         !nt_host_dll_list_valid(dll_external_allow) ||
         !nt_provider_lock_parse(&parsed_lock, provider_lock)) {
         fputs("Invalid NT host graphics or DLL policy\n", stderr);
@@ -646,7 +651,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     const char *storage_socket = getenv("NT_FS4_PE_SERVICE_SOCKET");
     const char *storage_uid = getenv("NT_FS4_PE_SERVICE_UID");
     const bool service_pe = storage_socket && *storage_socket;
-    if (present_mode && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
+    if ((present_mode || render_node || gpu_sync) && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
         fputs("Presentation override requires ordinary unsupervised PE launch\n", stderr);
         return 2;
     }
@@ -719,6 +724,50 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     char profile_source[64] = {0};
     if (!service_pe)
         snprintf(profile_source, sizeof(profile_source), "/proc/self/fd/%d", profile);
+    /* Pin and validate exactly one explicitly requested render node. The
+     * only additional sysfs information is its own read-only device tree.
+     * SELinux, normal Unix device permissions and bwrap remain in force. */
+    char render_path[64]={0},render_source[64]={0},sys_path[PATH_MAX]={0},sys_source[64]={0},
+         sys_render[PATH_MAX]={0},sys_char[64]={0},sys_class[64]={0},sync_source[64]={0};
+    if(render_node) {
+        struct stat st,sys_st;
+        char link[128];
+        snprintf(render_path,sizeof(render_path),"/dev/dri/%s",render_node);
+        int fd=open(render_path,O_RDWR|O_CLOEXEC|O_NOFOLLOW);
+        if(fd<0 || fstat(fd,&st) || !S_ISCHR(st.st_mode) || st.st_uid!=0 ||
+           major(st.st_rdev)!=226 || minor(st.st_rdev)!=(unsigned)nt_host_render_minor(render_node)) {
+            if(fd>=0) close(fd);
+            fputs("Requested DRM render node unavailable or not authorized\n",stderr);return 2;
+        }
+        snprintf(link,sizeof(link),"/sys/class/drm/%s/device",render_node);
+        if(!realpath(link,sys_path) || strncmp(sys_path,"/sys/devices/",13) ||
+           stat(sys_path,&sys_st) || !S_ISDIR(sys_st.st_mode) || sys_st.st_uid ||
+           snprintf(sys_render,sizeof(sys_render),"%s/drm/%s",sys_path,render_node)>=(int)sizeof(sys_render)) {
+            close(fd);fputs("Cannot validate selected DRM device sysfs\n",stderr);return 2;
+        }
+        int sysfd=open(sys_path,O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(sysfd<0 || fstat(sysfd,&sys_st) || !S_ISDIR(sys_st.st_mode) || sys_st.st_uid) {
+            if(sysfd>=0) close(sysfd);
+            close(fd);return 2;
+        }
+        int inherited=inherit_mount_descriptor(fd),sys_inherited=inherit_mount_descriptor(sysfd);
+        if(inherited<0 || sys_inherited<0) return 2;
+        snprintf(render_source,sizeof(render_source),"/proc/self/fd/%d",inherited);
+        snprintf(sys_source,sizeof(sys_source),"/proc/self/fd/%d",sys_inherited);
+        snprintf(sys_char,sizeof(sys_char),"/sys/dev/char/226:%u",minor(st.st_rdev));
+        snprintf(sys_class,sizeof(sys_class),"/sys/class/drm/%s",render_node);
+    }
+    if(gpu_sync && !strcmp(gpu_sync,"ntsync")) {
+        struct stat st;
+        int fd=open("/dev/ntsync",O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+        if(fd<0 || fstat(fd,&st) || !S_ISCHR(st.st_mode) || st.st_uid!=0) {
+            if(fd>=0) close(fd);
+            fputs("Explicit NTSYNC device unavailable or not authorized\n",stderr);return 2;
+        }
+        int inherited=inherit_mount_descriptor(fd);
+        if(inherited<0) return 2;
+        snprintf(sync_source,sizeof(sync_source),"/proc/self/fd/%d",inherited);
+    }
     char *args[256];
     size_t n = 0;
 #define ADD(x) do { if (!add_arg(args, &n, 256, (char *)(x))) return 2; } while (0)
@@ -726,6 +775,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     ADD("--die-with-parent"); ADD("--unshare-all"); ADD("--new-session"); ADD("--as-pid-1");
     ADD("--clearenv"); ADD("--setenv"); ADD("PATH"); ADD("/usr/bin:/bin");
     if (present_mode != NULL) { ADD("--setenv"); ADD("NT_HOST_PRESENT_MODE"); ADD(present_mode); }
+    if(gpu_sync) {ADD("--setenv");ADD("NT_HOST_GPU_SYNC");ADD(gpu_sync);}
     if (gpu_preference != NULL) { ADD("--setenv"); ADD("NT_HOST_GPU_PREFERENCE"); ADD(gpu_preference); }
     if (dll_native_only != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_NATIVE_ONLY"); ADD(dll_native_only); }
     if (dll_external_allow != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_EXTERNAL_ALLOW"); ADD(dll_external_allow); }
@@ -741,6 +791,16 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     if (access("/lib64", F_OK) == 0) { ADD("--ro-bind"); ADD("/lib64"); ADD("/lib64"); }
     ADD("--ro-bind-try"); ADD("/etc/fonts"); ADD("/etc/fonts");
     ADD("--proc"); ADD("/proc"); ADD("--dev"); ADD("/dev");
+    if(render_node) {
+        ADD("--dir");ADD("/dev/dri");
+        ADD("--dev-bind");ADD(render_source);ADD(render_path);
+        ADD("--ro-bind");ADD(sys_source);ADD(sys_path);
+        ADD("--dir");ADD("/sys/dev/char");
+        ADD("--dir");ADD("/sys/class/drm");
+        ADD("--symlink");ADD(sys_render);ADD(sys_char);
+        ADD("--symlink");ADD(sys_render);ADD(sys_class);
+    }
+    if(*sync_source) {ADD("--dev-bind");ADD(sync_source);ADD("/dev/ntsync");}
     ADD("--tmpfs"); ADD("/tmp");
     if (service_pe) {
         ADD("--tmpfs"); ADD("/game");
