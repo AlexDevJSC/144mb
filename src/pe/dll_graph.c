@@ -279,6 +279,7 @@ static bool attach_module(struct pe_dll_graph *graph, struct graph_module *modul
     for (size_t i = 0; i < module->dependency_count; ++i)
         if (!attach_module(graph, module->dependencies[i])) {
             module->attaching = false;
+            module->failed = true;
             return false;
         }
     const uintptr_t address = (uintptr_t)module->image.base;
@@ -286,6 +287,7 @@ static bool attach_module(struct pe_dll_graph *graph, struct graph_module *modul
                             address + module->image.entry_rva : 0;
     if (!nt_runtime_guest_register_dll(address, module->image.size, entry, module->dos_path)) {
         module->attaching = false;
+        module->failed = true;
         return false;
     }
     module->registered = true;
@@ -396,8 +398,12 @@ uintptr_t pe_dll_graph_resolve(const char *module_name, const char *name,
     uintptr_t result = 0;
     if (graph->resolve_depth++ < MAX_DLLS) {
         struct graph_module *module = load_module(graph, module_name, false);
-        if (module != NULL)
-            result = 0; /* Query exports only after mapping is complete. */
+        /* A late forwarded export can introduce a DLL after startup.
+         * Initialize it before exposing code. Imports of a DLL still
+         * being mapped are instead attached by its dependency graph. */
+        if (module && !graph->loading && nt_guest_thread_teb()!=NULL &&
+            !module->attached && !module->attaching && !attach_module(graph,module))
+            module=NULL;
         if (module != NULL)
             (void)pe_image_resolve_export(&module->image, name, ordinal,
                                          pe_dll_graph_resolve, graph, &result);
@@ -451,12 +457,26 @@ static uintptr_t backend_getproc(void *context, uintptr_t base, const char *name
     return address;
 }
 
+static bool backend_acquire(void *context,uintptr_t base,bool pin)
+{
+    struct pe_dll_graph *graph=context;
+    pthread_mutex_lock(&graph->lock);
+    struct graph_module *module=find_base(graph,base);
+    bool ok=module && (pin || module->references<UINT32_MAX);
+    if(ok) {
+        if(pin) module->pinned=true;
+        else ++module->references;
+    }
+    pthread_mutex_unlock(&graph->lock);
+    return ok;
+}
+
 static bool backend_release(void *context, uintptr_t base)
 {
     struct pe_dll_graph *graph = context;
     pthread_mutex_lock(&graph->lock);
     struct graph_module *module = find_base(graph, base);
-    const bool valid = module != NULL;
+    const bool valid = module && (module->references || module->pinned);
     if (valid && module->references > 0)
         --module->references;
     if (valid && module->references == 0 && !module->pinned) {
@@ -558,7 +578,7 @@ static bool backend_prepare_thread(void *context, struct nt_guest_thread *thread
 static const struct nt_external_module_backend host_module_backend = {
     .owns_native = backend_owns_native,
     .load = backend_load, .find = backend_find, .getproc = backend_getproc,
-    .release = backend_release, .at = backend_at, .filename = backend_filename,
+    .release = backend_release, .acquire = backend_acquire, .at = backend_at, .filename = backend_filename,
     .thread_event = backend_thread_event,
     .prepare_thread = backend_prepare_thread
 };
