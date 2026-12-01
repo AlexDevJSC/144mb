@@ -75,6 +75,14 @@ uint16_t **NT_MS_ABI nt_CommandLineToArgvW(const uint16_t *command, int32_t *cou
 int32_t NT_MS_ABI nt_CoInitializeEx(void *reserved, uint32_t mode);
 void NT_MS_ABI nt_CoUninitialize(void);
 bool nt_runtime_com_initialized(void);
+int32_t NT_MS_ABI nt_CoInitialize(void *reserved);
+void *NT_MS_ABI nt_CoTaskMemAlloc(size_t bytes);
+void *NT_MS_ABI nt_CoTaskMemRealloc(void *ptr,size_t bytes);
+int32_t NT_MS_ABI nt_CLSIDFromString(const uint16_t *text,void *output);
+int32_t NT_MS_ABI nt_IIDFromString(const uint16_t *text,void *output);
+int32_t NT_MS_ABI nt_StringFromGUID2(const void *input,uint16_t *output,int32_t capacity);
+int32_t NT_MS_ABI nt_CoCreateGuid(void *output);
+
 
 void nt_runtime_set_win_environment(const char *const *source);
 uint32_t NT_MS_ABI nt_GetEnvironmentVariableA(const char *name, char *buffer, uint32_t size);
