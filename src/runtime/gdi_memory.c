@@ -1639,8 +1639,7 @@ bool nt_runtime_write_rgba(uintptr_t handle,const void *data,uint32_t width,uint
                 const unsigned char *row=(const unsigned char*)data+sy*pitch;
                 for(int32_t x=0;x<bitmap->width;++x) {
                     const unsigned char *p=row+4*((uint64_t)(uint32_t)x*width/(uint32_t)bitmap->width);
-                    bitmap->pixels[(size_t)y*(size_t)bitmap->width+(size_t)x]=
-                        (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16);
+                    store_pixel(bitmap,x,y,(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16));
                 }
             }
             ok=true;
@@ -1648,4 +1647,18 @@ bool nt_runtime_write_rgba(uintptr_t handle,const void *data,uint32_t width,uint
     }
     pthread_mutex_unlock(&gdi_lock);
     return ok;
+}
+
+
+uint32_t NT_MS_ABI nt_GetPixel(uintptr_t handle,int32_t x,int32_t y)
+{
+    pthread_mutex_lock(&gdi_lock);
+    const struct context *dc=find_context(handle);
+    if(!dc || !contains(bounds(dc),x,y)) {
+        finish(dc?NT_ERROR_INVALID_PARAMETER:NT_ERROR_INVALID_HANDLE);
+        return UINT32_MAX;
+    }
+    uint32_t color=get_pixel(&dc->bitmap->value.bitmap,x,y)&0xffffffu;
+    finish(NT_ERROR_SUCCESS);
+    return color;
 }
