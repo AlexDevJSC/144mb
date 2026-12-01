@@ -39,7 +39,7 @@ struct nt_wsi {
     struct wsi_frame frames[CHAIN_MAX_BUFFERS];
     bool stale;
     uint64_t gpu_bytes,wait_ns,present_ns,frames_done,copy_frames,blit_frames,recorded,cache_hits,blocked_fences;
-    uint64_t render_wait_ns,frame_ns[32],last_present;
+    uint64_t render_wait_ns;
 };
 static uint64_t wsi_now(void)
 {
