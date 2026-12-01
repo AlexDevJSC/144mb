@@ -15,6 +15,7 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
     GET(vkBeginCommandBuffer);GET(vkEndCommandBuffer);GET(vkResetCommandBuffer);
     GET(vkCmdFillBuffer);GET(vkCmdCopyBuffer);GET(vkCreateFence);GET(vkDestroyFence);
     GET(vkGetFenceStatus);GET(vkResetFences);GET(vkWaitForFences);GET(vkQueueSubmit);
+    GET(vkCreateSemaphore);GET(vkDestroySemaphore);
 #undef GET
     PFN_vkGetPhysicalDeviceMemoryProperties get_memory=(PFN_vkGetPhysicalDeviceMemoryProperties)
         vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceMemoryProperties");
@@ -66,7 +67,8 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
     vkCmdFillBuffer(command,buffers[1],0,256,UINT32_C(0x12345678));
     const VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&command};
     if(vkEndCommandBuffer(command)!=VK_SUCCESS || vkQueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS ||
-       vkGetFenceStatus(device,fence)!=VK_SUCCESS || vkWaitForFences(device,1,&fence,VK_TRUE,0)!=VK_SUCCESS) return 30;
+       vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_C(10000000000))!=VK_SUCCESS ||
+       vkGetFenceStatus(device,fence)!=VK_SUCCESS) return 30;
     if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 31;
     words=pixels;
     for(uint32_t i=0;i<64;i++) if(words[i]!=UINT32_C(0x12345678)) return 32;
@@ -75,7 +77,23 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
        vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 33;
     const VkBufferCopy copy={0,0,256};
     vkCmdCopyBuffer(command,buffers[0],buffers[1],1,&copy);
-    if(vkEndCommandBuffer(command)!=VK_SUCCESS || vkQueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS) return 34;
+    if(vkEndCommandBuffer(command)!=VK_SUCCESS) return 34;
+    VkSemaphore semaphore=VK_NULL_HANDLE;
+    const VkSemaphoreCreateInfo sem_info={.sType=VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    if(vkCreateSemaphore(device,&sem_info,NULL,&semaphore)!=VK_SUCCESS) return 39;
+    VkPipelineStageFlags stage=VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkSubmitInfo wait_submit=submit;
+    wait_submit.waitSemaphoreCount=1;wait_submit.pWaitSemaphores=&semaphore;
+    wait_submit.pWaitDstStageMask=&stage;
+    /* Reject wait-before-signal, preventing a dependency cycle. */
+    if(vkQueueSubmit(queue,1,&wait_submit,fence)==VK_SUCCESS) return 40;
+    const VkSubmitInfo signal_submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .signalSemaphoreCount=1,.pSignalSemaphores=&semaphore};
+    if(vkQueueSubmit(queue,1,&signal_submit,VK_NULL_HANDLE)!=VK_SUCCESS ||
+       vkQueueSubmit(queue,1,&signal_submit,VK_NULL_HANDLE)==VK_SUCCESS ||
+       vkQueueSubmit(queue,1,&wait_submit,fence)!=VK_SUCCESS ||
+       vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_C(10000000000))!=VK_SUCCESS) return 41;
+    vkDestroySemaphore(device,semaphore,NULL);
     if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 35;
     words=pixels;
     for(uint32_t i=0;i<64;i++) if(words[i]!=(i^UINT32_C(0xa5a51234))) return 36;
