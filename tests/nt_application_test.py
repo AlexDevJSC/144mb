@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Exercise the installed-layout launcher with an inert native runner, never a PE."""
 import json
+import hashlib
+import struct
 import os
 from pathlib import Path
 import shutil
@@ -100,6 +102,23 @@ class Launch(unittest.TestCase):
             self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_PROVIDER_LOCK=bad), expect=2)
         self.run_launcher("--plan", self.exe, env=dict(self.env, NT_HOST_PROVIDER_LOCK=lock, NT_FS_SERVICE="1"), expect=2)
         self.run_launcher("--plan", "--config", self.config('provider_lock = "' + lock + '"\nruntime = "' + "a"*40 + '"\n'), expect=2)
+
+    def test_verify_provider_files(self):
+        image=bytearray(512); image[:2]=b'MZ'; struct.pack_into('<I',image,60,64)
+        image[64:68]=b'PE\0\0'; struct.pack_into('<HH',image,68,0x8664,1)
+        struct.pack_into('<HHH',image,84,112,0x2002,0x20b)
+        dll=self.root/'Guest.dll'; dll.write_bytes(image)
+        digest=hashlib.sha256(image).hexdigest()
+        cfg=self.config('provider_lock = "1:fixture:'+'a'*40+':guest.dll='+digest+'"\n')
+        report=json.loads(self.run_launcher('--verify-providers','--config',cfg).stdout)
+        self.assertEqual(report['files'][0]['sha256'],digest)
+        self.assertFalse((self.home/'.local/state').exists())
+        other=self.root/'guest.dll'; other.write_bytes(image)
+        self.run_launcher('--verify-providers','--config',cfg,expect=2)
+        other.unlink(); dll.write_bytes(image+b'x')
+        self.run_launcher('--verify-providers','--config',cfg,expect=2)
+        dll.unlink(); dll.symlink_to(self.exe)
+        self.run_launcher('--verify-providers','--config',cfg,expect=2)
 
     def test_explicit_grants(self):
         r = json.loads(self.run_launcher("--share", "Documents=/a b", "--drive", "D=/d", "--unc", "srv/x=/u", self.exe, expect=37).stdout)
