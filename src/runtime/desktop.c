@@ -474,6 +474,21 @@ static bool present(struct window *window)
     return copied && SDL_UpdateWindowSurface(window->native) == 0;
 }
 
+/* 1 = presented, 2 = occluded, 0 = refused/failed. No SDL object
+ * escapes the existing desktop authority; no second window is created. */
+int nt_runtime_present_rgba(uintptr_t handle,const void *pixels,uint32_t width,uint32_t height,uint32_t pitch)
+{
+    struct window *window=find_window(handle);
+    if(!window || window->destroying || window->painting || window->dc_users || window->menu)
+        return 0;
+    if(!window->visible || (SDL_GetWindowFlags(window->native)&SDL_WINDOW_MINIMIZED))
+        return 2;
+    SDL_Surface *surface=SDL_GetWindowSurface(window->native);
+    if(!surface || !resize_surface(window,surface->w,surface->h)) return 0;
+    if(!nt_runtime_write_rgba(window->dc,pixels,width,height,pitch)) return 0;
+    return present(window)?1:0;
+}
+
 bool nt_runtime_window_pixel(uintptr_t handle, int x, int y, uint32_t *color)
 {
     struct window *window = find_window(handle);
