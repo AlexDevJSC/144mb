@@ -92,7 +92,7 @@ jobs:
       - name: M7.2 WASAPI shared render and capture via SDL
         run: make check-pe-wasapi
       - name: M7.2 DirectInput8 device ABI
-        run: make check-pe-dinput
+        run: make -j2 check-dinput check-pe-dinput
       - name: Model 6 D3D12 direct Vulkan WSI presentation
         run: |
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)

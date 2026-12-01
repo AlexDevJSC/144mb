@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: MIT */
+#include "directinput_guest.h"
+#include "windesktop.h"
+#include <SDL.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+struct iface {const nt_guest_proc *vt;};
+struct guid {uint32_t a;uint16_t b,c;uint8_t d[8];};
+static const struct guid iid={0xbf798030,0x483a,0x4da2,{0xaa,0x99,0x5d,0x64,0xed,0x36,0x97,0}};
+struct object_format {const struct guid *guid;uint32_t offset,type,flags;};
+struct data_format {uint32_t size,obj_size,flags,data_size,n;const struct object_format *objects;};
+typedef int32_t (NT_MS_ABI *cb)(const void *,void *);
+static int32_t NT_MS_ABI pick(const void *info,void *out)
+{memcpy(out,(const uint8_t *)info+4,16);return 0;}
+typedef int32_t (NT_MS_ABI *enum_fn)(struct iface *,uint32_t,cb,void *,uint32_t);
+typedef int32_t (NT_MS_ABI *create_fn)(struct iface *,const void *,void **,void *);
+typedef int32_t (NT_MS_ABI *format_fn)(struct iface *,const struct data_format *);
+typedef int32_t (NT_MS_ABI *coop_fn)(struct iface *,uintptr_t,uint32_t);
+typedef int32_t (NT_MS_ABI *one_fn)(struct iface *);
+typedef int32_t (NT_MS_ABI *state_fn)(struct iface *,uint32_t,void *);
+typedef uint32_t (NT_MS_ABI *release_fn)(struct iface *);
+#define BIND(o,i,t,n) t n;memcpy(&n,&(o)->vt[i],sizeof(n))
+int main(void)
+{
+    assert(nt_runtime_open_desktop());
+    assert(SDL_InitSubSystem(SDL_INIT_JOYSTICK)==0);
+    int index=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN,2,2,1);
+    assert(index>=0);
+    SDL_Joystick *joy=SDL_JoystickOpen(index);assert(joy);
+    struct iface *root=NULL,*dev=NULL;
+    assert(nt_DirectInput8Create(0,0x800,&iid,(void **)&root,NULL)==0);
+    BIND(root,4,enum_fn,enumerate);BIND(root,3,create_fn,create);
+    struct guid id={0};
+    assert(enumerate(root,4,pick,&id,1)==0);
+    assert(create(root,&id,(void **)&dev,NULL)==0);
+    BIND(dev,11,format_fn,set_format);BIND(dev,13,coop_fn,coop);
+    BIND(dev,7,one_fn,acquire);BIND(dev,9,state_fn,get_state);
+    BIND(dev,8,one_fn,unacquire);BIND(dev,2,release_fn,release_dev);
+    BIND(root,2,release_fn,release_root);
+    struct object_format fields[]={{NULL,0,2,0},{NULL,4,2|(1u<<8),0},
+                                   {NULL,8,4,0},{NULL,12,16,0}};
+    struct data_format fmt={32,24,1,16,4,fields};
+    assert(set_format(dev,&fmt)==0 && coop(dev,0,10)==0 && acquire(dev)==0);
+    assert(SDL_JoystickSetVirtualAxis(joy,0,INT16_MIN)==0);
+    assert(SDL_JoystickSetVirtualAxis(joy,1,INT16_MAX)==0);
+    assert(SDL_JoystickSetVirtualButton(joy,0,1)==0);
+    assert(SDL_JoystickSetVirtualHat(joy,0,SDL_HAT_RIGHTUP)==0);
+    uint32_t state[4]={0};
+    assert(get_state(dev,sizeof(state),state)==0 && state[0]==0 && state[1]==65535 &&
+           state[2]==0x80 && state[3]==4500);
+    assert(unacquire(dev)==0 && get_state(dev,sizeof(state),state)==(int32_t)0x8007000c);
+    assert(acquire(dev)==0);
+    SDL_JoystickClose(joy);assert(SDL_JoystickDetachVirtual(index)==0);
+    assert(get_state(dev,sizeof(state),state)==(int32_t)0x8007001e);
+    assert(release_dev(dev)==0 && release_root(root)==0);
+    SDL_QuitSubSystem(SDL_INIT_JOYSTICK);nt_runtime_close_desktop();
+    puts("PASS DirectInput8 real SDL virtual joystick axes, button, POV, acquisition and unplug");
+    return 0;
+}

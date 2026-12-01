@@ -129,3 +129,9 @@ Unsupported buffered data, exclusive acquisition, force feedback,
 action mapping and arbitrary HID reports remain explicit refusals.
 PE fixture validates ABI/device/data-format admission; physical input
 and additional state tests are required before promotion.
+
+Native DirectInput acceptance now also opens an SDL virtual joystick,
+sets axes/button/POV, acquires the device through the Win64 vtable,
+checks state and input loss. This is actual backend state, not a
+constant successful result. Physical gamepads, keyboard layouts and
+compositor input still need on-device verification.

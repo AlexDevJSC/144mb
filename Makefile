@@ -1798,7 +1798,11 @@ check-pe-wasapi: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
 # M7.2 DirectInput8 shared SDL keyboard, mouse and joystick provider.
 $(BUILD_DIR)/runtime-directinput_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
 $(BUILD_DIR)/runtime-directinput_guest.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-exports.o: src/runtime/directinput_guest.h
-.PHONY: check-pe-dinput
+.PHONY: check-pe-dinput check-dinput
+$(BUILD_DIR)/dinput-test: tests/dinput_test.c $(RUNTIME_OBJECTS) src/runtime/directinput_guest.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) $< $(RUNTIME_OBJECTS) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+check-dinput: $(BUILD_DIR)/dinput-test
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/dinput-test
 $(BUILD_DIR)/dinput-fixture.exe: tests/pe/dinput_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ldinput8 -lkernel32
 check-pe-dinput: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe
