@@ -15,7 +15,7 @@ import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
-KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow", "provider_lock", "present_mode"}
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow", "provider_lock", "present_mode", "gpu_render_node", "gpu_sync"}
 MAX_CONFIG = 65536
 
 
@@ -92,6 +92,12 @@ def parse_config(obj, base):
         fail("invalid gpu_preference")
     if "present_mode" in cfg and cfg["present_mode"] not in ("direct", "diagnostic-readback"):
         fail("invalid present_mode")
+    if "gpu_render_node" in cfg and (type(cfg["gpu_render_node"]) is not str or
+            not re.fullmatch(r"renderD[0-9]{3}",cfg["gpu_render_node"],re.ASCII) or
+            not 128<=int(cfg["gpu_render_node"][7:])<=255 or cfg.get("gpu_preference")=="cpu"):
+        fail("invalid gpu_render_node")
+    if "gpu_sync" in cfg and cfg["gpu_sync"] not in ("nt-event","ntsync"):
+        fail("invalid gpu_sync")
     for key in ("dll_native_only", "dll_external_allow"):
         if key in cfg:
             modules = cfg[key]
@@ -99,7 +105,7 @@ def parse_config(obj, base):
                 fail(key + " requires up to 16 unique lowercase DLL basenames")
     if "provider_lock" in cfg:
         validate_provider_lock(cfg["provider_lock"])
-    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules", "provider_lock", "present_mode")):
+    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules", "provider_lock", "present_mode", "gpu_render_node", "gpu_sync")):
         fail("new profile policy requires the current native runtime")
     cfg["exe"] = absolute(cfg["exe"], base)
     cfg["args"] = args
@@ -289,6 +295,17 @@ def build_plan(cfg, env, create, grants=()):
     for key, var in (("performance", "NT_HOST_PERFORMANCE"), ("inhibit_idle", "NT_HOST_INHIBIT_IDLE"), ("io_priority", "NT_HOST_IO_PRIORITY")):
         if key in cfg:
             env[var] = str(int(cfg[key]))
+    for key,var in (("gpu_render_node","NT_HOST_GPU_RENDER_NODE"),("gpu_sync","NT_HOST_GPU_SYNC")):
+        if key in cfg:
+            env[var]=cfg[key]
+    if "NT_HOST_GPU_RENDER_NODE" in env:
+        node=env["NT_HOST_GPU_RENDER_NODE"]
+        if not re.fullmatch(r"renderD[0-9]{3}",node,re.ASCII) or not 128<=int(node[7:])<=255:
+            fail("invalid host gpu_render_node")
+    if "NT_HOST_GPU_SYNC" in env and env["NT_HOST_GPU_SYNC"] not in ("nt-event","ntsync"):
+        fail("invalid host gpu_sync")
+    if (cfg.get("runtime") or supervised) and any(k in env for k in ("NT_HOST_GPU_RENDER_NODE","NT_HOST_GPU_SYNC")):
+        fail("GPU device grants require current unsupervised runtime")
     if "present_mode" in cfg:
         env["NT_HOST_PRESENT_MODE"] = cfg["present_mode"]
     if "NT_HOST_PRESENT_MODE" in env:
@@ -315,6 +332,8 @@ def build_plan(cfg, env, create, grants=()):
         validate_provider_lock(env["NT_HOST_PROVIDER_LOCK"])
         if cfg.get("runtime") or supervised:
             fail("provider lock requires current unsupervised runtime")
+    if env.get("NT_HOST_GPU_PREFERENCE")=="cpu" and "NT_HOST_GPU_RENDER_NODE" in env:
+        fail("CPU Vulkan conflicts with explicit DRM node")
     # -- prevents guest arguments from being interpreted as host flags.
     command = [str(runner), *grants, "--", str(exe), *cfg.get("args", [])]
     return command, env
@@ -418,7 +437,7 @@ def main(argv=None):
                               "explicit_grants": len(grants) // 2,
                               "app_id": cfg.get("app_id"), "store": cfg.get("store"),
                               "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
-                              "offline": True, "present_mode": env.get("NT_HOST_PRESENT_MODE", "direct") if not cfg.get("runtime") else None, "direct_dxgi_ready": False, "provider_lock": env.get("NT_HOST_PROVIDER_LOCK"), "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
+                              "offline": True, "present_mode": env.get("NT_HOST_PRESENT_MODE", "direct") if not cfg.get("runtime") else None, "direct_dxgi_ready": False, "direct_dxgi_implemented": not bool(cfg.get("runtime")), "gpu_render_node": env.get("NT_HOST_GPU_RENDER_NODE"), "gpu_sync": env.get("NT_HOST_GPU_SYNC","nt-event"), "provider_lock": env.get("NT_HOST_PROVIDER_LOCK"), "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
             return 0
         os.execve(cmd[0], cmd, env)
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:
