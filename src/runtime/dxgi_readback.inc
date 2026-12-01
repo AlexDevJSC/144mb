@@ -59,7 +59,8 @@ struct readback_chain {
     struct chain_desc1 desc;
     struct chain_buffers buffers;
     struct nt_wsi *wsi;
-    bool direct;
+    bool direct,measure;
+    unsigned sample_count;
     ID3D12CommandAllocator *allocator;
     ID3D12GraphicsCommandList *list;
     ID3D12Fence *fence;
@@ -237,7 +238,7 @@ static HRESULT chain_wait(struct readback_chain *c)
     c->broken=true;
     return FAILED(hr)?hr:CHAIN_REMOVED;
 }
-static HRESULT NT_MS_ABI chain_present(IUnknown *object,UINT interval,UINT flags)
+static HRESULT chain_present_impl(IUnknown *object,UINT interval,UINT flags)
 {
     struct readback_chain *c=(void*)object;
     if(!nt_runtime_desktop_active() || !nt_runtime_window_valid(c->window)) return NT_DXGI_ERROR_INVALID_CALL;
@@ -248,8 +249,7 @@ static HRESULT NT_MS_ABI chain_present(IUnknown *object,UINT interval,UINT flags
         int visibility=nt_runtime_vulkan_window_status(c->window,c->wsi->native);
         if(!visibility) return NT_DXGI_ERROR_INVALID_CALL;
         if(visibility==2) return CHAIN_OCCLUDED;
-        if(c->wsi->stale) return NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
-        if(flags&1) return S_OK;
+        if(flags&1) return c->wsi->stale?NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE:S_OK;
         uint64_t start=wsi_now();
         HRESULT ready=chain_wait(c);
         c->wsi->render_wait_ns+=wsi_now()-start;
@@ -290,6 +290,22 @@ static HRESULT NT_MS_ABI chain_present(IUnknown *object,UINT interval,UINT flags
         return S_OK;
     }
     return result==2?CHAIN_OCCLUDED:NT_DXGI_ERROR_INVALID_CALL;
+}
+/* Opt-in bounded per-Present sampling, including D3D12 ordering wait.
+ * CPU-call duration is not scanout latency. No logging in normal mode. */
+static HRESULT NT_MS_ABI chain_present(IUnknown *object,UINT interval,UINT flags)
+{
+    struct readback_chain *c=(void*)object;
+    bool measure=c->measure && !(flags&1u);
+    uint64_t start=measure?wsi_now():0;
+    HRESULT hr=chain_present_impl(object,interval,flags);
+    if(measure && c->sample_count<256 && hr==S_OK) {
+        c->sample_count++;
+        fprintf(stderr,"NT-PRESENT-SAMPLE mode=%s width=%u height=%u frame=%u ns=%" PRIu64 "\n",
+            c->direct?"direct":"diagnostic-readback",c->desc.width,c->desc.height,
+            c->presents,wsi_now()-start);
+    }
+    return hr;
 }
 static HRESULT NT_MS_ABI chain_getbuffer(IUnknown *object,UINT index,REFIID iid,void **out)
 {
@@ -353,7 +369,23 @@ static HRESULT NT_MS_ABI chain_resize(IUnknown *object,UINT count,UINT width,UIN
     return S_OK;
 }
 static HRESULT NT_MS_ABI chain_resize_target(IUnknown *object,const struct chain_mode *mode)
-{(void)object;(void)mode;return NT_DXGI_ERROR_UNSUPPORTED;}
+{
+    struct readback_chain *c=(void*)object;
+    if(!mode || !mode->width || !mode->height || mode->width>CHAIN_MAX_SIDE ||
+       mode->height>CHAIN_MAX_SIDE || (mode->format && mode->format!=c->desc.format))
+        return NT_DXGI_ERROR_INVALID_CALL;
+    /* Windowed ResizeTarget changes only the client extent. No claim
+     * of exclusive display-mode or refresh-rate switching. */
+    if(!c->direct || mode->refresh_num || mode->refresh_den || mode->scanline || mode->scaling)
+        return NT_DXGI_ERROR_UNSUPPORTED;
+    if(c->broken) return CHAIN_REMOVED;
+    if(!nt_runtime_desktop_active() || !c->wsi || !nt_runtime_window_valid(c->window))
+        return NT_DXGI_ERROR_INVALID_CALL;
+    if(!nt_SetWindowPos(c->window,0,0,0,(int32_t)mode->width,(int32_t)mode->height,2|4|16))
+        return NT_DXGI_ERROR_INVALID_CALL;
+    c->wsi->stale=true;
+    return S_OK;
+}
 static HRESULT NT_MS_ABI chain_no_output(IUnknown *object,void **out)
 {(void)object;return unavailable_output(out);}
 static HRESULT NT_MS_ABI chain_statistics(IUnknown *object,void *out)
@@ -458,6 +490,8 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     if(!c) return E_OUTOFMEMORY;
     c->vtable=readback_vtable;atomic_init(&c->refs,1);c->window=hwnd;c->desc=d;
     c->direct=present_policy==NT_PRESENT_DIRECT;
+    const char *measure=getenv("NT_GRAPHICS_MEASURE");
+    c->measure=measure && !strcmp(measure,"1");
     HRESULT hr=NT_DXGI_ERROR_INVALID_CALL;
     if(!chain_admit(c)) goto fail;
     hr=IUnknown_QueryInterface(device,&chain_queue_iid,(void**)&c->queue);

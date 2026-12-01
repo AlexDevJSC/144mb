@@ -20,9 +20,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 --no-install-recommends install -y \
             gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
-            meson ninja-build glslang-tools spirv-tools pkg-config \
+            meson ninja-build glslang-tools spirv-tools pkg-config mingw-w64-tools \
             libarchive-dev openssl libsdl2-dev libsdl2-image-dev libcairo2-dev \
             libffi-dev libssl-dev libicu-dev libfuse3-dev libvkd3d-dev libvulkan-dev
+      - name: Verify the upstream IDL and shader tools
+        run: |
+          command -v x86_64-w64-mingw32-widl
+          glslangValidator --version
+          meson --version
       - name: Compile native import auditor
         run: make -j2 build/pe-import-audit
       - name: Build pinned upstream PE DLLs and inspect imports without executing them
@@ -36,4 +41,5 @@ jobs:
             upstream-stage/manifest.json
             upstream-stage/*.log
             upstream-stage/*-license.txt
+            upstream-stage/*-build/meson-logs/meson-log.txt
           if-no-files-found: warn

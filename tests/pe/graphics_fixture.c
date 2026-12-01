@@ -220,7 +220,7 @@ static int draw_present(ID3D12Device *device,ID3D12CommandQueue *queue,
     ID3D12CommandQueue_ExecuteCommandLists(queue,1,lists);
     if(IDXGISwapChain3_Present(chain,0,0)!=S_OK ||
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)==index) return 72;
-#ifdef NT_EXPECT_DIRECT_WSI
+#if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
     /* GDI is deliberately not the displayed framebuffer. Actual WSI
      * submission is checked by Present and host telemetry. */
     (void)window;(void)expected;
@@ -279,6 +279,14 @@ static int presentation(ID3D12Device *device)
     if(status) return status;
 #ifdef NT_EXPECT_DIRECT_WSI
     Sleep(200);
+    DXGI_MODE_DESC target={.Width=112,.Height=80,.Format=DXGI_FORMAT_UNKNOWN};
+    ID3D12Resource *identity=NULL,*after=NULL;
+    if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&identity)!=S_OK ||
+       IDXGISwapChain3_ResizeTarget(chain,&target)!=S_OK) return 78;
+    Sleep(100);
+    if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&after)!=S_OK || after!=identity)
+        return 79;
+    ID3D12Resource_Release(after);ID3D12Resource_Release(identity);
 #endif
     ID3D12Resource *held=NULL;
     if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&held)!=S_OK ||
@@ -290,7 +298,7 @@ static int presentation(ID3D12Device *device)
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0) return 65;
     status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
     if(status) return status;
-#ifdef NT_EXPECT_DIRECT_WSI
+#if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
     /* Multiple wraps of the logical index exercise semaphore reuse. */
     for(unsigned i=0;i<24;i++) {
         status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
@@ -299,7 +307,7 @@ static int presentation(ID3D12Device *device)
 #endif
     UINT presents=0;
     if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK ||
-#ifdef NT_EXPECT_DIRECT_WSI
+#if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
        presents!=26
 #else
        presents!=2

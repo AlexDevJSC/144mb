@@ -1063,6 +1063,9 @@ $(BUILD_DIR)/graphics-direct-policy-fixture.exe: tests/pe/graphics_fixture.c $(B
 $(BUILD_DIR)/graphics-direct-wsi-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_WSI -o "$@" $^ -lkernel32 -luser32 -lgdi32
 
+$(BUILD_DIR)/graphics-benchmark-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_GRAPHICS_BENCHMARK -o "$@" $^ -lkernel32 -luser32 -lgdi32
+
 .PHONY: check-pe-graphics-direct
 check-pe-graphics-direct: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-wsi-fixture.exe
 	NT_HOST_PRESENT_MODE=direct timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-wsi-fixture.exe
