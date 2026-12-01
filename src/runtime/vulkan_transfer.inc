@@ -324,6 +324,30 @@ void NT_MS_ABI nt_vkDestroyCommandPool(VkDevice device,VkCommandPool pool,const 
     }
     pthread_mutex_unlock(&lock);
 }
+/* Reset a whole pool only when all its buffers are retired. Preserve
+ * handles and family, discard all recorded resource/layout references. */
+VkResult NT_MS_ABI nt_vkResetCommandPool(VkDevice device,VkCommandPool pool,VkCommandPoolResetFlags flags)
+{
+    if(flags&~VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) return VK_ERROR_FEATURE_NOT_PRESENT;
+    pthread_mutex_lock(&lock);
+    struct transfer_state *s=transfer_find(device,NULL);
+    struct guest_pool *p=transfer_pool(s,pool);
+    VkResult r=VK_ERROR_INITIALIZATION_FAILED;
+    if(p) {
+        bool pending=false;
+        for(size_t i=0;i<TRANSFER_COMMANDS;i++)
+            if(s->commands[i].pool==pool && s->commands[i].state==CMD_PENDING) pending=true;
+        if(!pending) {
+            r=vkResetCommandPool(device,pool,flags);
+            if(r==VK_SUCCESS) for(size_t i=0;i<TRANSFER_COMMANDS;i++) {
+                struct guest_command *c=&s->commands[i];
+                if(c->pool==pool)
+                    *c=(struct guest_command){.handle=c->handle,.pool=pool,.family=p->family,.state=CMD_INITIAL};
+            }
+        }
+    }
+    pthread_mutex_unlock(&lock);return r;
+}
 VkResult NT_MS_ABI nt_vkAllocateCommandBuffers(VkDevice device,const VkCommandBufferAllocateInfo *info,VkCommandBuffer *out)
 {
     if(!out || !info || !info->commandBufferCount || info->commandBufferCount>TRANSFER_COMMANDS)
