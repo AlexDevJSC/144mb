@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <uchar.h>
 
 
 /* The Make target provisions a disposable directory and supplies the
@@ -90,6 +91,39 @@ static void check_locked_set(const char *dir, const char *digest)
     puts("PASS versioned PE provider set admission, revalidation and whole-module fixture replacement");
 }
 
+static void check_external_refcounts(const char *dir)
+{
+    assert(unsetenv("NT_HOST_DLL_NATIVE_ONLY")==0);
+    assert(unsetenv("NT_HOST_DLL_EXTERNAL_ALLOW")==0);
+    assert(unsetenv("NT_HOST_PROVIDER_LOCK")==0);
+    struct pe_dll_graph *g=pe_dll_graph_create(dir);
+    assert(g);
+    pe_dll_graph_install(g);
+    typedef int32_t (NT_MS_ABI *handle_ex_fn)(uint32_t,const uint16_t*,uintptr_t*);
+    nt_guest_proc raw=nt_runtime_resolve("kernel32.dll","GetModuleHandleExW");
+    assert(raw);
+    handle_ex_fn getex=NULL;
+    memcpy(&getex,&raw,sizeof(getex));
+    uintptr_t h=nt_LoadLibraryA("guest_companion.dll"),other=0;
+    assert(h && getex(0,u"guest_companion.dll",&other) && other==h);
+    assert(nt_FreeLibrary(h));
+    assert(nt_GetProcAddress(other,"GuestAnswer"));
+    assert(nt_FreeLibrary(other));
+    assert(nt_GetProcAddress(other,"GuestAnswer")==NULL);
+    h=nt_LoadLibraryA("guest_companion.dll");
+    assert(h);
+    raw=nt_GetProcAddress(h,"GuestAnswer");
+    assert(raw);
+    uintptr_t code=0;
+    memcpy(&code,&raw,sizeof(code));
+    assert(getex(4|1,(const uint16_t*)code,&other) && other==h);
+    assert(nt_FreeLibrary(h));
+    assert(nt_GetProcAddress(other,"GuestAnswer"));
+    pe_dll_graph_uninstall();
+    pe_dll_graph_destroy(g);
+    puts("PASS external module reference, unload and PIN-from-address");
+}
+
 int main(int argc,char **argv)
 {
     if (argc==3) { check_locked_set(argv[1],argv[2]); return 0; }
@@ -125,6 +159,7 @@ int main(int argc,char **argv)
     assert(nt_FreeLibrary(h));
     pe_dll_graph_uninstall();
     pe_dll_graph_destroy(g);
+    check_external_refcounts(argv[1]);
     assert(setenv("NT_HOST_DLL_EXTERNAL_ALLOW","../bad.dll",1)==0);
     assert(pe_dll_graph_create(argv[1])==NULL);
     puts("PASS built-in and local provider selection, frozen policy, static/dynamic parity");
