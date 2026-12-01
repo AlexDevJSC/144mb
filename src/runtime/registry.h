@@ -30,4 +30,5 @@ int32_t NT_MS_ABI nt_RegEnumKeyExA(uintptr_t handle,uint32_t index,char *name,ui
     uint32_t *reserved,char *class_name,uint32_t *class_size,struct nt_file_time *last_write);
 int32_t NT_MS_ABI nt_RegEnumValueA(uintptr_t handle,uint32_t index,char *name,uint32_t *name_size,
     uint32_t *reserved,uint32_t *type,unsigned char *data,uint32_t *size);
+int32_t NT_MS_ABI nt_RegFlushKey(uintptr_t handle);
 #endif
