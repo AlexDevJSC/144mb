@@ -40,7 +40,9 @@ de modificar código. Usa una rama corta por tarea.
   Cada resultado debe incluir evidencia que el integrador pueda
   verificar. Usa directorios de build distintos para pruebas simultáneas.
 
-## Modelo 5 (decisión arquitectónica vigente)
+## Modelo 6 (decisión arquitectónica vigente)
+
+Aplica [NT Native Direct](docs/model6-native-direct.md). La ruta gráfica normal debe mantener las imágenes en GPU, sin readback ni GDI por fotograma. DirectX, COM y MSI permanecen en usuario; integrar kernel solo con beneficio medido y preservando FS4/ACL/SELinux/Core4. No aceptar una ruta directa por un cambio de nombre o contrato. El readback M5 queda explícitamente limitado a diagnóstico. Mantén los siguientes invariantes del Modelo 5.
 
 Usa [el contrato de proveedores](docs/provider-architecture.md) y la
 [hoja de ruta por dependencias](docs/provider-roadmap.md) como punto de
