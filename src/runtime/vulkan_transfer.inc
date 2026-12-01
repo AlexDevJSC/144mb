@@ -1,31 +1,81 @@
 /* SPDX-License-Identifier: MIT */
 /* Vulkan 1.0 transfer subset, Win64 guest -> native ELF Vulkan. Included
  * in vulkan_guest.c under its single ownership mutex. No allocator
- * callbacks, pNext chains, arbitrary handles or asynchronous guest
- * submissions. Synchronous queue submission is a bounded first gate,
- * not a full graphics driver. */
+ * callbacks or arbitrary handles. Bounded asynchronous queue submission,
+ * conservative binary-semaphore dependency graph and fence-owned lifetime. */
 enum { TRANSFER_BUFFERS=32,TRANSFER_MEMORY=32,TRANSFER_POOLS=4,TRANSFER_COMMANDS=16,TRANSFER_FENCES=16,
-       TRANSFER_REGIONS=32 };
+       TRANSFER_REGIONS=32,TRANSFER_PENDING=16,TRANSFER_SEMAPHORES=16 };
 #define TRANSFER_LIMIT (UINT64_C(256)*1024*1024)
 #define TRANSFER_WAIT UINT64_C(10000000000)
 struct guest_buffer {VkBuffer handle; VkDeviceSize size; VkBufferUsageFlags usage; VkDeviceMemory memory;};
 struct guest_memory {VkDeviceMemory handle; VkDeviceSize size; uint32_t type; bool mapped;};
 struct guest_pool {VkCommandPool handle; uint32_t family; VkCommandPoolCreateFlags flags;};
-enum guest_cmd_state {CMD_FREE,CMD_INITIAL,CMD_RECORDING,CMD_EXECUTABLE,CMD_POISONED};
-struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state;};
+enum guest_cmd_state {CMD_FREE,CMD_INITIAL,CMD_RECORDING,CMD_EXECUTABLE,CMD_PENDING,CMD_POISONED};
+struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state; VkCommandBufferUsageFlags usage;};
+enum semaphore_state {SEM_IDLE,SEM_SIGNAL_SUBMITTED,SEM_WAIT_SUBMITTED};
+struct guest_semaphore {VkSemaphore handle; enum semaphore_state state;};
+struct guest_submission {VkFence fence; bool temporary; uint32_t commands,waits,signals;};
 struct transfer_state {
     struct guest_buffer buffers[TRANSFER_BUFFERS];
     struct guest_memory memory[TRANSFER_MEMORY];
     struct guest_pool pools[TRANSFER_POOLS];
     struct guest_command commands[TRANSFER_COMMANDS];
     VkFence fences[TRANSFER_FENCES];
+    struct guest_semaphore semaphores[TRANSFER_SEMAPHORES];
+    struct guest_submission pending[TRANSFER_PENDING];
+    uint32_t waiters;
     VkDeviceSize bytes;
 };
 static struct transfer_state transfer[DEVICE_MAX];
+_Static_assert(TRANSFER_COMMANDS<=32 && TRANSFER_SEMAPHORES<=32,"pending mask width");
+static bool transfer_reap(struct device_record *d)
+{
+    struct transfer_state *s=&transfer[d-devices];
+    if(d->broken) return false;
+    for(size_t i=0;i<TRANSFER_PENDING;i++) {
+        struct guest_submission *p=&s->pending[i];
+        if(!p->fence) continue;
+        VkResult result=vkGetFenceStatus(d->handle,p->fence);
+        if(result==VK_NOT_READY) continue;
+        if(result!=VK_SUCCESS) {d->broken=true;return false;}
+        for(size_t j=0;j<TRANSFER_COMMANDS;j++) if(p->commands&(1u<<j))
+            s->commands[j].state=(s->commands[j].usage&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)?
+                CMD_POISONED:CMD_EXECUTABLE;
+        /* A wait can retire before the CPU observes its signal submission.
+         * Do not permit a new signal while any old batch references it. */
+        for(size_t j=0;j<TRANSFER_SEMAPHORES;j++) if(p->waits&(1u<<j))
+            s->semaphores[j].state=SEM_IDLE;
+        if(p->temporary) vkDestroyFence(d->handle,p->fence,NULL);
+        *p=(struct guest_submission){0};
+    }
+    return true;
+}
+static bool transfer_pending_fence(struct transfer_state *s,VkFence f)
+{
+    for(size_t i=0;i<TRANSFER_PENDING;i++) if(s->pending[i].fence==f && f) return true;
+    return false;
+}
+static bool transfer_pending_any(struct transfer_state *s)
+{
+    for(size_t i=0;i<TRANSFER_PENDING;i++) if(s->pending[i].fence) return true;
+    return false;
+}
+static uint32_t transfer_semaphore_refs(struct transfer_state *s,bool waits_only)
+{
+    uint32_t mask=0;
+    for(size_t i=0;i<TRANSFER_PENDING;i++) if(s->pending[i].fence)
+        mask|=s->pending[i].waits|(waits_only?0:s->pending[i].signals);
+    return mask;
+}
+static int transfer_semaphore_index(struct transfer_state *s,VkSemaphore h)
+{
+    if(s && h) for(size_t i=0;i<TRANSFER_SEMAPHORES;i++) if(s->semaphores[i].handle==h) return (int)i;
+    return -1;
+}
 static struct transfer_state *transfer_find(VkDevice device,struct device_record **record)
 {
     struct device_record *d=device_find(device);
-    if(!d || d->broken) return NULL;
+    if(!d || !transfer_reap(d)) return NULL;
     if(record) *record=d;
     return &transfer[d-devices];
 }
@@ -42,7 +92,7 @@ static struct guest_pool *transfer_pool(struct transfer_state *s,VkCommandPool h
     return NULL;
 }
 static struct guest_command *transfer_command(VkCommandBuffer h,struct transfer_state **state) {
-    if(h) for(size_t i=0;i<DEVICE_MAX;i++) if(devices[i].handle && !devices[i].broken)
+    if(h) for(size_t i=0;i<DEVICE_MAX;i++) if(devices[i].handle && transfer_reap(&devices[i]))
         for(size_t j=0;j<TRANSFER_COMMANDS;j++) if(transfer[i].commands[j].handle==h) {
             if(state) *state=&transfer[i];
             return &transfer[i].commands[j];
@@ -70,6 +120,10 @@ static void transfer_cleanup(struct device_record *d)
         if(s->memory[i].mapped) vkUnmapMemory(d->handle,s->memory[i].handle);
         vkFreeMemory(d->handle,s->memory[i].handle,NULL);
     }
+    for(size_t i=0;i<TRANSFER_PENDING;i++) if(s->pending[i].fence && s->pending[i].temporary)
+        vkDestroyFence(d->handle,s->pending[i].fence,NULL);
+    for(size_t i=0;i<TRANSFER_SEMAPHORES;i++) if(s->semaphores[i].handle)
+        vkDestroySemaphore(d->handle,s->semaphores[i].handle,NULL);
     for(size_t i=0;i<TRANSFER_FENCES;i++) if(s->fences[i]) vkDestroyFence(d->handle,s->fences[i],NULL);
     memset(s,0,sizeof(*s));
 }
@@ -182,7 +236,7 @@ VkResult NT_MS_ABI nt_vkMapMemory(VkDevice device,VkDeviceMemory memory,VkDevice
     struct transfer_state *s=transfer_find(device,&d);
     struct guest_memory *m=transfer_memory(s,memory);
     VkResult r=VK_ERROR_MEMORY_MAP_FAILED;
-    if(m && !m->mapped && offset<m->size) {
+    if(m && !m->mapped && !transfer_pending_any(s) && offset<m->size) {
         VkPhysicalDeviceMemoryProperties props;
         vkGetPhysicalDeviceMemoryProperties(d->physical,&props);
         VkMemoryPropertyFlags required=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -242,7 +296,10 @@ void NT_MS_ABI nt_vkDestroyCommandPool(VkDevice device,VkCommandPool pool,const 
     pthread_mutex_lock(&lock);
     struct transfer_state *s=transfer_find(device,NULL);
     struct guest_pool *p=transfer_pool(s,pool);
-    if(p) {
+    bool pending=false;
+    if(p) for(size_t i=0;i<TRANSFER_COMMANDS;i++)
+        if(s->commands[i].pool==pool && s->commands[i].state==CMD_PENDING) pending=true;
+    if(p && !pending) {
         vkDestroyCommandPool(device,pool,NULL);
         for(size_t i=0;i<TRANSFER_COMMANDS;i++) if(s->commands[i].pool==pool) s->commands[i]=(struct guest_command){0};
         *p=(struct guest_pool){0};
@@ -267,7 +324,7 @@ VkResult NT_MS_ABI nt_vkAllocateCommandBuffers(VkDevice device,const VkCommandBu
         if(free_count>=info->commandBufferCount) {
             r=vkAllocateCommandBuffers(device,info,out);
             if(r==VK_SUCCESS) for(uint32_t i=0;i<info->commandBufferCount;i++)
-                s->commands[slots[i]]=(struct guest_command){out[i],p->handle,p->family,CMD_INITIAL};
+                s->commands[slots[i]]=(struct guest_command){out[i],p->handle,p->family,CMD_INITIAL,0};
             else memset(out,0,info->commandBufferCount*sizeof(*out));
         }
     }
@@ -284,7 +341,7 @@ void NT_MS_ABI nt_vkFreeCommandBuffers(VkDevice device,VkCommandPool pool,uint32
         for(uint32_t i=0;i<count;i++) {
             struct transfer_state *owner=NULL;
             records[i]=transfer_command(commands[i],&owner);
-            if(!records[i] || owner!=s || records[i]->pool!=pool) {valid=false;break;}
+            if(!records[i] || owner!=s || records[i]->pool!=pool || records[i]->state==CMD_PENDING) {valid=false;break;}
             for(uint32_t j=0;j<i;j++) if(records[i]==records[j]) valid=false;
         }
         if(valid) {
@@ -303,7 +360,7 @@ VkResult NT_MS_ABI nt_vkBeginCommandBuffer(VkCommandBuffer command,const VkComma
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
     if(c && c->state==CMD_INITIAL) {
         r=vkBeginCommandBuffer(command,info);
-        if(r==VK_SUCCESS) c->state=CMD_RECORDING;
+        if(r==VK_SUCCESS) {c->state=CMD_RECORDING;c->usage=info->flags;}
     }
     pthread_mutex_unlock(&lock);return r;
 }
@@ -326,7 +383,7 @@ VkResult NT_MS_ABI nt_vkResetCommandBuffer(VkCommandBuffer command,VkCommandBuff
     struct guest_command *c=transfer_command(command,&s);
     struct guest_pool *p=c?transfer_pool(s,c->pool):NULL;
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
-    if(p && (p->flags&VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)) {
+    if(p && c->state!=CMD_PENDING && (p->flags&VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)) {
         r=vkResetCommandBuffer(command,flags);
         if(r==VK_SUCCESS) c->state=CMD_INITIAL;
     }
@@ -387,7 +444,7 @@ void NT_MS_ABI nt_vkDestroyFence(VkDevice device,VkFence fence,const VkAllocatio
     if(allocator) return;
     pthread_mutex_lock(&lock);
     struct transfer_state *s=transfer_find(device,NULL);
-    if(s && fence) for(size_t i=0;i<TRANSFER_FENCES;i++) if(s->fences[i]==fence) {
+    if(s && fence && !s->waiters && !transfer_pending_fence(s,fence)) for(size_t i=0;i<TRANSFER_FENCES;i++) if(s->fences[i]==fence) {
         vkDestroyFence(device,fence,NULL);s->fences[i]=VK_NULL_HANDLE;break;
     }
     pthread_mutex_unlock(&lock);
@@ -409,24 +466,72 @@ static bool transfer_fences(struct transfer_state *s,uint32_t count,const VkFenc
 VkResult NT_MS_ABI nt_vkResetFences(VkDevice device,uint32_t count,const VkFence *fences)
 {
     pthread_mutex_lock(&lock);
-    VkResult r=transfer_fences(transfer_find(device,NULL),count,fences)?vkResetFences(device,count,fences):VK_ERROR_INITIALIZATION_FAILED;
+    struct transfer_state *s=transfer_find(device,NULL);
+    VkResult r=VK_ERROR_INITIALIZATION_FAILED;
+    if(s && !s->waiters && transfer_fences(s,count,fences)) {
+        bool pending=false;
+        for(uint32_t i=0;i<count;i++) if(transfer_pending_fence(s,fences[i])) pending=true;
+        if(!pending) r=vkResetFences(device,count,fences);
+    }
     pthread_mutex_unlock(&lock);return r;
 }
 VkResult NT_MS_ABI nt_vkWaitForFences(VkDevice device,uint32_t count,const VkFence *fences,VkBool32 all,uint64_t timeout)
 {
     pthread_mutex_lock(&lock);
-    /* No asynchronous submit yet; an unsignalled fence cannot complete
-     * from this API while locked. Return NOT_READY as TIMEOUT for poll. */
+    struct device_record *d=NULL;
+    struct transfer_state *s=transfer_find(device,&d);
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
-    if(transfer_fences(transfer_find(device,NULL),count,fences) && (all==VK_TRUE || all==VK_FALSE))
-        r=vkWaitForFences(device,count,fences,all,timeout>TRANSFER_WAIT?TRANSFER_WAIT:timeout);
+    if(s && s->waiters<32 && transfer_fences(s,count,fences) && (all==VK_TRUE || all==VK_FALSE)) {
+        VkFence pinned[TRANSFER_FENCES];
+        memcpy(pinned,fences,count*sizeof(*pinned));
+        ++s->waiters;
+        /* Keep the device/fences alive, but let other guest threads submit
+         * work or poll while this thread blocks in the Vulkan driver. */
+        pthread_mutex_unlock(&lock);
+        r=vkWaitForFences(device,count,pinned,all,timeout>TRANSFER_WAIT?TRANSFER_WAIT:timeout);
+        pthread_mutex_lock(&lock);
+        --s->waiters;
+        if(r==VK_ERROR_DEVICE_LOST) d->broken=true;
+        else if(!transfer_reap(d)) r=VK_ERROR_DEVICE_LOST;
+    }
     pthread_mutex_unlock(&lock);return r;
+}
+VkResult NT_MS_ABI nt_vkCreateSemaphore(VkDevice device,const VkSemaphoreCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkSemaphore *out)
+{
+    if(!out) return VK_ERROR_INITIALIZATION_FAILED;
+    *out=VK_NULL_HANDLE;
+    if(!info || allocator || info->sType!=VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO ||
+       info->pNext || info->flags) return VK_ERROR_FEATURE_NOT_PRESENT;
+    pthread_mutex_lock(&lock);
+    struct transfer_state *s=transfer_find(device,NULL);
+    VkResult r=s?VK_ERROR_TOO_MANY_OBJECTS:VK_ERROR_INITIALIZATION_FAILED;
+    if(s) for(size_t i=0;i<TRANSFER_SEMAPHORES;i++) if(!s->semaphores[i].handle) {
+        r=vkCreateSemaphore(device,info,NULL,out);
+        if(r==VK_SUCCESS) s->semaphores[i]=(struct guest_semaphore){*out,SEM_IDLE};
+        break;
+    }
+    pthread_mutex_unlock(&lock);return r;
+}
+void NT_MS_ABI nt_vkDestroySemaphore(VkDevice device,VkSemaphore semaphore,const VkAllocationCallbacks *allocator)
+{
+    if(allocator) return;
+    pthread_mutex_lock(&lock);
+    struct transfer_state *s=transfer_find(device,NULL);
+    int index=transfer_semaphore_index(s,semaphore);
+    if(index>=0 && !(transfer_semaphore_refs(s,false)&(1u<<index))) {
+        vkDestroySemaphore(device,semaphore,NULL);
+        s->semaphores[index]=(struct guest_semaphore){0};
+    }
+    pthread_mutex_unlock(&lock);
 }
 VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo *info,VkFence fence)
 {
     if(!queue || count!=1 || !info || info->sType!=VK_STRUCTURE_TYPE_SUBMIT_INFO || info->pNext ||
-       info->waitSemaphoreCount || info->signalSemaphoreCount || !info->commandBufferCount ||
-       info->commandBufferCount>TRANSFER_COMMANDS || !info->pCommandBuffers)
+       info->waitSemaphoreCount>TRANSFER_SEMAPHORES || info->signalSemaphoreCount>TRANSFER_SEMAPHORES ||
+       (info->waitSemaphoreCount && (!info->pWaitSemaphores || !info->pWaitDstStageMask)) ||
+       (info->signalSemaphoreCount && !info->pSignalSemaphores) ||
+       info->commandBufferCount>TRANSFER_COMMANDS || (info->commandBufferCount && !info->pCommandBuffers))
         return VK_ERROR_FEATURE_NOT_PRESENT;
     pthread_mutex_lock(&lock);
     struct device_record *d=NULL;uint32_t family=0;
@@ -435,16 +540,37 @@ VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitI
             d=&devices[i];family=d->queues[j].family;break;
         }
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
-    if(!d) goto done;
+    if(!d || !transfer_reap(d)) goto done;
     struct transfer_state *s=&transfer[d-devices];
+    struct guest_submission *slot=NULL;
+    for(size_t i=0;i<TRANSFER_PENDING;i++) if(!s->pending[i].fence) {slot=&s->pending[i];break;}
+    if(!slot) {r=VK_ERROR_TOO_MANY_OBJECTS;goto done;}
+    uint32_t commands=0,waits=0,signals=0;
     for(uint32_t i=0;i<info->commandBufferCount;i++) {
         struct transfer_state *owner=NULL;
         struct guest_command *c=transfer_command(info->pCommandBuffers[i],&owner);
         if(!c || owner!=s || c->family!=family || c->state!=CMD_EXECUTABLE) goto done;
-        for(uint32_t j=0;j<i;j++) if(info->pCommandBuffers[j]==info->pCommandBuffers[i]) goto done;
+        uint32_t bit=1u<<(c-s->commands);
+        if(commands&bit) goto done;
+        commands|=bit;
+    }
+    const VkPipelineStageFlags allowed=VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT|
+        VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    for(uint32_t i=0;i<info->waitSemaphoreCount;i++) {
+        int n=transfer_semaphore_index(s,info->pWaitSemaphores[i]);
+        if(n<0 || s->semaphores[n].state!=SEM_SIGNAL_SUBMITTED || (waits&(1u<<n)) ||
+           !info->pWaitDstStageMask[i] || (info->pWaitDstStageMask[i]&~allowed)) goto done;
+        waits|=1u<<n;
+    }
+    uint32_t refs=transfer_semaphore_refs(s,false);
+    for(uint32_t i=0;i<info->signalSemaphoreCount;i++) {
+        int n=transfer_semaphore_index(s,info->pSignalSemaphores[i]);
+        if(n<0 || s->semaphores[n].state!=SEM_IDLE || ((waits|signals|refs)&(1u<<n))) goto done;
+        signals|=1u<<n;
     }
     bool temporary=!fence;
-    if(fence && (!transfer_fence(s,fence) || vkGetFenceStatus(d->handle,fence)!=VK_NOT_READY)) goto done;
+    if(fence && (!transfer_fence(s,fence) || transfer_pending_fence(s,fence) ||
+                 vkGetFenceStatus(d->handle,fence)!=VK_NOT_READY)) goto done;
     if(temporary) {
         VkFenceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         r=vkCreateFence(d->handle,&ci,NULL,&fence);
@@ -452,19 +578,18 @@ VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitI
     }
     r=vkQueueSubmit(queue,1,info,fence);
     if(r==VK_SUCCESS) {
-        r=vkWaitForFences(d->handle,1,&fence,VK_TRUE,TRANSFER_WAIT);
-        if(r!=VK_SUCCESS) {
-            /* Pending command and fence ownership cannot be proven. Keep
-             * the bounded device and resources alive until process exit. */
-            d->broken=true;r=VK_ERROR_DEVICE_LOST;goto done;
+        *slot=(struct guest_submission){fence,temporary,commands,waits,signals};
+        for(size_t i=0;i<TRANSFER_COMMANDS;i++) if(commands&(1u<<i)) s->commands[i].state=CMD_PENDING;
+        for(size_t i=0;i<TRANSFER_SEMAPHORES;i++) {
+            if(waits&(1u<<i)) s->semaphores[i].state=SEM_WAIT_SUBMITTED;
+            if(signals&(1u<<i)) s->semaphores[i].state=SEM_SIGNAL_SUBMITTED;
         }
-        /* Require reset after submission even if the guest did not mark
-         * ONE_TIME_SUBMIT; this subset deliberately does not replay. */
-        for(uint32_t i=0;i<info->commandBufferCount;i++)
-            transfer_command(info->pCommandBuffers[i],NULL)->state=CMD_POISONED;
+    } else {
+        if(r==VK_ERROR_DEVICE_LOST) {
+            d->broken=true;
+            *slot=(struct guest_submission){fence,temporary,commands,waits,signals};
+        } else if(temporary) vkDestroyFence(d->handle,fence,NULL);
     }
-    if(temporary) vkDestroyFence(d->handle,fence,NULL);
-    if(r==VK_ERROR_DEVICE_LOST) d->broken=true;
 done:
     pthread_mutex_unlock(&lock);return r;
 }
