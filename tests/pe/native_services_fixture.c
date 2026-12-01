@@ -303,7 +303,7 @@ static int check_sockets(void)
         return 56;
     int style=0,style_len=sizeof(style);
     if(getsockopt(udp,SOL_SOCKET,SO_TYPE,(char*)&style,&style_len) ||
-       style!=SOCK_DGRAM || style_len!=sizeof(style) ||
+       style!=SOCK_DGRAM || style_len!=(int)sizeof(style) ||
        ntohs(address.sin_port)==0 || ntohl(address.sin_addr.s_addr)!=INADDR_LOOPBACK)
         return 57;
     int timeout_ms=1000;
