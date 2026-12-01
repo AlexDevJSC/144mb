@@ -1051,6 +1051,12 @@ $(BUILD_DIR)/vulkan-pe-headers/.ready: | $(BUILD_DIR)
 $(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -lkernel32 -lgcc
 
+$(BUILD_DIR)/vulkan-wsi-fixture.exe: tests/pe/vulkan_wsi_fixture.c $(BUILD_DIR)/fixture-vulkan-guest.a | $(BUILD_DIR)/vulkan-pe-headers/.ready
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -luser32 -lkernel32 -lgcc
+.PHONY: check-pe-vulkan-wsi
+check-pe-vulkan-wsi: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-wsi-fixture.exe
+	timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-wsi-fixture.exe
+
 $(BUILD_DIR)/graphics-direct-policy-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_REFUSAL -o "$@" $^ -lkernel32 -luser32 -lgdi32
 
@@ -1087,7 +1093,7 @@ check-pe-graphics-import-names: $(BUILD_DIR)/graphics-import-names-test $(BUILD_
 	timeout 10s $(BUILD_DIR)/graphics-import-names-test $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/shader-fixture.exe
 
 else
-check-pe-graphics check-pe-graphics-direct check-pe-shaders check-pe-graphics-import-names:
+check-pe-graphics check-pe-graphics-direct check-pe-vulkan-wsi check-pe-shaders check-pe-graphics-import-names:
 	@echo 'This check requires libvkd3d, libvkd3d-utils and Vulkan development files.' >&2
 	@exit 1
 endif
