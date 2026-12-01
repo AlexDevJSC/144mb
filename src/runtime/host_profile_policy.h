@@ -14,6 +14,16 @@ static inline bool nt_host_gpu_valid(const char *s)
            strcmp(s,"intel")==0 || strcmp(s,"nvidia")==0 || strcmp(s,"cpu")==0;
 }
 
+/* Model 6: direct GPU presentation is the normal contract. CPU readback
+ * is diagnostic-only and never an implicit fallback. */
+enum nt_present_mode { NT_PRESENT_INVALID, NT_PRESENT_DIRECT, NT_PRESENT_DIAGNOSTIC };
+static inline enum nt_present_mode nt_host_present_mode(const char *s)
+{
+    if (!s || strcmp(s,"direct")==0) return NT_PRESENT_DIRECT;
+    if (strcmp(s,"diagnostic-readback")==0) return NT_PRESENT_DIAGNOSTIC;
+    return NT_PRESENT_INVALID;
+}
+
 /* 0 = automatic, 1 = match, -1 = not a match. Vulkan CPU type is 4. */
 static inline int nt_host_gpu_match(const char *s, uint32_t vendor, bool cpu)
 {
