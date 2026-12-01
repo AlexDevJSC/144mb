@@ -2,11 +2,19 @@
 #define _GNU_SOURCE
 #include "graphics_linux.h"
 #include "desktop.h"
+#include "host_profile_policy.h"
 
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
+
+static pthread_once_t present_policy_once=PTHREAD_ONCE_INIT;
+static enum nt_present_mode present_policy;
+static void init_present_policy(void)
+{
+    present_policy=nt_host_present_mode(getenv("NT_HOST_PRESENT_MODE"));
+}
 
 static const GUID iid_unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const GUID iid_object = {0xaec22fb8,0x76f3,0x4639,{0x9b,0xe0,0x28,0xeb,0x43,0xa6,0x7a,0x2e}};
@@ -553,6 +561,8 @@ int32_t NT_MS_ABI nt_CreateDXGIFactory2(uint32_t flags, const void *iid, void **
     if (!out)
         return E_POINTER;
     *out = NULL;
+    pthread_once(&present_policy_once,init_present_policy);
+    if(present_policy==NT_PRESENT_INVALID) return E_INVALIDARG;
     if (flags & ~1u)
         return E_INVALIDARG;
     if (flags)
