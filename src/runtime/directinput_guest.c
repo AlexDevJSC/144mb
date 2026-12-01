@@ -103,6 +103,8 @@ static void input_change(unsigned kind,unsigned type,unsigned index,uint32_t val
             push_event(d,j,value);
     }
 }
+unsigned nt_runtime_input_scan(unsigned scan)
+{return scan<sizeof(scanmap)?scanmap[scan]:0;}
 void nt_runtime_dinput_key(unsigned scan,bool down)
 {
     if(scan<sizeof(scanmap)&&scanmap[scan]){

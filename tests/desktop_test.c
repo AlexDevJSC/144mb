@@ -281,6 +281,18 @@ static void check_raw_mouse(uintptr_t window)
     BOUND(GetRawInputData);
     const struct nt_raw_input_device device = {1, 2, 0, window};
     CHECK(nt_RegisterRawInputDevices(&device, 1, sizeof(device)));
+    uint32_t count=0;
+    CHECK(nt_GetRawInputDeviceList(NULL,&count,16)==0 && count==2);
+    struct {uintptr_t handle;uint32_t type;} list[2];
+    CHECK(nt_GetRawInputDeviceList(list,&count,16)==2 && list[0].type==0 && list[1].type==1);
+    uint32_t bytes=0;
+    CHECK(nt_GetRawInputDeviceInfoW(list[0].handle,0x20000007,NULL,&bytes)==0 && bytes>1);
+    uint16_t name[64];
+    CHECK(bytes<64 && nt_GetRawInputDeviceInfoW(list[0].handle,0x20000007,name,&bytes)!=UINT32_MAX && name[0]=='N');
+    uint32_t info[8]={32};bytes=sizeof(info);
+    CHECK(nt_GetRawInputDeviceInfoA(list[1].handle,0x2000000b,info,&bytes)==32 && info[1]==1);
+    struct nt_raw_input_device registered[2];count=2;
+    CHECK(nt_GetRegisteredRawInputDevices(registered,&count,sizeof(registered[0]))==1 && registered[0].window==window);
     SDL_Event event = {.type = SDL_MOUSEMOTION};
     event.motion.windowID = nt_runtime_window_id(window);
     event.motion.x = 32;

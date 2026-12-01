@@ -176,3 +176,10 @@ The existing SHA256, PE, native DLL ownership and storage gates remain.
 No redistributed Microsoft payloads or unverified hashes; these are
 recipe selectors, not evidence that the proprietary DLLs execute.
 VC redistributable installers, fonts and other non-DLL verbs remain open.
+
+Raw Input device enumeration: GetRawInputDeviceList, registered-device
+query, GetRawInputDeviceInfo A/W for the actual logical keyboard/mouse
+handles emitted in WM_INPUT; shared SDL-to-Windows scan translation.
+Device names are logical NTNative identifiers, not physical HID paths.
+Generic USB/Bluetooth HID report descriptors, SetupAPI/HidD and arbitrary
+report I/O remain unimplemented; no new host device permissions.

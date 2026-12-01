@@ -1808,3 +1808,5 @@ $(BUILD_DIR)/dinput-fixture.exe: tests/pe/dinput_fixture.c $(BUILD_DIR)/fixture-
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ldinput8 -lkernel32
 check-pe-dinput: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe
+
+$(BUILD_DIR)/runtime-raw_input.o: src/runtime/directinput_guest.h src/runtime/raw_input.h
