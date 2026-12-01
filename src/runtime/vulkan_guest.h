@@ -23,4 +23,32 @@ void NT_MS_ABI nt_vkDestroyDevice(VkDevice device,const VkAllocationCallbacks *a
 void NT_MS_ABI nt_vkGetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue *out);
 VkResult NT_MS_ABI nt_vkQueueWaitIdle(VkQueue queue);
 VkResult NT_MS_ABI nt_vkDeviceWaitIdle(VkDevice device);
+VkResult NT_MS_ABI nt_vkCreateBuffer(VkDevice device,const VkBufferCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkBuffer *out);
+void NT_MS_ABI nt_vkDestroyBuffer(VkDevice device,VkBuffer buffer,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkGetBufferMemoryRequirements(VkDevice device,VkBuffer buffer,VkMemoryRequirements *out);
+VkResult NT_MS_ABI nt_vkAllocateMemory(VkDevice device,const VkMemoryAllocateInfo *info,
+    const VkAllocationCallbacks *allocator,VkDeviceMemory *out);
+void NT_MS_ABI nt_vkFreeMemory(VkDevice device,VkDeviceMemory memory,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkBindBufferMemory(VkDevice device,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize offset);
+VkResult NT_MS_ABI nt_vkMapMemory(VkDevice device,VkDeviceMemory memory,VkDeviceSize offset,VkDeviceSize size,
+    VkMemoryMapFlags flags,void **out);
+void NT_MS_ABI nt_vkUnmapMemory(VkDevice device,VkDeviceMemory memory);
+VkResult NT_MS_ABI nt_vkCreateCommandPool(VkDevice device,const VkCommandPoolCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkCommandPool *out);
+void NT_MS_ABI nt_vkDestroyCommandPool(VkDevice device,VkCommandPool pool,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkAllocateCommandBuffers(VkDevice device,const VkCommandBufferAllocateInfo *info,VkCommandBuffer *out);
+void NT_MS_ABI nt_vkFreeCommandBuffers(VkDevice device,VkCommandPool pool,uint32_t count,const VkCommandBuffer *commands);
+VkResult NT_MS_ABI nt_vkBeginCommandBuffer(VkCommandBuffer command,const VkCommandBufferBeginInfo *info);
+VkResult NT_MS_ABI nt_vkEndCommandBuffer(VkCommandBuffer command);
+VkResult NT_MS_ABI nt_vkResetCommandBuffer(VkCommandBuffer command,VkCommandBufferResetFlags flags);
+void NT_MS_ABI nt_vkCmdFillBuffer(VkCommandBuffer command,VkBuffer buffer,VkDeviceSize offset,VkDeviceSize size,uint32_t data);
+void NT_MS_ABI nt_vkCmdCopyBuffer(VkCommandBuffer command,VkBuffer src,VkBuffer dst,uint32_t count,const VkBufferCopy *regions);
+VkResult NT_MS_ABI nt_vkCreateFence(VkDevice device,const VkFenceCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkFence *out);
+void NT_MS_ABI nt_vkDestroyFence(VkDevice device,VkFence fence,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkGetFenceStatus(VkDevice device,VkFence fence);
+VkResult NT_MS_ABI nt_vkResetFences(VkDevice device,uint32_t count,const VkFence *fences);
+VkResult NT_MS_ABI nt_vkWaitForFences(VkDevice device,uint32_t count,const VkFence *fences,VkBool32 all,uint64_t timeout);
+VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo *info,VkFence fence);
 #endif
