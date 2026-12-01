@@ -638,6 +638,8 @@ static const struct runtime_export user32_exports[] = {
     WIN_EXPORT(DispatchMessageW),
     WIN_EXPORT(GetActiveWindow),
     WIN_EXPORT(GetFocus),
+    WIN_EXPORT(GetGUIThreadInfo),
+    WIN_EXPORT(AttachThreadInput),
     WIN_EXPORT(SetFocus),
     WIN_EXPORT(GetAsyncKeyState),
     WIN_EXPORT(GetCapture),

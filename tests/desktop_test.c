@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <stdatomic.h>
 
 #define CHECK(test) do { \
     if (!(test)) { \
@@ -275,6 +277,23 @@ static void check_menu_lifetime(void)
     puts("PASS menu initialization tolerates destruction of the owner and menu tree");
 }
 
+struct focus_case {uintptr_t window;uint32_t owner;atomic_bool done;};
+static void *focus_worker(void *arg)
+{
+    struct focus_case *c=arg;struct nt_message msg;
+    (void)nt_PeekMessageW(&msg,0,0,0,0);
+    CHECK(nt_GetFocus()==0);
+    CHECK(nt_GetWindowThreadProcessId(c->window,NULL)==c->owner);
+    struct nt_gui_thread_info info={.size=sizeof(info)};
+    CHECK(nt_GetGUIThreadInfo(c->owner,&info)&&info.focus==c->window);
+    CHECK(nt_AttachThreadInput(nt_GetCurrentThreadId(),c->owner,1));
+    CHECK(nt_GetFocus()==c->window);
+    CHECK(nt_SetFocus(0)==c->window);
+    CHECK(nt_GetFocus()==0);
+    CHECK(nt_AttachThreadInput(nt_GetCurrentThreadId(),c->owner,0));
+    atomic_store(&c->done,true);return NULL;
+}
+
 static void check_raw_mouse(uintptr_t window)
 {
     BOUND(RegisterRawInputDevices);
@@ -458,7 +477,13 @@ int main(void)
     CHECK(SDL_PushEvent(&event)==1);
     CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
     CHECK(nt_runtime_resolve("user32.dll","SetFocus")!=NULL);
-    CHECK(nt_SetFocus(0)==window && nt_GetFocus()==0);
+    struct focus_case focus={.window=window,.owner=nt_GetCurrentThreadId()};
+    pthread_t worker;CHECK(pthread_create(&worker,NULL,focus_worker,&focus)==0);
+    for(unsigned i=0;i<300&&!atomic_load(&focus.done);i++){
+        struct nt_message unused;(void)nt_PeekMessageW(&unused,window,0,0,0);SDL_Delay(10);
+    }
+    CHECK(atomic_load(&focus.done));CHECK(pthread_join(worker,NULL)==0);
+    CHECK(nt_GetFocus()==0);
     while(nt_PeekMessageW(&message,window,7,8,1)) {}
     CHECK(SDL_PushEvent(&event)==1);
     CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);

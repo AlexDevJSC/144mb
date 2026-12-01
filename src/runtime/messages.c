@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-#define _POSIX_C_SOURCE 200809L
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "windesktop.h"
 #include "dialogs.h"
 
@@ -23,6 +25,7 @@ struct timer {
 };
 
 struct timer_queue {
+    uint32_t tid;
     uintptr_t next_id;
     size_t next_poll;
     struct timer timers[MAX_TIMERS];
@@ -38,6 +41,7 @@ static _Thread_local intptr_t extra_message_info;
 static void release_queue(void *ptr)
 {
     struct timer_queue *queue = ptr;
+    nt_runtime_input_queue_closed(queue->tid);
     for (size_t i = 0; i < MAX_TIMERS; ++i) {
         if (queue->timers[i].id != 0)
             close(queue->timers[i].fd);
@@ -61,8 +65,7 @@ static struct timer_queue *get_queue(bool create)
             free(queue);
             return NULL;
         }
-        if (queue != NULL)
-            queue->next_id = 1;
+        if (queue != NULL){queue->next_id=1;queue->tid=(uint32_t)gettid();nt_runtime_input_queue_open(queue->tid);}
     }
     return queue;
 }
@@ -213,6 +216,7 @@ int32_t NT_MS_ABI nt_GetMessageA(struct nt_message *message, uintptr_t window,
         nt_SetLastError(NT_ERROR_INVALID_HANDLE);
         return -1;
     }
+    (void)get_queue(true); /* message queue exists even without timers */
     const bool desktop = nt_runtime_desktop_active();
     const bool timer_allowed = (first == 0 && last == 0) || (first <= WM_TIMER && last >= WM_TIMER);
     for (;;) {
@@ -285,6 +289,7 @@ int32_t NT_MS_ABI nt_PeekMessageW(struct nt_message *message, uintptr_t window, 
         nt_SetLastError(NT_ERROR_INVALID_HANDLE);
         return 0;
     }
+    (void)get_queue(true);
     const bool remove = (flags & 1) != 0;
     if (!quit_pending) {
         const int result = nt_runtime_peek_window_message(message, window, first, last, remove);

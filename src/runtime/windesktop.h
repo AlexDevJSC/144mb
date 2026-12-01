@@ -35,6 +35,12 @@ int32_t NT_MS_ABI nt_SetWindowPlacement(uintptr_t window, const struct nt_window
 int32_t NT_MS_ABI nt_UpdateWindow(uintptr_t window);
 uintptr_t NT_MS_ABI nt_GetActiveWindow(void);
 uintptr_t NT_MS_ABI nt_GetForegroundWindow(void);
+struct nt_gui_thread_info {uint32_t size,flags;uintptr_t active,focus,capture,menu_owner,move_size,caret;struct nt_rect caret_rect;};
+_Static_assert(sizeof(struct nt_gui_thread_info)==72,"GUITHREADINFO Win64");
+int32_t NT_MS_ABI nt_GetGUIThreadInfo(uint32_t tid,struct nt_gui_thread_info *out);
+int32_t NT_MS_ABI nt_AttachThreadInput(uint32_t from,uint32_t to,int32_t attach);
+void nt_runtime_input_queue_open(uint32_t tid);
+void nt_runtime_input_queue_closed(uint32_t tid);
 uintptr_t NT_MS_ABI nt_GetFocus(void);
 uintptr_t NT_MS_ABI nt_SetFocus(uintptr_t window);
 uintptr_t NT_MS_ABI nt_GetCapture(void);

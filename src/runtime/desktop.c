@@ -23,6 +23,8 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <errno.h>
 
 enum {
     MAX_CLASSES = 64, MAX_WINDOWS = 32, MAX_MESSAGES = 256, MAX_TITLE = 4096,
@@ -84,6 +86,40 @@ static uintptr_t current_cursor;
 static SDL_AudioDeviceID beep_device;
 static uintptr_t capture, keyboard_focus;
 
+/* SDL stays on one desktop owner thread. Other guest threads can own
+ * message-only queues, and explicitly attach input to that owner.
+ * Cross-thread calls exchange only handles, never native window pointers. */
+static pthread_mutex_t input_lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t input_changed=PTHREAD_COND_INITIALIZER;
+static uint32_t desktop_tid;
+static struct {uint32_t tid;bool attached;} input_queues[64];
+static struct nt_gui_thread_info input_snapshot;
+static uintptr_t live_windows[MAX_WINDOWS];
+enum { FOCUS_IDLE,FOCUS_PENDING,FOCUS_RUNNING,FOCUS_DONE,FOCUS_ABANDONED };
+static struct {unsigned state;uint32_t tid,error;uintptr_t target,result;} focus_request;
+static unsigned queue_slot(uint32_t tid)
+{
+    if(!tid)return 64;
+    for(unsigned i=0;i<64;i++)if(input_queues[i].tid==tid)return i;
+    return 64;
+}
+void nt_runtime_input_queue_open(uint32_t tid)
+{
+    pthread_mutex_lock(&input_lock);
+    if(queue_slot(tid)==64)for(unsigned i=0;i<64;i++)if(!input_queues[i].tid){input_queues[i].tid=tid;break;}
+    pthread_mutex_unlock(&input_lock);
+}
+void nt_runtime_input_queue_closed(uint32_t tid)
+{
+    pthread_mutex_lock(&input_lock);unsigned i=queue_slot(tid);
+    if(i<64){input_queues[i].tid=0;input_queues[i].attached=false;}
+    pthread_mutex_unlock(&input_lock);
+}
+static void publish_input_snapshot(void);
+static void service_focus_request(void);
+static uintptr_t owner_focus(void);
+
+
 bool nt_runtime_open_desktop(void)
 {
     pthread_mutex_lock(&desktop_lock);
@@ -92,7 +128,9 @@ bool nt_runtime_open_desktop(void)
         return false;
     }
     desktop_started = desktop_thread = true;
+    pthread_mutex_lock(&input_lock);desktop_tid=(uint32_t)gettid();pthread_mutex_unlock(&input_lock);
     pthread_mutex_unlock(&desktop_lock);
+    publish_input_snapshot();
     return true;
 }
 
@@ -385,6 +423,7 @@ static void release_window(struct window *window)
     free(window->title);
     free(window->extra);
     *window = (struct window){0};
+    publish_input_snapshot();
 }
 
 void nt_runtime_close_desktop(void)
@@ -423,6 +462,11 @@ void nt_runtime_close_desktop(void)
     /* A guest may leak a chain until process exit. Do not invalidate an
      * outstanding VkSurface by shutting down the SDL video driver. */
     if(!vulkan_leases) SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    pthread_mutex_lock(&input_lock);
+    desktop_tid=0;memset(live_windows,0,sizeof(live_windows));memset(&input_snapshot,0,sizeof(input_snapshot));
+    for(unsigned i=0;i<64;i++)input_queues[i].attached=false;
+    if(focus_request.state==FOCUS_PENDING){focus_request.state=FOCUS_DONE;focus_request.result=0;focus_request.error=NT_ERROR_INVALID_HANDLE;}
+    pthread_cond_broadcast(&input_changed);pthread_mutex_unlock(&input_lock);
     desktop_thread = desktop_started = false;
     pthread_mutex_unlock(&desktop_lock);
 }
@@ -692,6 +736,7 @@ static uintptr_t create_window(uint32_t exstyle, const char *class_name, const c
         .style = style & ~WS_VISIBLE, .exstyle = exstyle, .width = width, .height = height,
         .enabled = (style & WS_DISABLED) == 0
     };
+    publish_input_snapshot();
     nt_GetWindowRect(handle, &window->normal);
     struct nt_create_window create = {parameter, instance, menu, parent, height, width, y, x,
                                        (int32_t)style,
@@ -1164,6 +1209,7 @@ int32_t NT_MS_ABI nt_ShowWindow(uintptr_t handle, int32_t show)
     }
     if (window->handle == handle && was_visible != window->visible)
         window->proc(handle, NT_WM_SHOWWINDOW, window->visible, 0);
+    publish_input_snapshot();
     return was_visible;
 }
 
@@ -1188,6 +1234,7 @@ int32_t NT_MS_ABI nt_EnableWindow(uintptr_t handle, int32_t enable)
         if (window->handle == handle)
             window->proc(handle, NT_WM_ENABLE, window->enabled, 0);
     }
+    publish_input_snapshot();
     return was_disabled;
 }
 
@@ -1820,6 +1867,8 @@ int nt_runtime_peek_window_message(struct nt_message *message, uintptr_t filter,
     SDL_Event event;
     for (size_t i = 0; i < MAX_MESSAGES && SDL_PollEvent(&event) != 0; ++i)
         translate_event(&event);
+    service_focus_request();
+    publish_input_snapshot();
     const uint64_t now = nt_GetTickCount64();
     for (size_t i = 0; i < MAX_WINDOWS; ++i) {
         struct window *window = &windows[i];
@@ -1886,6 +1935,7 @@ void nt_runtime_desktop_wait(int milliseconds)
     SDL_Event event;
     if (SDL_WaitEventTimeout(&event, milliseconds) != 0)
         translate_event(&event);
+    service_focus_request();publish_input_snapshot();
 }
 
 int32_t NT_MS_ABI nt_GetKeyboardState(unsigned char *keys)
@@ -2013,19 +2063,61 @@ uintptr_t NT_MS_ABI nt_GetActiveWindow(void)
     return window != NULL ? window->handle : 0;
 }
 
-uintptr_t NT_MS_ABI nt_GetForegroundWindow(void) { return nt_GetActiveWindow(); }
-uintptr_t NT_MS_ABI nt_GetFocus(void)
+static uintptr_t owner_focus(void)
 {
-    if(!desktop_thread) return 0;
     const struct window *w=find_window(keyboard_focus);
-    if(!w || !w->enabled || !w->visible)return 0;
+    if(!w||!w->enabled||!w->visible)return 0;
     uintptr_t child=nt_runtime_control_focus(w->handle);
     return child?child:w->handle;
 }
-uintptr_t NT_MS_ABI nt_SetFocus(uintptr_t handle)
+static void publish_input_snapshot(void)
+{
+    if(!desktop_thread)return;
+    struct nt_gui_thread_info info={.size=sizeof(info),.active=nt_GetActiveWindow(),.focus=owner_focus(),.capture=capture};
+    pthread_mutex_lock(&input_lock);
+    input_snapshot=info;
+    for(unsigned i=0;i<MAX_WINDOWS;i++)live_windows[i]=windows[i].handle;
+    pthread_mutex_unlock(&input_lock);
+}
+uintptr_t NT_MS_ABI nt_GetForegroundWindow(void)
+{
+    if(desktop_thread)return nt_GetActiveWindow();
+    pthread_mutex_lock(&input_lock);uintptr_t h=input_snapshot.active;pthread_mutex_unlock(&input_lock);return h;
+}
+uintptr_t NT_MS_ABI nt_GetFocus(void)
+{
+    if(desktop_thread)return owner_focus();
+    pthread_mutex_lock(&input_lock);unsigned i=queue_slot((uint32_t)gettid());
+    uintptr_t h=i<64&&input_queues[i].attached?input_snapshot.focus:0;
+    pthread_mutex_unlock(&input_lock);return h;
+}
+int32_t NT_MS_ABI nt_GetGUIThreadInfo(uint32_t tid,struct nt_gui_thread_info *out)
+{
+    if(!out||out->size!=sizeof(*out)){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return 0;}
+    if(desktop_thread)publish_input_snapshot();
+    pthread_mutex_lock(&input_lock);unsigned i=queue_slot(tid);
+    bool owner=desktop_tid&&(!tid||tid==desktop_tid);
+    bool valid=owner||i<64;
+    if(valid)*out=(owner||input_queues[i].attached)?input_snapshot:(struct nt_gui_thread_info){.size=sizeof(*out)};
+    pthread_mutex_unlock(&input_lock);
+    if(!valid)nt_SetLastError(NT_ERROR_INVALID_PARAMETER);
+    return valid;
+}
+int32_t NT_MS_ABI nt_AttachThreadInput(uint32_t from,uint32_t to,int32_t attach)
+{
+    uint32_t self=(uint32_t)gettid();pthread_mutex_lock(&input_lock);
+    uint32_t worker=from==desktop_tid?to:to==desktop_tid?from:0;
+    unsigned i=queue_slot(worker);
+    bool ok=desktop_tid&&worker&&worker!=desktop_tid&&i<64&&(self==from||self==to);
+    if(ok)input_queues[i].attached=attach!=0;
+    pthread_mutex_unlock(&input_lock);
+    if(!ok)nt_SetLastError(NT_ERROR_INVALID_PARAMETER);
+    return ok;
+}
+static uintptr_t set_owner_focus(uintptr_t handle)
 {
     if(!desktop_thread){nt_SetLastError(NT_ERROR_INVALID_HANDLE);return 0;}
-    uintptr_t previous=nt_GetFocus();
+    uintptr_t previous=owner_focus();
     if(!handle) {
         if(keyboard_focus)nt_runtime_clear_control_focus(keyboard_focus);
         struct window *old=find_window(keyboard_focus);
@@ -2058,15 +2150,59 @@ uintptr_t NT_MS_ABI nt_SetFocus(uintptr_t handle)
     } else nt_runtime_clear_control_focus(target->handle);
     return previous;
 }
+
+static void service_focus_request(void)
+{
+    if(!desktop_thread)return;
+    pthread_mutex_lock(&input_lock);
+    if(focus_request.state!=FOCUS_PENDING){pthread_mutex_unlock(&input_lock);return;}
+    unsigned i=queue_slot(focus_request.tid);uintptr_t target=focus_request.target;
+    bool allowed=i<64&&input_queues[i].attached;
+    focus_request.state=FOCUS_RUNNING;pthread_mutex_unlock(&input_lock);
+    uint32_t saved=nt_GetLastError();nt_SetLastError(0);
+    uintptr_t result=allowed?set_owner_focus(target):0;
+    uint32_t error=allowed?nt_GetLastError():NT_ERROR_ACCESS_DENIED;
+    publish_input_snapshot();nt_SetLastError(saved);
+    pthread_mutex_lock(&input_lock);
+    if(focus_request.state==FOCUS_ABANDONED)focus_request.state=FOCUS_IDLE;
+    else {focus_request.result=result;focus_request.error=error;focus_request.state=FOCUS_DONE;}
+    pthread_cond_broadcast(&input_changed);pthread_mutex_unlock(&input_lock);
+}
+uintptr_t NT_MS_ABI nt_SetFocus(uintptr_t handle)
+{
+    if(desktop_thread){uintptr_t result=set_owner_focus(handle);publish_input_snapshot();return result;}
+    uint32_t tid=(uint32_t)gettid();pthread_mutex_lock(&input_lock);unsigned i=queue_slot(tid);
+    if(!desktop_tid||i>=64||!input_queues[i].attached||focus_request.state!=FOCUS_IDLE){
+        pthread_mutex_unlock(&input_lock);nt_SetLastError(NT_ERROR_ACCESS_DENIED);return 0;
+    }
+    focus_request.state=FOCUS_PENDING;focus_request.tid=tid;focus_request.target=handle;
+    struct timespec deadline;clock_gettime(CLOCK_REALTIME,&deadline);deadline.tv_sec+=2;
+    int err=0;
+    while(focus_request.state!=FOCUS_DONE&&!err)err=pthread_cond_timedwait(&input_changed,&input_lock,&deadline);
+    if(focus_request.state!=FOCUS_DONE){
+        focus_request.state=focus_request.state==FOCUS_PENDING?FOCUS_IDLE:FOCUS_ABANDONED;
+        pthread_mutex_unlock(&input_lock);nt_SetLastError(1460);return 0;
+    }
+    uintptr_t result=focus_request.result;uint32_t error=focus_request.error;
+    focus_request.state=FOCUS_IDLE;pthread_mutex_unlock(&input_lock);
+    if(error)nt_SetLastError(error);
+    return result;
+}
 uintptr_t NT_MS_ABI nt_GetCapture(void) { return desktop_thread ? capture : 0; }
 
 uint32_t NT_MS_ABI nt_GetWindowThreadProcessId(uintptr_t handle, uint32_t *process)
 {
-    if (require_window(handle) == NULL)
-        return 0;
-    if (process != NULL)
-        *process = (uint32_t)getpid();
-    return (uint32_t)gettid();
+    if(desktop_thread){
+        if(!nt_runtime_window_valid(handle)){nt_SetLastError(NT_ERROR_INVALID_HANDLE);return 0;}
+        if(process)*process=(uint32_t)getpid();
+        return (uint32_t)gettid();
+    }
+    pthread_mutex_lock(&input_lock);uint32_t tid=0;
+    if(handle&&desktop_tid)for(unsigned i=0;i<MAX_WINDOWS;i++)if(live_windows[i]==handle){tid=desktop_tid;break;}
+    pthread_mutex_unlock(&input_lock);
+    if(!tid){nt_SetLastError(NT_ERROR_INVALID_HANDLE);return 0;}
+    if(process)*process=(uint32_t)getpid();
+    return tid;
 }
 
 static int32_t convert_point(uintptr_t handle, struct nt_point *point, int direction)

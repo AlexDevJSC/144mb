@@ -183,3 +183,12 @@ handles emitted in WM_INPUT; shared SDL-to-Windows scan translation.
 Device names are logical NTNative identifiers, not physical HID paths.
 Generic USB/Bluetooth HID report descriptors, SetupAPI/HidD and arbitrary
 report I/O remain unimplemented; no new host device permissions.
+
+Cross-thread focus: message-only guest queues register their thread IDs
+with automatic cleanup. GetGUIThreadInfo and top-level HWND thread
+queries use owner snapshots. AttachThreadInput admits owner/worker pairs;
+attached worker SetFocus marshals a handle to the SDL owner during its
+existing pump, with a bounded 2-second wait. Independent queues see no
+focus. Native pthread test verifies attach, clear focus and detach.
+No cross-process attach, secondary SDL window owners, complete message
+queue merging, keyboard state reset or arbitrary thread-to-thread send.
