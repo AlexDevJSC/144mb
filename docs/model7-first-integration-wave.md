@@ -167,3 +167,12 @@ The effect stays alive after the caller releases it. Native reverb uses
 default parameters. Guest-defined IXAPO processing, direct IXAPO QI,
 CreateFX and 2.9 reverb parameters remain unsupported. PE fixture checks
 native meter attachment, enable/disable, parameters and ownership.
+
+Winetricks data-only verb selection: 33 individual D3DX AMD64 names
+and two complete groups (d3dx9/d3dx10), mapped to a reviewed manifest
+and its dependency closure. ntnative-deps winetricks-verbs lists mappings;
+winetricks-plan/fetch/install/verify accepts --verb and --manifest.
+The existing SHA256, PE, native DLL ownership and storage gates remain.
+No redistributed Microsoft payloads or unverified hashes; these are
+recipe selectors, not evidence that the proprietary DLLs execute.
+VC redistributable installers, fonts and other non-DLL verbs remain open.
