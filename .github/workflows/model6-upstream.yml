@@ -1,0 +1,39 @@
+name: Model 6 upstream staging audit
+on:
+  pull_request:
+    paths:
+      - 'scripts/model6-provider-stage.py'
+      - '.github/workflows/model6-upstream.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 --no-install-recommends install -y \
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
+            meson ninja-build glslang-tools spirv-tools pkg-config \
+            libarchive-dev openssl libsdl2-dev libsdl2-image-dev libcairo2-dev \
+            libffi-dev libssl-dev libicu-dev libfuse3-dev libvkd3d-dev libvulkan-dev
+      - name: Compile native import auditor
+        run: make -j2 build/pe-import-audit
+      - name: Build pinned upstream PE DLLs and inspect imports without executing them
+        run: python3 scripts/model6-provider-stage.py --stage upstream-stage --jobs 2
+      - name: Preserve build audit and licenses
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m6-upstream-audit
+          path: |
+            upstream-stage/manifest.json
+            upstream-stage/*.log
+            upstream-stage/*-license.txt
+          if-no-files-found: warn
