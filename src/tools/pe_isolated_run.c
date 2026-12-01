@@ -750,6 +750,20 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
             if(sysfd>=0) close(sysfd);
             close(fd);return 2;
         }
+        struct statfs fs;
+        if(fstatfs(sysfd,&fs) || fs.f_type!=SYSFS_MAGIC) {
+            close(sysfd);close(fd);fputs("Selected render node is not backed by sysfs\n",stderr);return 2;
+        }
+        if(gpu_preference && strcmp(gpu_preference,"auto")) {
+            int vendor_fd=openat(sysfd,"vendor",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+            char vendor[16];
+            ssize_t bytes=vendor_fd>=0?read(vendor_fd,vendor,sizeof(vendor)):-1;
+            if(vendor_fd>=0) close(vendor_fd);
+            if(bytes<0 || !nt_host_render_vendor_matches(gpu_preference,vendor,(size_t)bytes)) {
+                close(sysfd);close(fd);
+                fputs("Selected DRM render node does not match the requested GPU vendor\n",stderr);return 2;
+            }
+        }
         int inherited=inherit_mount_descriptor(fd),sys_inherited=inherit_mount_descriptor(sysfd);
         if(inherited<0 || sys_inherited<0) return 2;
         snprintf(render_source,sizeof(render_source),"/proc/self/fd/%d",inherited);
