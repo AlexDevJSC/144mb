@@ -100,8 +100,90 @@ def installer_command(tool,cfg,target,arguments):
     return command+['--',str(target),*arguments]
 
 
+def installer_environment(cfg,base):
+    # Retain explicit application policy rather than silently dropping it
+    # when invoking a staged installer. The lock remains a separate set.
+    installer_policy(cfg)
+    result=dict(base)
+    if 'dll_native_only' in cfg: result['NT_HOST_DLL_NATIVE_ONLY']=','.join(cfg['dll_native_only'])
+    if 'dll_external_allow' in cfg: result['NT_HOST_DLL_EXTERNAL_ALLOW']=','.join(cfg['dll_external_allow'])
+    if 'gpu_preference' in cfg: result['NT_HOST_GPU_PREFERENCE']=cfg['gpu_preference']
+    return result
+
+
+def expected_files(items):
+    if not 1<=len(items)<=128: raise ValueError('new install requires 1..128 postcondition files')
+    expected={}
+    for item in items:
+        name,sep,digest=item.partition('=')
+        parts=name.split('/')
+        if not sep or not re.fullmatch(r'[0-9a-f]{64}',digest) or not name or len(name)>1024 or len(parts)>64 or any(
+                not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_. -]{0,119}',p,re.ASCII) or p.endswith(('.', ' ')) or '..' in p for p in parts):
+            raise ValueError('expected C:-relative path=SHA256')
+        if name.casefold() in expected: raise ValueError('duplicate postcondition')
+        expected[name.casefold()]=digest
+    return expected
+
+
+def check_postconditions(manifest,expected):
+    files={row[0].casefold():row[4] for row in manifest['entries'] if row[1]=='file'}
+    for name,digest in expected.items():
+        if files.get(name)!=digest: raise ValueError('installer postcondition failed: '+name)
+
+
+def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected):
+    """Run on a disposable copy, publish a new app only after successful
+    exit and explicit file hashes. Managed FS4 metadata is not copied.
+    Never mutate the original or replace an existing destination."""
+    ident=cfg['app_id']
+    if new_id==ident: raise ValueError('destination must be a different app')
+    state=deps['xdg']('XDG_STATE_HOME','.local/state')
+    if os.path.lexists(state/'nt-native-apps'/new_id):
+        raise ValueError('destination profile already exists')
+    with env['idle_guard'](ident),env['idle_guard'](new_id):
+        launch['dependency_gate'](cfg,False)
+        launch['registry_gate'](cfg,False)
+        with tempfile.TemporaryDirectory(prefix='ntnative-install-transaction-') as tmp:
+            root=Path(tmp)
+            scratch=root/'state'; config=root/'config'
+            scratch.mkdir(mode=0o700); config.mkdir(mode=0o700)
+            c=scratch/'nt-native-apps'/ident/'nt-native-linux'/'C:'
+            c.mkdir(mode=0o700,parents=True)
+            dir_flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+            dest=os.open(c,dir_flags)
+            try:
+                # A missing original C: is allowed only if no gates require
+                # installed data. All other copy/authority errors propagate.
+                try:
+                    with deps['drive'](ident) as src:
+                        captured=env['scan'](src,dest)
+                        if env['scan'](src)!=captured:
+                            raise ValueError('original profile changed during staging')
+                except FileNotFoundError:
+                    if os.listdir(dest): raise
+            finally: os.close(dest)
+            child_env=installer_environment(cfg,os.environ)
+            child_env['XDG_STATE_HOME']=str(scratch)
+            child_env['XDG_CONFIG_HOME']=str(config)
+            # No external drive or UNC grants. Standard launcher isolation
+            # still applies; this transaction covers only its C: data tree.
+            cmd=installer_command(env['tool']('ntnative-open'),cfg,target,arguments)
+            proc=subprocess.run(cmd,env=child_env,timeout=3600)
+            if proc.returncode:
+                return proc.returncode if proc.returncode>=0 else 128-proc.returncode
+            fd=os.open(c,dir_flags)
+            try:
+                result=env['scan'](fd)
+                check_postconditions(result,expected)
+                env['install_new'](deps,fd,new_id,result)
+            finally: os.close(fd)
+    print(json.dumps({'app_id':new_id,'source_unchanged':True,
+                      'postconditions':len(expected),'catalog_created':False}))
+    return 0
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); a=p.parse_args()
     try:
         helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
@@ -113,15 +195,21 @@ def main():
                 raise ValueError('install-exe requires --file, --sha256, --offline-confirm; no online or registry replacement')
             installer_policy(cfg)
             sidecar_specs(a.sidecar,a.file)
+            if a.new_app:
+                new_id=deps['ident'](a.new_app)
+                expected=expected_files(a.expect_file)
+                with verified_installer(a.file,a.sha256,a.sidecar) as target:
+                    return install_new_profile(env,deps,launch,cfg,target,a.argument,new_id,expected)
+            if a.expect_file: raise ValueError('--expect-file requires --new-app')
             with env['idle_guard'](cfg['app_id']):
                 # Explicitly provision dependencies first if declared. Never
                 # execute network-acquired scripts or use Wine as a fallback.
                 with verified_installer(a.file,a.sha256,a.sidecar) as target:
                     launch['dependency_gate'](cfg,False); launch['registry_gate'](cfg,False)
                     cmd=installer_command(tool('ntnative-open'),cfg,target,a.argument)
-                    proc=subprocess.run(cmd,timeout=3600)
+                    proc=subprocess.run(cmd,env=installer_environment(cfg,os.environ),timeout=3600)
                     return proc.returncode if proc.returncode>=0 else 128-proc.returncode
-        if a.file or a.sha256 or a.argument or a.sidecar: raise ValueError('installer options require install-exe')
+        if a.file or a.sha256 or a.argument or a.sidecar or a.new_app or a.expect_file: raise ValueError('installer options require install-exe')
         if 'dependencies' not in cfg and 'registry_rules' not in cfg: raise ValueError('profile declares no provisioning steps')
         if a.action=='plan' and (a.online or a.replace_registry): raise ValueError('plan is read-only and offline')
         if a.action=='apply' and not a.offline_confirm: raise ValueError('apply requires --offline-confirm')
