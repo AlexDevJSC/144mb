@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include "graphics_linux.h"
 #include "desktop.h"
 #include "host_profile_policy.h"
