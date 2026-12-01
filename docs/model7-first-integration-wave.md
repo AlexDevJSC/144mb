@@ -95,3 +95,11 @@ at EOS (src/FAudio_internal.c); test now checks non-EOS consumption and
 EOS reset independently. Native USEFILTER source/submix filters are
 also implemented via FAudio, with a PE round-trip check. This does not
 close XAPO or guest mixer callbacks.
+
+Application now also accepts up to eight pinned local EXEs and sixteen
+reviewed wineexec tasks with repeated executable IDs, through one atomic
+profile transaction. Use repeated --local-file ID=LOCAL_EXE=SHA256.
+All payloads are staged before execution; failure of any step prevents
+publication. No external downloads, shell, Wine prefix or arbitrary
+Winetricks execution. Multi-step PE success and failure tests extend
+the existing real isolated lifecycle. MSI engine remains separate.

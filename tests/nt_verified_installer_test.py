@@ -49,6 +49,16 @@ class Installer(unittest.TestCase):
                     {'files':recipe['files'],'installer':[{'task':{'name':'wineexec','executable':'other'}}]},
                     {'files':recipe['files'],'installer':[{'task':{'name':'wineexec','executable':'setup','prefix':'/tmp'}}]}):
             with self.assertRaises(ValueError): translate(bad,pathlib.Path('setup.exe'),shlex.split)
+    def test_multi_lutris_plan(self):
+        import shlex
+        plan=API['reviewed_lutris_plan']({'files':[{'a':'N/A'},{'b':'N/A:Choose'}],
+            'installer':[{'task':{'name':'wineexec','executable':'a'}},
+                         {'task':{'name':'wineexec','executable':'b','args':'/S'}},
+                         {'task':{'name':'wineexec','executable':'a','args':'/repair'}}]},lambda x: shlex.split(x) if isinstance(x,str) else x)
+        self.assertEqual(plan,[('a',[]),('b',['/S']),('a',['/repair'])])
+        files=API['local_lutris_files'](['a=/tmp/a.exe='+'a'*64,'b=/tmp/b.exe='+'b'*64],plan)
+        self.assertEqual(set(files),{'a','b'})
+        with self.assertRaises(ValueError): API['local_lutris_files'](['a=/tmp/a.exe='+'a'*64],plan)
     def test_locked_profile_cannot_silently_drop_policy(self):
         with self.assertRaises(ValueError):
             API['installer_command']('/trusted/ntnative-open',{'app_id':'demo','provider_lock':'1:fixture'},pathlib.Path('/tmp/setup.exe'),[])

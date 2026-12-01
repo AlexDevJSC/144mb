@@ -73,6 +73,21 @@ def main():
         assert result["app_id"]=="lutris-installed"
         content("lutris-installed",b"PP")
         content("seed",b"P")
+        multi=root/"multi.json"
+        multi.write_text(json.dumps({"files":[{"first":"N/A:First"},{"second":"N/A:Second"}],
+            "installer":[{"task":{"name":"wineexec","executable":"first"}},
+                         {"task":{"name":"wineexec","executable":"second"}}]}))
+        def multi_install(ident,second,expected,code=0):
+            return call("provision","install-lutris","seed","--recipe",multi,
+                        "--local-file","first="+str(exe)+"="+hashlib.sha256(exe.read_bytes()).hexdigest(),
+                        "--local-file","second="+str(second)+"="+hashlib.sha256(second.read_bytes()).hexdigest(),
+                        "--offline-confirm","--new-app",ident,
+                        "--expect-file",relative+"="+hashlib.sha256(expected).hexdigest(),code=code)
+        multi_install("multi-installed",exe,b"PPP")
+        content("multi-installed",b"PPP")
+        multi_install("multi-rollback",bad_exe,b"PPP",code=42)
+        assert not drive("multi-rollback").parent.parent.exists()
+        content("seed",b"P")
         call("profile","create","installed",exe)
         call("environment","backup","installed","checkpoint","--offline-confirm")
         call("environment","verify","checkpoint")
