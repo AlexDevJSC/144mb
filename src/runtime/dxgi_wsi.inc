@@ -148,9 +148,9 @@ static HRESULT wsi_swapchain(struct nt_wsi *w)
     r=vkGetPhysicalDeviceSurfaceCapabilitiesKHR(w->physical,w->surface,&caps);
     if(r!=VK_SUCCESS) return wsi_hr(r);
     if(!(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_DST_BIT)) return NT_DXGI_ERROR_UNSUPPORTED;
-    VkSurfaceFormatKHR format;
+    VkSurfaceFormatKHR format={0};
     HRESULT hr=wsi_choose_format(w,&format);
-    if(FAILED(hr)) return hr;
+    if(hr!=S_OK) return hr;
     w->format=format.format;
     w->extent=caps.currentExtent;
     if(w->extent.width==UINT32_MAX) {
