@@ -98,10 +98,9 @@ static bool chain_native_object(IUnknown *object)
     Dl_info actual={0},provider={0};
     /* No conversion between incompatible COM object implementations.
      * dladdr accepts an address in the read-only ELF vtable mapping. */
-    __typeof__(&vkd3d_create_device) fn=&vkd3d_create_device;
-    void *address=NULL;
-    _Static_assert(sizeof(fn)==sizeof(address),"ELF symbol pointer ABI");
-    memcpy(&address,&fn,sizeof(address));
+    /* dlsym avoids a PLT address in the executable on Fedora. */
+    void *address=dlsym(RTLD_DEFAULT,"vkd3d_create_device");
+    if(!address) return false;
     return dladdr(object->lpVtbl,&actual) && dladdr(address,&provider) &&
            actual.dli_fbase==provider.dli_fbase;
 }
@@ -459,6 +458,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     c->factory=(void*)factory;factory_ref(factory);
     *out=c;return S_OK;
 fail:
+    fprintf(stderr,"NT-DXGI swapchain creation failed: 0x%08x\n",(unsigned)hr);
     chain_release((void*)c);
     return hr;
 }
