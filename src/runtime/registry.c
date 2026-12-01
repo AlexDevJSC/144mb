@@ -16,11 +16,35 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { MAX_KEYS = 128, MAX_VALUE = 64 * 1024, REG_SZ = 1, REG_EXPAND_SZ = 2, REG_BINARY = 3, REG_DWORD = 4, REG_QWORD = 11 };
+enum { MAX_KEYS = 128, MAX_VALUE = 64 * 1024, REG_NONE = 0, REG_SZ = 1, REG_EXPAND_SZ = 2, REG_BINARY = 3, REG_DWORD = 4, REG_DWORD_BIG_ENDIAN = 5, REG_MULTI_SZ = 7, REG_QWORD = 11 };
 struct key { uintptr_t handle; char *path; uint32_t access; };
 static struct key keys[MAX_KEYS];
 static uintptr_t next_handle = 0x7a000001;
 static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Canonical multi-string: UTF-16LE, no empty interior element, two final
+ * NUL units (including the empty list). Validate surrogate pairs too. */
+static bool registry_multi_valid(const unsigned char *data,uint32_t bytes)
+{
+    if(!data || bytes<4 || bytes%2) return false;
+    size_t units=bytes/2;
+    uint16_t last=1;
+    for(size_t i=0;i<units;++i) {
+        uint16_t ch;
+        memcpy(&ch,data+i*2,2);
+        if(!ch && !last && i!=units-1) return false;
+        if(ch>=0xd800 && ch<=0xdbff) {
+            uint16_t next;
+            if(++i>=units) return false;
+            memcpy(&next,data+i*2,2);
+            if(next<0xdc00 || next>0xdfff) return false;
+            ch=next;
+        } else if(ch>=0xdc00 && ch<=0xdfff) return false;
+        last=ch;
+    }
+    return data[bytes-1]==0 && data[bytes-2]==0 &&
+           data[bytes-3]==0 && data[bytes-4]==0 &&
+           (units==2 || data[0] || data[1]);
+}
 static const char *registry_suffix(uint32_t type);
 static bool registry_subpath(const char *s);
 static bool registry_leaf(const uint16_t *name,char leaf[512]);
@@ -162,7 +186,7 @@ static int32_t registry_query_value(uintptr_t handle, const uint16_t *name, uint
     uint32_t length=0,kind=0;
     int32_t error=registry_find_type(path,leaf,&kind);
     if(error) return error;
-    if(!kind) return NT_ERROR_FILE_NOT_FOUND;
+    if(kind==UINT32_MAX) return NT_ERROR_FILE_NOT_FOUND;
     const char *suffix=registry_suffix(kind);
     char filename[PATH_MAX];
     int written=snprintf(filename,sizeof(filename),"%s\\%s%s",path,leaf,suffix);
@@ -202,6 +226,8 @@ static int32_t registry_query_value(uintptr_t handle, const uint16_t *name, uint
         length = sizeof(number);
         bytes = &number;
     }
+    if ((kind==REG_DWORD_BIG_ENDIAN && length!=4) ||
+        (kind==REG_MULTI_SZ && !registry_multi_valid(content,length))) { free(wide); free(content); return 13; }
     if (kind == REG_QWORD && length != 8) { free(wide); free(content); return 13; }
     const bool fits = data == NULL || *size >= length;
     if (size != NULL)
@@ -265,9 +291,9 @@ int32_t NT_MS_ABI nt_RegSetValueExA(uintptr_t handle,const char *name,uint32_t r
 {
     uint16_t wide[512];
     if(!registry_ansi_name(name,wide,512)) return NT_ERROR_INVALID_NAME;
-    if(type!=REG_SZ && type!=REG_EXPAND_SZ) return nt_RegSetValueExW(handle,name?wide:NULL,reserved,type,data,size);
+    if(type!=REG_SZ && type!=REG_EXPAND_SZ && type!=REG_MULTI_SZ) return nt_RegSetValueExW(handle,name?wide:NULL,reserved,type,data,size);
     if(reserved || !data || !size || size>MAX_VALUE/2 || data[size-1] ||
-       memchr(data,0,size-1)) return NT_ERROR_INVALID_PARAMETER;
+       (type!=REG_MULTI_SZ && memchr(data,0,size-1))) return NT_ERROR_INVALID_PARAMETER;
     uint16_t *converted=malloc((size_t)size*sizeof(*converted));
     if(!converted) return NT_ERROR_NOT_ENOUGH_MEMORY;
     int32_t units=nt_MultiByteToWideChar(0,0,(const char*)data,(int32_t)size,converted,(int32_t)size);
@@ -291,7 +317,7 @@ static int32_t registry_query_ansi(uintptr_t handle,const uint16_t *name,
     if(status) {free(value);return status;}
     char *ansi=NULL;
     const unsigned char *bytes=value;
-    if(kind==REG_SZ || kind==REG_EXPAND_SZ) {
+    if(kind==REG_SZ || kind==REG_EXPAND_SZ || kind==REG_MULTI_SZ) {
         int32_t n=nt_WideCharToMultiByte(0,0,(const uint16_t*)value,(int32_t)(length/2),NULL,0,NULL,NULL);
         if(n<=0) {free(value);return 13;}
         ansi=malloc((size_t)n);
@@ -365,4 +391,18 @@ int32_t NT_MS_ABI nt_RegEnumValueA(uintptr_t handle,uint32_t index,char *name,ui
     int32_t status=registry_enum_ansi(handle,index,false,name,name_size,wide,NULL);
     if(status) return status;
     return registry_query_ansi(handle,wide,type,data,size);
+}
+
+int32_t NT_MS_ABI nt_RegFlushKey(uintptr_t handle)
+{
+    if(nt_fs4_remote_mode()) return NT_ERROR_NOT_SUPPORTED;
+    char path[PATH_MAX]; int guard=-1;
+    int32_t status=copy_key(handle,1,path);
+    if(status) return status;
+    status=registry_guard(path,LOCK_EX,&guard);
+    if(status) return status;
+    int rc;
+    do {rc=fsync(guard);} while(rc<0 && errno==EINTR);
+    close(guard);
+    return rc==0?0:NT_ERROR_GEN_FAILURE;
 }
