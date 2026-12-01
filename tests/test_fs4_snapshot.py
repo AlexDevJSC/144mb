@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from fs4_snapshot import capture_offline, namespace_lease, SnapshotRefused
+from fs4_archive import verify_archive, restore_plain
 
 
 class OfflineCapture(unittest.TestCase):
@@ -47,6 +48,48 @@ class OfflineCapture(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             capture_offline(self.root,self.dest)
         self.assertEqual(self.dest.read_bytes(),old)
+
+    def test_verify_and_restore_plain(self):
+        (self.root/"sub").mkdir(mode=0o700)
+        data=b"persistent\x00bytes"
+        source=self.root/"sub"/"file"
+        source.write_bytes(data)
+        source.chmod(0o640)
+        os.setxattr(source,"user.example",b"data")
+        os.link(source,self.root/"alias")
+        capture_offline(self.root,self.dest)
+        self.assertEqual(verify_archive(self.dest)["objects"],1)
+        target=self.root.parent/"restored"
+        self.assertTrue(restore_plain(self.dest,target)["restored_plain"])
+        copy=target/"sub"/"file"
+        self.assertEqual(copy.read_bytes(),data)
+        self.assertEqual(copy.stat().st_ino,(target/"alias").stat().st_ino)
+        self.assertNotEqual(copy.stat().st_ino,source.stat().st_ino)
+        self.assertEqual(copy.stat().st_mode&0o777,0o640)
+        self.assertEqual(os.getxattr(copy,"user.example"),b"data")
+        with self.assertRaises(SnapshotRefused):
+            restore_plain(self.dest,target)
+        self.assertEqual(copy.read_bytes(),data)
+        with tarfile.open(self.dest) as a:
+            offset=a.getmember("objects/00000000").offset_data
+        with self.dest.open("r+b") as f:
+            f.seek(offset);f.write(b"X")
+        with self.assertRaises(SnapshotRefused):
+            verify_archive(self.dest)
+        with self.assertRaises(SnapshotRefused):
+            restore_plain(self.dest,self.root.parent/"bad")
+        self.assertFalse((self.root.parent/"bad").exists())
+        self.assertFalse(list(self.root.parent.glob(".fs4-restore-*")))
+
+    def test_managed_snapshot_verifiable_but_restore_refused(self):
+        f=self.root/"managed"
+        f.write_bytes(b"data")
+        os.setxattr(f,"user.ntnative.security.sd",b"identity-bearing")
+        capture_offline(self.root,self.dest)
+        self.assertTrue(verify_archive(self.dest)["verified"])
+        with self.assertRaises(SnapshotRefused):
+            restore_plain(self.dest,self.root.parent/"managed")
+        self.assertFalse((self.root.parent/"managed").exists())
 
     def test_quiesce_conflict_and_recovery(self):
         with namespace_lease(self.root,False):
