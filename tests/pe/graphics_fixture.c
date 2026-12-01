@@ -287,6 +287,8 @@ static int presentation(ID3D12Device *device)
     if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&after)!=S_OK || after!=identity)
         return 79;
     ID3D12Resource_Release(after);ID3D12Resource_Release(identity);
+    status=draw_present(device,queue,chain,window,red,RGB(255,0,0));
+    if(status) return status;
 #endif
     ID3D12Resource *held=NULL;
     if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&held)!=S_OK ||
@@ -307,7 +309,9 @@ static int presentation(ID3D12Device *device)
 #endif
     UINT presents=0;
     if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK ||
-#if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
+#ifdef NT_EXPECT_DIRECT_WSI
+       presents!=27
+#elif defined(NT_GRAPHICS_BENCHMARK)
        presents!=26
 #else
        presents!=2

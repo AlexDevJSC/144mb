@@ -1055,7 +1055,7 @@ $(BUILD_DIR)/vulkan-wsi-fixture.exe: tests/pe/vulkan_wsi_fixture.c $(BUILD_DIR)/
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -isystem "$(BUILD_DIR)/vulkan-pe-headers/vulkan" -isystem "$(BUILD_DIR)/vulkan-pe-headers" -o "$@" $^ -luser32 -lkernel32 -lgcc
 .PHONY: check-pe-vulkan-wsi
 check-pe-vulkan-wsi: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-wsi-fixture.exe
-	timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-wsi-fixture.exe
+	NT_VULKAN_EXPERIMENTAL_SWAPCHAIN=1 timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/vulkan-wsi-fixture.exe
 
 $(BUILD_DIR)/graphics-direct-policy-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_REFUSAL -o "$@" $^ -lkernel32 -luser32 -lgdi32
