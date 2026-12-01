@@ -229,8 +229,9 @@ static HRESULT chain_wait(struct readback_chain *c)
 {
     if(c->broken || c->sequence==UINT64_MAX) return CHAIN_REMOVED;
     UINT64 value=++c->sequence;
-    HRESULT hr=ID3D12Fence_SetEventOnCompletion(c->fence,value,(HANDLE)c->event);
-    if(SUCCEEDED(hr)) hr=ID3D12CommandQueue_Signal(c->queue,c->fence,value);
+    HRESULT hr=ID3D12CommandQueue_Signal(c->queue,c->fence,value);
+    if(SUCCEEDED(hr) && ID3D12Fence_GetCompletedValue(c->fence)==value) return S_OK;
+    if(SUCCEEDED(hr)) hr=ID3D12Fence_SetEventOnCompletion(c->fence,value,(HANDLE)c->event);
     if(SUCCEEDED(hr) && nt_graphics_fence_wait(c->event,10000) &&
        ID3D12Fence_GetCompletedValue(c->fence)==value) return S_OK;
     c->broken=true;
@@ -249,7 +250,9 @@ static HRESULT NT_MS_ABI chain_present(IUnknown *object,UINT interval,UINT flags
         if(visibility==2) return CHAIN_OCCLUDED;
         if(c->wsi->stale) return NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
         if(flags&1) return S_OK;
+        uint64_t start=wsi_now();
         HRESULT ready=chain_wait(c);
+        c->wsi->render_wait_ns+=wsi_now()-start;
         return FAILED(ready)?ready:wsi_present(c);
     }
     if(flags&1) return S_OK; /* test only; no copy or index change */

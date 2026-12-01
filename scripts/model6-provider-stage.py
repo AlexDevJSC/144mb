@@ -32,11 +32,12 @@ def main():
     if os.geteuid() == 0 or not 1 <= a.jobs <= 16:
         p.error("run as non-root; jobs must be 1..16")
     audit = a.audit.resolve(strict=True)
+    if not audit.is_file() or not os.access(audit,os.X_OK): p.error('invalid native import auditor')
     a.stage.mkdir(mode=0o700, exist_ok=False)
     stage = a.stage.resolve()
     dlls = stage / "dlls"
     dlls.mkdir()
-    report = {"schema": 1, "admitted": False, "runtime_execution_tested": False, "providers": {}}
+    report = {"schema": 1, "admitted": False, "runtime_execution_tested": False, "providers": {}, "dynamic_imports_verified": False, "family_imports_verified": False}
     def save():
         tmp = stage / "manifest.tmp"
         tmp.write_text(json.dumps(report, indent=2) + "\n")
@@ -89,6 +90,20 @@ def main():
             save()
             raise
         save()
+    # Sibling module names are not proof of actual exports or forwarders.
+    module_names={dll for provider in report["providers"].values() for dll in provider["dlls"]}
+    candidates,missing=[],[]
+    for provider in report["providers"].values():
+        for dll,entry in provider["dlls"].items():
+            for line in entry["unresolved"]:
+                fields=line.split("\t")
+                if len(fields)!=3 or fields[0]!="unresolved": continue
+                edge={"from":dll,"module":fields[1].lower(),"symbol":fields[2]}
+                (candidates if edge["module"] in module_names else missing).append(edge)
+    report["sibling_edges_unverified"]=candidates
+    report["missing_native_or_external_edges"]=missing
+    report["state"]="STAGED_NOT_ADMITTED"
+    save()
     print(stage / "manifest.json")
     print("Staged only: no DLL has been admitted or executed; transitive licenses and ABI remain to be reviewed.")
     return 0

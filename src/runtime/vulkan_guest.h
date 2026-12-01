@@ -51,4 +51,18 @@ VkResult NT_MS_ABI nt_vkGetFenceStatus(VkDevice device,VkFence fence);
 VkResult NT_MS_ABI nt_vkResetFences(VkDevice device,uint32_t count,const VkFence *fences);
 VkResult NT_MS_ABI nt_vkWaitForFences(VkDevice device,uint32_t count,const VkFence *fences,VkBool32 all,uint64_t timeout);
 VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo *info,VkFence fence);
+VkResult NT_MS_ABI nt_vkCreateSemaphore(VkDevice device,const VkSemaphoreCreateInfo *info,const VkAllocationCallbacks *allocator,VkSemaphore *out);
+void NT_MS_ABI nt_vkDestroySemaphore(VkDevice device,VkSemaphore semaphore,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkCreateWin32SurfaceKHR(VkInstance instance,const void *description,
+    const VkAllocationCallbacks *allocator,VkSurfaceKHR *out);
+void NT_MS_ABI nt_vkDestroySurfaceKHR(VkInstance instance,VkSurfaceKHR surface,const VkAllocationCallbacks *allocator);
+VkBool32 NT_MS_ABI nt_vkGetPhysicalDeviceWin32PresentationSupportKHR(VkPhysicalDevice physical,uint32_t family);
+VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice physical,uint32_t family,
+    VkSurfaceKHR surface,VkBool32 *out);
+VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice physical,VkSurfaceKHR surface,
+    VkSurfaceCapabilitiesKHR *out);
+VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice physical,VkSurfaceKHR surface,
+    uint32_t *count,VkSurfaceFormatKHR *out);
+VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice physical,VkSurfaceKHR surface,
+    uint32_t *count,VkPresentModeKHR *out);
 #endif

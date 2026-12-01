@@ -292,7 +292,7 @@ static int presentation(ID3D12Device *device)
     if(status) return status;
 #ifdef NT_EXPECT_DIRECT_WSI
     /* Multiple wraps of the logical index exercise semaphore reuse. */
-    for(unsigned i=0;i<8;i++) {
+    for(unsigned i=0;i<24;i++) {
         status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
         if(status) return status;
     }
@@ -300,7 +300,7 @@ static int presentation(ID3D12Device *device)
     UINT presents=0;
     if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK ||
 #ifdef NT_EXPECT_DIRECT_WSI
-       presents!=10
+       presents!=26
 #else
        presents!=2
 #endif

@@ -47,6 +47,15 @@ static int child_client(void)
     CHECK(nt_CloseHandle(map) && nt_CloseHandle(event) && nt_CloseHandle(sem));
     return 0;
 }
+static int mixed_wait_client(void)
+{
+    uintptr_t event=nt_OpenEventW(ALL_ACCESS,0,u"broker_mixed_wait");
+    CHECK(event);
+    usleep(30000);
+    CHECK(nt_SetEvent(event));
+    CHECK(nt_CloseHandle(event));
+    return 0;
+}
 static int race_client(unsigned index)
 {
     uintptr_t mapping = nt_OpenFileMappingW(2, 0, section_name);
@@ -137,6 +146,7 @@ static void check_forwarded_connection_rejected(void)
 int main(int argc, char **argv)
 {
     if (argc > 1) {
+        if (!strcmp(argv[1], "--mixed")) return mixed_wait_client();
         if (!strcmp(argv[1], "--child"))
             return child_client();
         if (!strcmp(argv[1], "--race") && argc == 3)
@@ -225,6 +235,16 @@ int main(int argc, char **argv)
     CHECK(nt_WaitForSingleObject(sem_one, 0) == 258 &&
           nt_WaitForSingleObject(sem_two, 0) == 258);
     CHECK(nt_CloseHandle(sem_one) && nt_CloseHandle(sem_two));
+    uintptr_t remote=nt_CreateEventW(NULL,0,0,u"broker_mixed_wait");
+    uintptr_t local=nt_CreateEventW(NULL,0,1,NULL);
+    CHECK(remote && local);
+    uintptr_t mixed[]={local,remote};
+    CHECK(nt_WaitForMultipleObjects(2,mixed,1,0)==258);
+    pid_t mixed_child=spawn(argv[0],"--mixed",NULL);
+    CHECK(nt_WaitForMultipleObjects(2,mixed,1,2000)==0);
+    join(mixed_child);
+    CHECK(nt_WaitForSingleObject(local,0)==258 && nt_WaitForSingleObject(remote,0)==258);
+    CHECK(nt_CloseHandle(local) && nt_CloseHandle(remote));
 
     CHECK(nt_CloseHandle(alias) && nt_CloseHandle(event) && nt_CloseHandle(sem));
     CHECK(nt_UnmapViewOfFile(data));

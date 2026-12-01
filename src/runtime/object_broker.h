@@ -10,9 +10,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 enum {
-    NT_BROKER_MAGIC = 0x314b5242u, NT_BROKER_VERSION = 1,
+    NT_BROKER_MAGIC = 0x314b5242u, NT_BROKER_VERSION = 2,
     NT_BROKER_NAME_BYTES = 256,
     NT_BROKER_SECTION = 1, NT_BROKER_EVENT = 2, NT_BROKER_SEMAPHORE = 3,
     NT_BROKER_CREATE = 1, NT_BROKER_OPEN = 2,
@@ -45,6 +46,8 @@ struct nt_broker_sync_state {
 
 struct nt_broker_gate {
     pthread_mutex_t mutex;
+    /* Notification only: authoritative object state remains under mutex. */
+    _Atomic uint32_t generation;
 };
 
 struct nt_broker_resource {
@@ -62,5 +65,6 @@ int nt_broker_acquire(const struct nt_broker_request *request,
 void nt_broker_release(struct nt_broker_resource *resource);
 bool nt_broker_lock(const struct nt_broker_resource *resource);
 void nt_broker_unlock(const struct nt_broker_resource *resource);
+void nt_broker_notify(const struct nt_broker_resource *resource);
 
 #endif

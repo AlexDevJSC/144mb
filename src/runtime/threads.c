@@ -15,6 +15,8 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/futex.h>
+#include <limits.h>
 #include <sys/socket.h>
 #include <pthread.h>
 #include <signal.h>
@@ -151,6 +153,23 @@ static uint64_t next_special_apc_ticket = 1;
  * without blocking unrelated guest waitables on wait_lock. */
 static pthread_mutex_t supervisor_gate_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wait_changed = PTHREAD_COND_INITIALIZER;
+static _Atomic uint32_t local_wait_generation;
+#if defined(SYS_futex_waitv) && defined(FUTEX_32)
+static unsigned broker_fast_waiters;
+static bool broker_waitv_disabled;
+#endif
+/* All callers already own wait_lock. Preserve pthread waiters; wake the
+ * local futex only while a mixed broker wait is actually in progress. */
+static void notify_wait_changed(void)
+{
+    atomic_fetch_add_explicit(&local_wait_generation,1,memory_order_release);
+#if defined(SYS_futex_waitv) && defined(FUTEX_32)
+    if(broker_fast_waiters)
+        (void)syscall(SYS_futex,&local_wait_generation,FUTEX_WAKE_PRIVATE,INT_MAX,NULL,NULL,0);
+#endif
+    pthread_cond_broadcast(&wait_changed);
+}
+
 static _Thread_local struct waitable *running_thread;
 static _Thread_local uint32_t thread_result;
 static _Thread_local sigjmp_buf thread_exit;
@@ -471,12 +490,12 @@ static void cooperative_suspend_checkpoint_locked(void)
     thread->cooperative_context = context;
     thread->cooperative_context_valid = true;
     thread->cooperative_pause_acknowledged = true;
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
     while (thread->suspend_count != 0 && !thread->signaled)
         pthread_cond_wait(&wait_changed, &wait_lock);
     thread->cooperative_pause_acknowledged = false;
     thread->cooperative_context_valid = false;
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
 }
 
 static void record_apc_receipt_locked(struct guest_apc_queue *queue,
@@ -569,7 +588,7 @@ void nt_runtime_special_apc_checkpoint(void)
             running_thread->termination_acknowledged = true;
             atomic_store_explicit(&running_thread->termination_requested,
                                   false, memory_order_release);
-            pthread_cond_broadcast(&wait_changed);
+            notify_wait_changed();
             exiting = true;
         }
         pthread_mutex_unlock(&wait_lock);
@@ -628,7 +647,7 @@ void nt_runtime_special_apc_checkpoint(void)
                 APC_STATE_COMPLETED_AFTER_REQUEST : APC_STATE_COMPLETED);
             queue->executing = NULL;
         }
-        pthread_cond_broadcast(&wait_changed);
+        notify_wait_changed();
         pthread_mutex_unlock(&wait_lock);
         free(apc);
         if (nt_guest_boundary_nonlocal_poisoned())
@@ -810,7 +829,7 @@ static nt_status queue_apc_common(uintptr_t handle,
                         }
                     }
                 }
-                pthread_cond_broadcast(&wait_changed);
+                notify_wait_changed();
             }
         }
     }
@@ -955,7 +974,7 @@ nt_status NT_MS_ABI nt_NtNativeCancelSpecialApc(uintptr_t thread,
              * context. It must check the queue again under wait_lock,
              * and will restore the snapshot without calling a canceled
              * callback. A matching dequeued callback is NOT cancelable. */
-            pthread_cond_broadcast(&wait_changed);
+            notify_wait_changed();
         }
     }
     pthread_mutex_unlock(&wait_lock);
@@ -1056,7 +1075,7 @@ nt_status NT_MS_ABI nt_NtAlertThread(uintptr_t handle)
         }
     }
     if (status == NT_STATUS_SUCCESS)
-        pthread_cond_broadcast(&wait_changed);
+        notify_wait_changed();
     pthread_mutex_unlock(&wait_lock);
     return status;
 }
@@ -1212,7 +1231,7 @@ nt_status nt_runtime_close_waitable_status(uintptr_t handle)
             release_capability = canonical->remote_broker_capability;
             canonical->remote_broker_capability = 0;
         }
-        pthread_cond_broadcast(&wait_changed);
+        notify_wait_changed();
     }
     pthread_mutex_unlock(&wait_lock);
     pthread_mutex_unlock(&supervisor_gate_lock);
@@ -1748,7 +1767,8 @@ nt_status NT_MS_ABI nt_NtReleaseSemaphore(uintptr_t handle, int32_t count, int32
                     state->semaphore_count += count;
                     state->signaled = true;
                 }
-                pthread_cond_broadcast(&wait_changed);
+                if(state->brokered) nt_broker_notify(&state->broker);
+                notify_wait_changed();
             }
             if (state->brokered)
                 nt_broker_unlock(&state->broker);
@@ -1942,10 +1962,12 @@ static nt_status change_event(uintptr_t handle, bool signaled, int32_t *previous
                 shared->count = signaled ? 1 : 0;
             else
                 state->signaled = signaled;
-            if (state->brokered)
+            if (state->brokered) {
+                if(signaled) nt_broker_notify(&state->broker);
                 nt_broker_unlock(&state->broker);
+            }
             if (signaled)
-                pthread_cond_broadcast(&wait_changed);
+                notify_wait_changed();
         }
     }
     pthread_mutex_unlock(&wait_lock);
@@ -1981,7 +2003,11 @@ static nt_status acquire_wait_objects(struct waitable **objects, uint32_t count,
             if (a == b)
                 return NT_STATUS_INVALID_PARAMETER;
             if (a->brokered && b->brokered) {
-                struct stat sa, sb;
+                struct stat sa, sb, ga, gb;
+                if(fstat(a->broker.gate_fd,&ga) || fstat(b->broker.gate_fd,&gb))
+                    return NT_STATUS_UNSUCCESSFUL;
+                if(ga.st_dev!=gb.st_dev || ga.st_ino!=gb.st_ino)
+                    return NT_STATUS_INVALID_PARAMETER;
                 if (fstat(a->broker.fd, &sa) != 0 ||
                     fstat(b->broker.fd, &sb) != 0)
                     return NT_STATUS_UNSUCCESSFUL;
@@ -2075,10 +2101,11 @@ nt_status NT_MS_ABI nt_NtWaitForMultipleObjects(uint32_t count, const uintptr_t 
     struct guest_apc *apc = NULL;
     bool really_waited = false;
     if (result == NT_STATUS_SUCCESS) {
-        bool has_broker = false;
+        struct nt_broker_gate *shared_gate=NULL;
         for (uint32_t i = 0; i < count; ++i)
-            if (wait_state(objects[i])->brokered)
-                has_broker = true;
+            if (wait_state(objects[i])->brokered && !shared_gate)
+                shared_gate=wait_state(objects[i])->broker.gate;
+        bool has_broker=shared_gate!=NULL;
         int error = timeout && deadline.time.tv_sec < 0 ? ETIMEDOUT : 0;
         for (;;) {
             if (alertable != 0) {
@@ -2093,6 +2120,13 @@ nt_status NT_MS_ABI nt_NtWaitForMultipleObjects(uint32_t count, const uintptr_t 
                     break;
                 }
             }
+#if defined(SYS_futex_waitv) && defined(FUTEX_32)
+            /* Sample before the transactional check to close check/sleep
+             * races. HANDLE references pin both gate mappings and slots. */
+            uint32_t local_generation=atomic_load_explicit(&local_wait_generation,memory_order_acquire);
+            uint32_t shared_generation=shared_gate?
+                atomic_load_explicit(&shared_gate->generation,memory_order_acquire):0;
+#endif
             result = check_wait_objects(objects, count, type == 0);
             if (result != NT_STATUS_TIMEOUT || error)
                 break;
@@ -2102,18 +2136,20 @@ nt_status NT_MS_ABI nt_NtWaitForMultipleObjects(uint32_t count, const uintptr_t 
                     pthread_cond_clockwait(&wait_changed, &wait_lock, deadline.clock, &deadline.time) :
                     pthread_cond_wait(&wait_changed, &wait_lock);
             } else {
-                /* Linux clients cannot signal another process's local
-                 * pthread condition. Poll the shared memory after bounded
-                 * 10ms slices while retaining full alertable-wait support.
-                 * This is real cross-process synchronization; the tradeoff
-                 * is wakeup latency, not a fake success result. */
+                /* Wait on both local and cross-process notifications.
+                 * A 100ms watchdog covers owner death and missed signals;
+                 * older/blocked kernels retain the 10ms condvar fallback. */
                 clockid_t clock = timeout ? deadline.clock : CLOCK_MONOTONIC;
                 struct timespec slice;
                 if (clock_gettime(clock, &slice) != 0) {
                     error = EINVAL;
                     break;
                 }
-                slice.tv_nsec += 10000000;
+                long quantum=10000000;
+#if defined(SYS_futex_waitv) && defined(FUTEX_32)
+                if(!broker_waitv_disabled) quantum=100000000;
+#endif
+                slice.tv_nsec += quantum;
                 if (slice.tv_nsec >= 1000000000L) {
                     slice.tv_sec += 1;
                     slice.tv_nsec -= 1000000000L;
@@ -2123,8 +2159,25 @@ nt_status NT_MS_ABI nt_NtWaitForMultipleObjects(uint32_t count, const uintptr_t 
                      (deadline.time.tv_sec == slice.tv_sec &&
                       deadline.time.tv_nsec < slice.tv_nsec)))
                     slice = deadline.time;
-                error = pthread_cond_clockwait(&wait_changed, &wait_lock,
-                                                clock, &slice);
+#if defined(SYS_futex_waitv) && defined(FUTEX_32)
+                if(!broker_waitv_disabled) {
+                    struct futex_waitv vector[2]={
+                        {.val=local_generation,.uaddr=(uintptr_t)&local_wait_generation,.flags=FUTEX_32|FUTEX_PRIVATE_FLAG},
+                        {.val=shared_generation,.uaddr=(uintptr_t)&shared_gate->generation,.flags=FUTEX_32}};
+                    ++broker_fast_waiters;
+                    pthread_mutex_unlock(&wait_lock);
+                    long rc=syscall(SYS_futex_waitv,vector,2,0,&slice,clock);
+                    int saved=errno;
+                    pthread_mutex_lock(&wait_lock);
+                    --broker_fast_waiters;
+                    if(rc>=0 || saved==EAGAIN || saved==EINTR) error=0;
+                    else if(saved==ENOSYS || saved==EPERM || saved==EINVAL || saved==EOPNOTSUPP) {
+                        broker_waitv_disabled=true;error=0;
+                    } else error=saved;
+                } else
+#endif
+                    error = pthread_cond_clockwait(&wait_changed, &wait_lock,
+                                                   clock, &slice);
                 if (error == ETIMEDOUT) {
                     if (!timeout) {
                         error = 0;
@@ -2239,7 +2292,7 @@ static void *reap_child(void *context)
     watch->process->signaled = watch->thread->signaled = true;
     release_waitable(watch->process);
     release_waitable(watch->thread);
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
     pthread_mutex_unlock(&wait_lock);
     free(watch);
     return NULL;
@@ -2881,7 +2934,7 @@ static void finish_thread(struct nt_guest_thread *guest, bool attached)
     clear_apcs_locked(&running_thread->special_apcs);
     running_thread->signaled = true;
     release_waitable(running_thread);
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
     pthread_mutex_unlock(&wait_lock);
 }
 
@@ -2900,7 +2953,7 @@ static void *thread_main(void *context)
     running_thread->owner_pid = (uint32_t)getpid();
     running_thread->teb_base = guest.entered ? (uintptr_t)guest.teb : 0;
     running_thread->started = true;
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
     /* CREATE_SUSPENDED must prevent guest instructions, TLS callbacks and
      * the user's thread entry from running until ResumeThread. */
     while (running_thread->suspend_count != 0 && !running_thread->terminate_at_start)
@@ -3141,7 +3194,7 @@ static nt_status terminate_suspended_thread(uintptr_t handle, uint32_t exit_code
             state->terminate_at_start = true;
             state->requested_exit_code = exit_code;
             state->suspend_count = 0;
-            pthread_cond_broadcast(&wait_changed);
+            notify_wait_changed();
         }
     }
     pthread_mutex_unlock(&wait_lock);
@@ -3317,7 +3370,7 @@ static nt_status async_resume_guest_thread(uintptr_t handle, uint32_t *previous,
             state->suspend_count = local_count - 1;
             if (local_count == 1)
                 state->supervisor_async_suspended = false;
-            pthread_cond_broadcast(&wait_changed);
+            notify_wait_changed();
             committed = true;
         }
     }
@@ -3402,7 +3455,7 @@ static nt_status suspend_guest_thread(uintptr_t handle, uint32_t *previous)
                 }
                 state->cooperative_pause_requested = true;
                 state->suspend_count = 1;
-                pthread_cond_broadcast(&wait_changed);
+                notify_wait_changed();
                 int error = 0;
                 while (!state->cooperative_pause_acknowledged &&
                        !state->signaled && error == 0)
@@ -3414,7 +3467,7 @@ static nt_status suspend_guest_thread(uintptr_t handle, uint32_t *previous)
                 } else {
                     state->cooperative_pause_requested = false;
                     state->suspend_count = 0;
-                    pthread_cond_broadcast(&wait_changed);
+                    notify_wait_changed();
                     status = state->signaled ? NT_STATUS_THREAD_IS_TERMINATING :
                              NT_STATUS_NOT_SUPPORTED;
                 }
@@ -3496,7 +3549,7 @@ static nt_status resume_guest_thread(uintptr_t handle, uint32_t *previous, bool 
                         state->cooperative_pause_requested = false;
                         state->cooperative_context_valid = false;
                     }
-                    pthread_cond_broadcast(&wait_changed);
+                    notify_wait_changed();
                 }
             }
         }
@@ -4694,7 +4747,7 @@ static void *dynamic_boost_decay_worker(void *ignored)
     (void)ignored;
     pthread_mutex_lock(&wait_lock);
     boost_monitor_tid = gettid();
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
     for (;;) {
         struct timespec now, earliest = {0};
         const bool clock_ok = clock_gettime(CLOCK_MONOTONIC, &now) == 0;
@@ -4836,7 +4889,7 @@ static void scheduler_guest_wait_woke_locked(void)
         boost->expires.tv_nsec -= 1000000000L;
     }
     boost->active = true;
-    pthread_cond_broadcast(&wait_changed);
+    notify_wait_changed();
 }
 
 /* Boost control APIs report success ONLY for a live, privileged and

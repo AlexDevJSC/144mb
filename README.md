@@ -8,7 +8,7 @@ inicial es x86-64 con gráficos AMD mediante amdgpu y Mesa RADV.
 
 ## Modelo 6 — NT Native Direct
 
-Decisión vigente: [NT Native Direct](docs/model6-native-direct.md), evolución del Modelo 5. NT-Graphics unificado, GPU residente, WSI directo sin readback CPU como ruta normal. Integración selectiva con Linux kernel; sin Wine/Proton externo. La primera prueba host D3D12/WSI se ejecuta con `make check-graphics-direct` (sesión gráfica). DXGI directo desde PE implementado experimentalmente (`make check-pe-graphics-direct`), sin certificación física; `present_mode = "diagnostic-readback"` habilita expresamente la ruta experimental anterior. El plan distingue implementación experimental y `direct_dxgi_ready=false` (sin certificación). Ver la documentación M6 para concesión DRM, NTSYNC, staging upstream y QA física.
+Decisión vigente: [NT Native Direct](docs/model6-native-direct.md), evolución del Modelo 5. NT-Graphics unificado, GPU residente, WSI directo sin readback CPU como ruta normal. Integración selectiva con Linux kernel; sin Wine/Proton externo. La primera prueba host D3D12/WSI se ejecuta con `make check-graphics-direct` (sesión gráfica). DXGI directo desde PE implementado experimentalmente (`make check-pe-graphics-direct`), sin certificación física; `present_mode = "diagnostic-readback"` habilita expresamente la ruta experimental anterior. El plan distingue implementación experimental y `direct_dxgi_ready=false` (sin certificación). M6.1 añade caché WSI, envíos Vulkan asíncronos, negociación de superficies Win32 y notificaciones kernel del broker. Ver la documentación M6 para concesión DRM, NTSYNC, staging upstream y QA física.
 
 ### Base conservada del Modelo 5
 
@@ -79,7 +79,7 @@ y confiable; un hash calculado de código desconocido no autentica el origen.
 
 `nt-vulkan-probe` comprueba el cargador y los dispositivos Vulkan.
 El perfil D3D12 crea dispositivos, colas y recursos a través de vkd3d y
-Vulkan. El perfil DXGI enumera adaptadores Vulkan. La ruta experimental de readback de M5 es únicamente diagnóstico explícito; presentación DXGI/WSI desde PE experimental mediante un blit GPU->GPU sin readback CPU. El probe M6 comprueba D3D12 sobre imágenes WSI sin copia al CPU (host, no PE).
+Vulkan. El perfil DXGI enumera adaptadores Vulkan. La ruta experimental de readback de M5 es únicamente diagnóstico explícito; presentación DXGI/WSI desde PE experimental mediante copia exacta o blit GPU->GPU sin readback CPU. El probe M6 comprueba D3D12 sobre imágenes WSI sin copia al CPU (host, no PE).
 
 ## Compilar y probar
 

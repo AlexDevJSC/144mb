@@ -85,7 +85,7 @@ jobs:
         run: |
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$icd"
-          VK_DRIVER_FILES="$icd" NT_HOST_GPU_PREFERENCE=cpu SDL_VIDEODRIVER=x11 xvfb-run -a make -j2 check-graphics-direct check-pe-graphics-direct
+          VK_DRIVER_FILES="$icd" NT_HOST_GPU_PREFERENCE=cpu SDL_VIDEODRIVER=x11 xvfb-run -a make -j2 check-graphics-direct check-pe-graphics-direct check-pe-vulkan-wsi
       - name: Model 6 PE ABI and explicit diagnostic-readback regression
         run: |
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)

@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { INSTANCE_MAX=4, PHYSICAL_MAX=32, DEVICE_MAX=8, QUEUE_MAX=16 };
-struct instance_record { VkInstance handle; uint32_t count; VkPhysicalDevice physical[PHYSICAL_MAX]; };
+struct instance_record { VkInstance handle; bool surface,win32; uint32_t count; VkPhysicalDevice physical[PHYSICAL_MAX]; };
 struct queue_record { uint32_t family,index; VkQueue handle; };
 struct device_record { VkDevice handle; VkInstance parent; VkPhysicalDevice physical; bool broken; uint32_t count; struct queue_record queues[QUEUE_MAX]; };
 static struct instance_record instances[INSTANCE_MAX];
@@ -30,14 +30,24 @@ static struct device_record *device_find(VkDevice h) {
     return NULL;
 }
 #include "vulkan_transfer.inc"
+#include "vulkan_wsi_guest.inc"
 
 VkResult NT_MS_ABI nt_vkEnumerateInstanceVersion(uint32_t *version) {
     if(!version) return VK_ERROR_INITIALIZATION_FAILED;
     *version=VK_API_VERSION_1_0; return VK_SUCCESS;
 }
 VkResult NT_MS_ABI nt_vkEnumerateInstanceExtensionProperties(const char *layer,uint32_t *count,VkExtensionProperties *props) {
-    (void)props; if(!count) return VK_ERROR_INITIALIZATION_FAILED;
-    *count=0; return layer?VK_ERROR_LAYER_NOT_PRESENT:VK_SUCCESS;
+    if(!count) return VK_ERROR_INITIALIZATION_FAILED;
+    if(layer) {*count=0;return VK_ERROR_LAYER_NOT_PRESENT;}
+    struct guest_wsi_extensions native;
+    if(!guest_wsi_extensions(&native)) {*count=0;return VK_SUCCESS;}
+    const VkExtensionProperties available[]={
+        {VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_SURFACE_SPEC_VERSION},
+        {GUEST_WIN32_SURFACE_NAME,6}
+    };
+    uint32_t n=props && *count<2?*count:2;
+    if(props) memcpy(props,available,n*sizeof(*props));
+    *count=n;return n<2?VK_INCOMPLETE:VK_SUCCESS;
 }
 VkResult NT_MS_ABI nt_vkEnumerateInstanceLayerProperties(uint32_t *count,VkLayerProperties *props) {
     (void)props; if(!count) return VK_ERROR_INITIALIZATION_FAILED;
@@ -49,7 +59,25 @@ VkResult NT_MS_ABI nt_vkCreateInstance(const VkInstanceCreateInfo *info,const Vk
     if(!info || allocator || info->sType!=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO || info->pNext || info->flags)
         return VK_ERROR_INITIALIZATION_FAILED;
     if(info->enabledLayerCount) return VK_ERROR_LAYER_NOT_PRESENT;
-    if(info->enabledExtensionCount) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    bool surface=false,win32=false;
+    if(info->enabledExtensionCount>2 || (info->enabledExtensionCount && !info->ppEnabledExtensionNames))
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+    for(uint32_t i=0;i<info->enabledExtensionCount;i++) {
+        const char *name=info->ppEnabledExtensionNames[i];
+        if(!name) return VK_ERROR_EXTENSION_NOT_PRESENT;
+        if(!strcmp(name,VK_KHR_SURFACE_EXTENSION_NAME) && !surface) surface=true;
+        else if(!strcmp(name,GUEST_WIN32_SURFACE_NAME) && !win32) win32=true;
+        else return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
+    if(win32 && !surface) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    struct guest_wsi_extensions native;
+    const char *surface_only[]={VK_KHR_SURFACE_EXTENSION_NAME};
+    VkInstanceCreateInfo translated=*info;
+    if(surface) {
+        if(!guest_wsi_extensions(&native)) return VK_ERROR_EXTENSION_NOT_PRESENT;
+        translated.enabledExtensionCount=win32?native.count:1;
+        translated.ppEnabledExtensionNames=win32?native.names:surface_only;
+    }
     if(info->pApplicationInfo && (info->pApplicationInfo->sType!=VK_STRUCTURE_TYPE_APPLICATION_INFO ||
        info->pApplicationInfo->pNext || info->pApplicationInfo->apiVersion>VK_API_VERSION_1_0))
         return VK_ERROR_INCOMPATIBLE_DRIVER;
@@ -58,14 +86,14 @@ VkResult NT_MS_ABI nt_vkCreateInstance(const VkInstanceCreateInfo *info,const Vk
     for(unsigned i=0;i<INSTANCE_MAX;i++) if(!instances[i].handle) { slot=&instances[i]; break; }
     VkResult result=VK_ERROR_TOO_MANY_OBJECTS;
     if(slot) {
-        result=vkCreateInstance(info,NULL,&slot->handle);
+        result=vkCreateInstance(&translated,NULL,&slot->handle);
         if(result==VK_SUCCESS) {
             result=vkEnumeratePhysicalDevices(slot->handle,&slot->count,NULL);
             if(result==VK_SUCCESS && slot->count<=PHYSICAL_MAX)
                 result=vkEnumeratePhysicalDevices(slot->handle,&slot->count,slot->physical);
             else if(result==VK_SUCCESS) result=VK_ERROR_TOO_MANY_OBJECTS;
             if(result!=VK_SUCCESS) { vkDestroyInstance(slot->handle,NULL); memset(slot,0,sizeof(*slot)); }
-            else *out=slot->handle;
+            else {slot->surface=surface;slot->win32=win32;*out=slot->handle;}
         } else memset(slot,0,sizeof(*slot));
     }
     pthread_mutex_unlock(&lock); return result;
@@ -73,7 +101,7 @@ VkResult NT_MS_ABI nt_vkCreateInstance(const VkInstanceCreateInfo *info,const Vk
 void NT_MS_ABI nt_vkDestroyInstance(VkInstance instance,const VkAllocationCallbacks *allocator) {
     if(allocator) return;
     pthread_mutex_lock(&lock); struct instance_record *slot=instance_find(instance);
-    if(slot) {
+    if(slot && !guest_instance_has_surface(instance)) {
         for(unsigned i=0;i<DEVICE_MAX;i++) if(devices[i].handle && devices[i].parent==instance) {
             pthread_mutex_unlock(&lock); return;
         }
@@ -165,7 +193,7 @@ done:
 void NT_MS_ABI nt_vkDestroyDevice(VkDevice device,const VkAllocationCallbacks *allocator) {
     if(allocator) return;
     pthread_mutex_lock(&lock); struct device_record *slot=device_find(device);
-    if(slot && !slot->broken) {
+    if(slot && !slot->broken && !transfer[slot-devices].waiters) {
         if(vkDeviceWaitIdle(device)==VK_SUCCESS) {
             transfer_cleanup(slot);vkDestroyDevice(device,NULL); memset(slot,0,sizeof(*slot));
         } else slot->broken=true;
@@ -184,25 +212,34 @@ void NT_MS_ABI nt_vkGetDeviceQueue(VkDevice device,uint32_t family,uint32_t inde
 VkResult NT_MS_ABI nt_vkQueueWaitIdle(VkQueue queue) {
     pthread_mutex_lock(&lock); VkResult result=VK_ERROR_INITIALIZATION_FAILED;
     if(queue) for(unsigned i=0;i<DEVICE_MAX;i++) if(!devices[i].broken) for(unsigned j=0;j<devices[i].count;j++)
-        if(devices[i].queues[j].handle==queue) { result=vkQueueWaitIdle(queue); goto done; }
+        if(devices[i].queues[j].handle==queue) { result=vkQueueWaitIdle(queue); if(result==VK_SUCCESS && !transfer_reap(&devices[i])) result=VK_ERROR_DEVICE_LOST; if(result==VK_ERROR_DEVICE_LOST) devices[i].broken=true; goto done; }
 done:
     pthread_mutex_unlock(&lock); return result;
 }
 VkResult NT_MS_ABI nt_vkDeviceWaitIdle(VkDevice device) {
     pthread_mutex_lock(&lock); struct device_record *d=device_find(device); VkResult result=d && !d->broken?vkDeviceWaitIdle(device):VK_ERROR_INITIALIZATION_FAILED;
+    if(d && result==VK_SUCCESS && !transfer_reap(d)) result=VK_ERROR_DEVICE_LOST;
+    if(d && result==VK_ERROR_DEVICE_LOST) d->broken=true;
     pthread_mutex_unlock(&lock); return result;
 }
 static const char *const global_names[]={"vkGetInstanceProcAddr","vkCreateInstance","vkEnumerateInstanceVersion","vkEnumerateInstanceExtensionProperties","vkEnumerateInstanceLayerProperties",NULL};
 static const char *const instance_names[]={"vkDestroyInstance","vkEnumeratePhysicalDevices","vkGetPhysicalDeviceProperties","vkGetPhysicalDeviceFeatures","vkGetPhysicalDeviceMemoryProperties","vkGetPhysicalDeviceQueueFamilyProperties","vkEnumerateDeviceExtensionProperties","vkCreateDevice",NULL};
-static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle","vkCreateBuffer","vkDestroyBuffer","vkGetBufferMemoryRequirements","vkAllocateMemory","vkFreeMemory","vkBindBufferMemory","vkMapMemory","vkUnmapMemory","vkCreateCommandPool","vkDestroyCommandPool","vkAllocateCommandBuffers","vkFreeCommandBuffers","vkBeginCommandBuffer","vkEndCommandBuffer","vkResetCommandBuffer","vkCmdFillBuffer","vkCmdCopyBuffer","vkCreateFence","vkDestroyFence","vkGetFenceStatus","vkResetFences","vkWaitForFences","vkQueueSubmit",NULL};
+static const char *const surface_names[]={"vkDestroySurfaceKHR","vkGetPhysicalDeviceSurfaceSupportKHR","vkGetPhysicalDeviceSurfaceCapabilitiesKHR","vkGetPhysicalDeviceSurfaceFormatsKHR","vkGetPhysicalDeviceSurfacePresentModesKHR",NULL};
+static const char *const win32_names[]={"vkCreateWin32SurfaceKHR","vkGetPhysicalDeviceWin32PresentationSupportKHR",NULL};
+static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle","vkCreateBuffer","vkDestroyBuffer","vkGetBufferMemoryRequirements","vkAllocateMemory","vkFreeMemory","vkBindBufferMemory","vkMapMemory","vkUnmapMemory","vkCreateCommandPool","vkDestroyCommandPool","vkAllocateCommandBuffers","vkFreeCommandBuffers","vkBeginCommandBuffer","vkEndCommandBuffer","vkResetCommandBuffer","vkCmdFillBuffer","vkCmdCopyBuffer","vkCreateFence","vkDestroyFence","vkGetFenceStatus","vkResetFences","vkWaitForFences","vkQueueSubmit","vkCreateSemaphore","vkDestroySemaphore",NULL};
 static bool named(const char *name,const char *const *list) {
     if(!name) return false;
     for(;*list;list++) if(!strcmp(name,*list)) return true;
     return false;
 }
 nt_guest_proc NT_MS_ABI nt_vkGetInstanceProcAddr(VkInstance instance,const char *name) {
-    pthread_mutex_lock(&lock); bool valid=instance_find(instance)!=NULL; pthread_mutex_unlock(&lock);
-    if((!instance && named(name,global_names)) || (valid && (named(name,global_names)||named(name,instance_names)||named(name,device_names))))
+    pthread_mutex_lock(&lock);
+    struct instance_record *p=instance_find(instance);
+    bool valid=p!=NULL,surface=p && p->surface,win32=p && p->win32;
+    pthread_mutex_unlock(&lock);
+    if((!instance && named(name,global_names)) || (valid &&
+       (named(name,global_names)||named(name,instance_names)||named(name,device_names)||
+        (surface && named(name,surface_names))||(win32 && named(name,win32_names)))))
         return nt_runtime_resolve("vulkan-1.dll",name);
     return NULL;
 }

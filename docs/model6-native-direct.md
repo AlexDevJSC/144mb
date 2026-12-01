@@ -208,3 +208,78 @@ CPU, GPU, RAM/VRAM, bytes readback por frame, copies GPU, latencia y
 errores. Comparar misma versión y mismos requisitos de calidad.
 Un fotograma 3840x2160 RGBA8 contiene 33.177.600 bytes; a 60 FPS
 una copia completa equivale a 1.99 GB/s teóricos. No afirmar FPS por ello.
+
+## Modelo 6.1 — M6-04, M6-05 y M6-06
+
+Base main: 5be54329f40232910795e6f90b1b5bc2bb21f6b0 (PR #228 fusionado).
+La revisión 12b431d de M6 superó los tres workflows; esto no acredita
+esta revisión nueva ni el hardware físico.
+
+### M6-04
+Se conserva una sola transferencia GPU->GPU, sin readback. Selección de
+formato WSI prioriza el formato lógico. Si formato y extensión coinciden
+se usa vkCmdCopyImage; de lo contrario, vkCmdBlitImage. Se cachea un
+command buffer por par backbuffer lógico / imagen WSI (máximo 4 x 8);
+reutilización tras fence; recreación completa en resize. El fixture
+real presenta 26 fotogramas, más que la capacidad de la caché por cadena.
+Telemetría: copy_frames, blit_frames, recorded, cache_hits, blocked_fences,
+d3d12_wait_ns, bytes CPU=0. No se declaran aumentos de FPS.
+Se consulta fence antes de bloquear; la ordenación D3D12 se conserva:
+vkd3d_acquire_vk_queue no garantiza drenar ops pendientes en todas las
+versiones de libvkd3d (referencia ValveSoftware/vkd3d proton_7.0,
+libs/vkd3d/command.c). No se elimina el fence de interoperabilidad.
+FIFO y espera de reutilización de buffer siguen siendo limitaciones.
+
+### M6-05
+Envío Vulkan real asíncrono: máximo 16 batches pendientes por dispositivo,
+16 semáforos binarios, fences propios para submit sin fence y retiro
+por vkGetFenceStatus. WaitForFences copia y fija sus handles, libera el
+mutex global durante la espera y evita destrucción/reset concurrente;
+timeout acotado a diez segundos. Los objetos pendientes no se liberan
+ni se reutilizan prematuramente. Se admite signal->wait y se rechaza
+wait-before-signal, resignal sin consumo y semáforos ajenos. El fixture
+PE verifica copia/fill, señalización y negativas. Es un subconjunto
+conservador, no Vulkan conforme ni soporte timeline.
+
+VK_KHR_surface y VK_KHR_win32_surface: negociación explícita de extensiones,
+traducción de requisitos SDL, lease HWND único, consultas de soporte,
+capacidades, formatos y modos; prueba PE en Xvfb. No se anuncia todavía
+VK_KHR_swapchain para invitado; crear/destruir superficies requiere
+hilo propietario del escritorio. DXGI nativo conserva su WSI independiente.
+
+Se recupera el staging de las revisiones fijadas DXVK 2.4.1
+(0cf05780abd7250c2cd713b7749cf32180157cf5) y VKD3D-Proton 2.13
+(81ac2f2cc689fe6b0b729bf4eebfc3580b4b4fb9) con workflow dedicado.
+Conserva SHA256, submódulos, licencias y logs de auditoría. Una arista
+a módulo hermano es candidata no verificada, no prueba de export.
+No se ejecutan DLL ni se cambia la autoridad de módulos reservados.
+Las licencias y compatibilidad transitivas, Vulkan 1.3, swapchain,
+pipeline/imagen/descriptor y ejecución upstream siguen pendientes.
+
+### M6-06
+Broker IPC v2: generación atómica compartida en el gate y FUTEX_WAKE
+después de señal/evento/semaphore release. Las esperas mixtas usan
+futex_waitv sobre generación local + compartida, muestreada antes
+de comprobar estado bajo el gate. No se transfiere autoridad de consumo
+al futex: WaitAll, auto-reset, APC y validación de HANDLE siguen bajo
+el contrato previo. Watchdog 100ms para muerte de propietario; fallback
+10ms si kernel/sandbox no permite futex_waitv. Broker y runtime deben
+actualizarse juntos; v1 se rechaza. Prueba mixta local/remota.
+NTSYNC: eventos privados gráficos comparten una namespace de kernel
+mediante dup de la descripción abierta; WaitAny/WaitAll real bajo UAPI.
+No se convierte todavía todo el espacio de objetos NT a NTSYNC.
+El render node explícito se valida además por sysfs real y vendor PCI
+si hay preferencia AMD/Intel/NVIDIA. Sin DRM master, privilegios,
+cambios SELinux ni apertura de FS4 supervisado.
+
+Pruebas:
+    make -j2 check check-pe
+    make check-object-broker check-host-profile-policy
+    make check-nt-kernel-event
+    make check-nt-kernel-event-required  # falla si no hay NTSYNC físico
+    NT_HOST_GPU_PREFERENCE=amd make check-pe-graphics-direct check-pe-vulkan-wsi
+    python3 scripts/model6-provider-stage.py --stage /ruta/nueva/staging
+
+La CI es virtual; ejecutar última revisión en Fedora KDE/RADV y registrar
+vendor, resolución, backend, latencia, caché y fotogramas antes de
+clasificar rendimiento o compatibilidad de juego.

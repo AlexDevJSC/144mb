@@ -1067,6 +1067,15 @@ static const struct runtime_export vulkan_guest_exports[] = {
     WIN_EXPORT(vkResetFences),
     WIN_EXPORT(vkWaitForFences),
     WIN_EXPORT(vkQueueSubmit),
+    WIN_EXPORT(vkCreateSemaphore),
+    WIN_EXPORT(vkDestroySemaphore),
+    WIN_EXPORT(vkCreateWin32SurfaceKHR),
+    WIN_EXPORT(vkDestroySurfaceKHR),
+    WIN_EXPORT(vkGetPhysicalDeviceWin32PresentationSupportKHR),
+    WIN_EXPORT(vkGetPhysicalDeviceSurfaceSupportKHR),
+    WIN_EXPORT(vkGetPhysicalDeviceSurfaceCapabilitiesKHR),
+    WIN_EXPORT(vkGetPhysicalDeviceSurfaceFormatsKHR),
+    WIN_EXPORT(vkGetPhysicalDeviceSurfacePresentModesKHR),
 };
 static const struct runtime_export d3d12_exports[] = {
     EXPORT("D3D12CreateDevice", nt_D3D12CreateDevice),

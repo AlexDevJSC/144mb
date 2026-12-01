@@ -29,8 +29,12 @@ uintptr_t nt_graphics_fence_create(void)
     if(!mode || !strcmp(mode,"nt-event")) return nt_CreateEventW(NULL,0,0,NULL);
     pthread_mutex_lock(&gpu_event_lock);
     uintptr_t token=0;
+    const struct nt_kernel_event *peer=NULL;
+    for(size_t i=0;i<sizeof(gpu_events)/sizeof(*gpu_events);i++) if(gpu_events[i].token) {
+        peer=&gpu_events[i].event;break;
+    }
     for(size_t i=0;i<sizeof(gpu_events)/sizeof(*gpu_events);i++) if(!gpu_events[i].token) {
-        if(gpu_event_generation==UINT32_MAX || !nt_kernel_event_open(&gpu_events[i].event)) {
+        if(gpu_event_generation==UINT32_MAX || !nt_kernel_event_open_peer(&gpu_events[i].event,peer)) {
             fprintf(stderr,"NT-Graphics explicit NTSYNC unavailable: %s\n",strerror(errno));break;
         }
         token=GPU_EVENT_TAG|++gpu_event_generation;

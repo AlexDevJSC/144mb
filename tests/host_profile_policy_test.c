@@ -16,6 +16,12 @@ int main(void)
     assert(nt_host_render_minor("../renderD128")<0 && nt_host_render_minor(NULL)<0);
     assert(nt_host_gpu_sync_valid(NULL) && nt_host_gpu_sync_valid("ntsync") && nt_host_gpu_sync_valid("nt-event"));
     assert(!nt_host_gpu_sync_valid("") && !nt_host_gpu_sync_valid("auto"));
+    assert(nt_host_render_vendor_matches("amd","0x1002\n",7));
+    assert(!nt_host_render_vendor_matches("amd","0x8086\n",7));
+    assert(!nt_host_render_vendor_matches("amd","0x1002\nextra",12));
+    assert(!nt_host_render_vendor_matches("amd","0x10xx\n",7));
+    assert(!nt_host_render_vendor_matches("cpu","0x1002\n",7));
+    assert(nt_host_render_vendor_matches("auto",NULL,0));
     assert(nt_host_gpu_valid(NULL) && nt_host_gpu_valid("auto") && nt_host_gpu_valid("amd"));
     assert(!nt_host_gpu_valid("") && !nt_host_gpu_valid("AMD"));
     assert(nt_host_gpu_match("auto",0,true)==0);
