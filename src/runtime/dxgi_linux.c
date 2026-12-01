@@ -36,8 +36,6 @@ enum { PRIVATE_SLOTS=16, PRIVATE_MAX_BYTES=65536 };
 struct private_blob {GUID id;UINT size;void *bytes;};
 struct private_store {struct private_blob slots[PRIVATE_SLOTS];};
 static pthread_mutex_t private_lock=PTHREAD_MUTEX_INITIALIZER;
-static const struct factory_api factory_vtable;
-static const struct adapter_api adapter_vtable;
 
 static void private_clear(struct private_store *store)
 {
@@ -103,6 +101,9 @@ struct factory_api {
     HRESULT (NT_MS_ABI *by_preference)(IUnknown *, UINT, UINT, REFIID, void **);
 };
 #undef DXGI_OBJECT
+
+static const struct factory_api factory_vtable;
+static const struct adapter_api adapter_vtable;
 
 _Static_assert(offsetof(struct adapter_api, desc1) == 10 * sizeof(void *), "IDXGIAdapter1 vtable");
 _Static_assert(offsetof(struct factory_api, by_preference) == 29 * sizeof(void *), "IDXGIFactory6 vtable");
