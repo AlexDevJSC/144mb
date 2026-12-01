@@ -1654,3 +1654,18 @@ check-nt-msi-payload:
 	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)"
 check-nt-msi-payload-required:
 	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools
+
+
+# Model 6 direct presentation capability test. Explicitly separate from
+# the guest's DXGI fixture and from the CPU readback diagnostics.
+.PHONY: check-graphics-direct
+ifneq ($(strip $(VKD3D_LIBS)),)
+$(BUILD_DIR)/nt-graphics-direct-probe: src/tools/graphics_direct_probe.c src/runtime/host_profile_policy.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(VKD3D_CFLAGS) $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" $(VKD3D_LIBS) $(DESKTOP_LIBS) -o "$@"
+check-graphics-direct: $(BUILD_DIR)/nt-graphics-direct-probe
+	timeout 45s $(BUILD_DIR)/nt-graphics-direct-probe
+else
+check-graphics-direct:
+	@echo 'Direct graphics check requires libvkd3d, Vulkan and SDL2 development files.' >&2
+	@exit 1
+endif
