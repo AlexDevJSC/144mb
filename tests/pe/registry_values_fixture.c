@@ -34,5 +34,12 @@ int import_fixture_entry(void)
     if(RegDeleteKeyValueA(HKEY_CURRENT_USER,"Software\\M73Fixture","Number")||
        RegGetValueW(HKEY_CURRENT_USER,sub,L"Number",RRF_RT_ANY,NULL,NULL,NULL)!=ERROR_FILE_NOT_FOUND)return 11;
     if(RegDeleteKeyValueW(HKEY_CURRENT_USER,sub,L"Env")||!SetEnvironmentVariableW(L"M73_PE_ENV",NULL))return 12;
+    /* The controlled PE host requires its disposable drive to be empty.
+     * Remove only the test directories we created, through the guest file
+     * API. This is fixture cleanup, not RegDeleteKey implementation. */
+    if(!RemoveDirectoryW(L"C:\\Registry\\HKCU\\Software\\M73Fixture")||
+       !RemoveDirectoryW(L"C:\\Registry\\HKCU\\Software")||
+       !RemoveDirectoryW(L"C:\\Registry\\HKCU")||
+       !RemoveDirectoryW(L"C:\\Registry"))return 13;
     return 0;
 }

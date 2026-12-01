@@ -30,3 +30,9 @@ Winsock nonblocking WSAEWOULDBLOCK plus mixed/all-invalid WSAPoll.
 Windows expectations checked against Wine 11.0 dlls/ws2_32/tests/sock.c
 (test_WSAPoll). Invalid descriptors are marked but not counted as ready;
 all invalid returns WSAENOTSOCK. No full differential claim.
+
+CI 46665011037: native registry regression and Winsock2 PE passed.
+Registry PE returned successfully from its assertions but host cleanup
+failed (empty directories remained). The fixture removes only its own
+created directories before exit; no change to registry semantics or to
+host verification. New HEAD requires CI.
