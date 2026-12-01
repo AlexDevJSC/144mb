@@ -144,6 +144,21 @@ int import_fixture_entry(void)
         GetLastError() != 0x5678)
         return 17;
 
+    portion = (unsigned char *)base + 4095;
+    portion_size = 2;
+    if (NtFreeVirtualMemory(process, &portion, &portion_size, MEM_DECOMMIT) != NT_OK ||
+        portion != base || portion_size != 8192 ||
+        NtQueryVirtualMemory(process, base, 0, &info, sizeof(info), NULL) != NT_OK ||
+        info.State != MEM_RESERVE || info.RegionSize != 8192 ||
+        GetLastError() != 0x5678) return 20;
+    portion = base; portion_size = 8192;
+    if (NtAllocateVirtualMemory(process, &portion, 0, &portion_size, MEM_COMMIT,
+                                PAGE_READWRITE) != NT_OK ||
+        *(unsigned char *)base != 0) return 21;
+    portion_size = 0;
+    if (NtFreeVirtualMemory(process, &portion, &portion_size, MEM_DECOMMIT) != NT_OK ||
+        NtQueryVirtualMemory(process, base, 0, &info, sizeof(info), NULL) != NT_OK ||
+        info.State != MEM_RESERVE || GetLastError() != 0x5678) return 22;
     size = 0;
     if (NtFreeVirtualMemory(process, &base, &size, MEM_RELEASE) != NT_OK ||
         size != 0 || GetLastError() != 0x5678)

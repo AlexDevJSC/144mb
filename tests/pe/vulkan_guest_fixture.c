@@ -211,6 +211,26 @@ int import_fixture_entry(void) {
     VkPhysicalDeviceProperties reported;
     device_properties(physical[0],&reported);
     if(reported.apiVersion!=VK_API_VERSION_1_0) return 12;
+    /* Query the actual driver's format capabilities through the Win64
+     * bridge; verify the implemented subset is honest. */
+    PFN_vkGetPhysicalDeviceImageFormatProperties image_format=
+        (PFN_vkGetPhysicalDeviceImageFormatProperties)vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceImageFormatProperties");
+    PFN_vkGetPhysicalDeviceFormatProperties format=
+        (PFN_vkGetPhysicalDeviceFormatProperties)vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceFormatProperties");
+    VkImageFormatProperties image_props;
+    VkFormatProperties format_props;
+    if(!image_format || !format) return 14;
+    format(physical[0],VK_FORMAT_R8G8B8A8_UNORM,&format_props);
+    if(format_props.linearTilingFeatures || format_props.bufferFeatures ||
+       (format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) return 15;
+    if(image_format(physical[0],VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_TYPE_2D,
+       VK_IMAGE_TILING_OPTIMAL,VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,0,&image_props)!=VK_SUCCESS ||
+       image_props.maxExtent.width<8 || image_props.maxExtent.height<8 ||
+       image_props.maxMipLevels!=1 || image_props.maxArrayLayers!=1 ||
+       image_props.sampleCounts!=VK_SAMPLE_COUNT_1_BIT) return 16;
+    if(image_format(physical[0],VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_TYPE_2D,
+       VK_IMAGE_TILING_OPTIMAL,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,0,&image_props)!=VK_ERROR_FORMAT_NOT_SUPPORTED)
+        return 17;
     uint32_t n=0;
     families(physical[0],&n,NULL);
     if(!n || n>256) return 7;

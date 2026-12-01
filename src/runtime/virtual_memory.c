@@ -211,16 +211,19 @@ void *NT_MS_ABI nt_VirtualAlloc(void *address, size_t size,
 
 int32_t NT_MS_ABI nt_VirtualFree(void *address, size_t size, uint32_t free_type)
 {
-    const uintptr_t start = (uintptr_t)address;
+    const uintptr_t raw = (uintptr_t)address;
+    const uintptr_t start = free_type == VM_DECOMMIT && size ?
+                            raw & ~(uintptr_t)(VM_PAGE - 1) : raw;
+    const size_t delta = raw - start;
     if (address == NULL || !compatible_page_size() ||
         (free_type != VM_RELEASE && free_type != VM_DECOMMIT) ||
-        (free_type == VM_RELEASE && size != 0) ||
-        (free_type == VM_DECOMMIT && (size == 0 || start % VM_PAGE != 0))) {
+        (free_type == VM_RELEASE && size != 0)) {
         nt_SetLastError(NT_ERROR_INVALID_PARAMETER);
         return 0;
     }
     size_t rounded = 0;
-    if (free_type == VM_DECOMMIT && !round_pages(size, &rounded)) {
+    if (free_type == VM_DECOMMIT && size &&
+        (size > SIZE_MAX - delta || !round_pages(size + delta, &rounded))) {
         nt_SetLastError(NT_ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -229,8 +232,9 @@ int32_t NT_MS_ABI nt_VirtualFree(void *address, size_t size, uint32_t free_type)
     while (*link && !range_inside(*link, start, 1))
         link = &(*link)->next;
     struct memory_region *region = *link;
-    if (region == NULL || (free_type == VM_RELEASE && address != region->base) ||
-        (free_type == VM_DECOMMIT && !range_inside(region, start, rounded))) {
+    if (region == NULL ||
+        ((free_type == VM_RELEASE || size == 0) && address != region->base) ||
+        (free_type == VM_DECOMMIT && size && !range_inside(region, start, rounded))) {
         pthread_mutex_unlock(&memory_lock);
         nt_SetLastError(NT_ERROR_INVALID_ADDRESS);
         return 0;
@@ -247,13 +251,19 @@ int32_t NT_MS_ABI nt_VirtualFree(void *address, size_t size, uint32_t free_type)
         free(region);
         return 1;
     }
+    /* A zero-size MEM_DECOMMIT at the allocation base releases all
+     * committed pages, retaining the reservation. Nonzero sizes include
+     * every touched page (including the leading partial page). */
+    if (!size)
+        rounded = region->size;
+    void *aligned = (void *)start;
     /* Change access first. madvise then ensures recommitted pages are zero. */
-    if (mprotect(address, rounded, PROT_NONE) != 0) {
+    if (mprotect(aligned, rounded, PROT_NONE) != 0) {
         pthread_mutex_unlock(&memory_lock);
         nt_SetLastError(NT_ERROR_GEN_FAILURE);
         return 0;
     }
-    const int discarded = madvise(address, rounded, MADV_DONTNEED);
+    const int discarded = madvise(aligned, rounded, MADV_DONTNEED);
     const size_t index = (start - (uintptr_t)region->base) / VM_PAGE;
     memset(region->page_protect + index, 0, rounded / VM_PAGE);
     pthread_mutex_unlock(&memory_lock);

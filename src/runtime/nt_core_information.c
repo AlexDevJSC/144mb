@@ -199,9 +199,13 @@ nt_status NT_MS_ABI nt_NtFreeVirtualMemory(uintptr_t process, void **base,
         return NT_STATUS_ACCESS_VIOLATION;
     if (type != NT_VM_RELEASE && type != 0x4000)
         return NT_STATUS_INVALID_PARAMETER;
+    const uintptr_t raw = (uintptr_t)*base;
+    const uintptr_t aligned = raw & ~(uintptr_t)(NT_PAGE_SIZE - 1);
+    const size_t delta = raw - aligned;
     size_t rounded = 0;
     if ((type == NT_VM_RELEASE && *size != 0) ||
-        (type != NT_VM_RELEASE && !page_round(*size, &rounded)))
+        (type != NT_VM_RELEASE && *size &&
+         (*size > SIZE_MAX - delta || !page_round(*size + delta, &rounded))))
         return NT_STATUS_INVALID_PARAMETER;
     const uint32_t preserved = nt_GetLastError();
     const bool freed = nt_VirtualFree(*base, *size, type) != 0;
@@ -211,8 +215,11 @@ nt_status NT_MS_ABI nt_NtFreeVirtualMemory(uintptr_t process, void **base,
         return memory_result(error);
     if (type == NT_VM_RELEASE)
         *size = 0;
-    else
+    else {
+        if (*size)
+            *base = (void *)aligned;
         *size = rounded;
+    }
     return NT_STATUS_SUCCESS;
 }
 

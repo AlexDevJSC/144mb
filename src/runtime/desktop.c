@@ -1590,10 +1590,16 @@ static void translate_event(const SDL_Event *event)
             invalidate(window, NULL, false);
         } else if (event->window.event == SDL_WINDOWEVENT_MOVED) {
             enqueue(window, NT_WM_MOVE, 0, pair(event->window.data1, event->window.data2), 0, 0, 0);
+        } else if (event->window.event == SDL_WINDOWEVENT_MINIMIZED) {
+            /* The HWND and GDI backing survive minimization. A zero-sized
+             * notification is not a request to allocate a zero-sized surface. */
+            enqueue(window, NT_WM_SIZE, 1 /* SIZE_MINIMIZED */, 0, 0, 0, 0);
         } else if (event->window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            const uint32_t flags = SDL_GetWindowFlags(window->native);
             const int width = event->window.data1, height = event->window.data2 - menu_height(window);
-            if (resize_surface(window, width, height))
-                enqueue(window, NT_WM_SIZE, 0, pair(width, height), 0, 0, 0);
+            if (!(flags & SDL_WINDOW_MINIMIZED) && resize_surface(window, width, height))
+                enqueue(window, NT_WM_SIZE, (flags & SDL_WINDOW_MAXIMIZED) ? 2u : 0u,
+                        pair(width, height), 0, 0, 0);
         } else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
             if (window->type->unicode) {
                 SDL_SetTextInputRect(&window->input_rect);

@@ -1712,3 +1712,8 @@ check: check-nt-kernel-event
 check-m6-benchmark-parser:
 	python3 tests/model6_present_benchmark_test.py
 check: check-m6-benchmark-parser
+
+# M7.1: consolidate existing advanced domains, no new runtime layer.
+.PHONY: check-m7-app-lifecycle
+check-m7-app-lifecycle: $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/profile-fixture.exe $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-registry
+	python3 tests/m7_application_lifecycle_test.py "$(BUILD_DIR)"
