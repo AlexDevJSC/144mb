@@ -48,6 +48,7 @@ struct chain_buffers {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
     UINT64 bytes;
 };
+struct nt_wsi;
 struct readback_chain {
     const nt_guest_proc *vtable;
     atomic_uint refs;
@@ -57,6 +58,8 @@ struct readback_chain {
     uintptr_t window;
     struct chain_desc1 desc;
     struct chain_buffers buffers;
+    struct nt_wsi *wsi;
+    bool direct;
     ID3D12CommandAllocator *allocator;
     ID3D12GraphicsCommandList *list;
     ID3D12Fence *fence;
@@ -67,6 +70,9 @@ struct readback_chain {
     struct private_store private;
     bool admitted;
 };
+static HRESULT chain_wait(struct readback_chain *c);
+#include "dxgi_wsi.inc"
+
 static const nt_guest_proc readback_vtable[40];
 static pthread_mutex_t chain_admission_lock=PTHREAD_MUTEX_INITIALIZER;
 static struct readback_chain *active_chains[4];
@@ -125,7 +131,8 @@ static bool chain_dimensions(uintptr_t hwnd,struct chain_desc1 *d)
 }
 static bool chain_supported(const struct chain_desc1 *d)
 {
-    return d->format==DXGI_FORMAT_R8G8B8A8_UNORM && !d->stereo &&
+    return (d->format==DXGI_FORMAT_R8G8B8A8_UNORM ||
+            (present_policy==NT_PRESENT_DIRECT && d->format==DXGI_FORMAT_B8G8R8A8_UNORM)) && !d->stereo &&
            d->sample_count==1 && d->sample_quality==0 && d->usage==0x20 &&
            d->scaling==0 && (d->effect==3 || d->effect==4) &&
            (d->alpha==0 || d->alpha==3) && d->flags==0;
@@ -187,6 +194,9 @@ static ULONG NT_MS_ABI chain_release(IUnknown *object)
          * Quarantine this object's bounded resources until process exit.
          * Do not release potentially live command buffers on a timeout. */
         if(c->broken) return 0;
+        if(c->wsi && !nt_runtime_desktop_active()) {c->broken=true;return 0;}
+        if(c->fence && c->event && FAILED(chain_wait(c))) return 0;
+        if(c->wsi && !wsi_destroy(c)) {c->broken=true;return 0;}
         chain_remove(c);
         private_clear(&c->private);
         if(c->event) nt_CloseHandle(c->event);
@@ -230,8 +240,18 @@ static HRESULT NT_MS_ABI chain_present(IUnknown *object,UINT interval,UINT flags
 {
     struct readback_chain *c=(void*)object;
     if(!nt_runtime_desktop_active() || !nt_runtime_window_valid(c->window)) return NT_DXGI_ERROR_INVALID_CALL;
-    if(interval || (flags&~1u)) return NT_DXGI_ERROR_UNSUPPORTED;
+    if(interval>(c->direct?1u:0u) || (flags&~1u)) return NT_DXGI_ERROR_UNSUPPORTED;
     if(c->broken) return CHAIN_REMOVED;
+    if(c->direct) {
+        if(!c->wsi) return CHAIN_REMOVED;
+        int visibility=nt_runtime_vulkan_window_status(c->window,c->wsi->native);
+        if(!visibility) return NT_DXGI_ERROR_INVALID_CALL;
+        if(visibility==2) return CHAIN_OCCLUDED;
+        if(c->wsi->stale) return NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+        if(flags&1) return S_OK;
+        HRESULT ready=chain_wait(c);
+        return FAILED(ready)?ready:wsi_present(c);
+    }
     if(flags&1) return S_OK; /* test only; no copy or index change */
     HRESULT hr=ID3D12CommandAllocator_Reset(c->allocator);
     if(SUCCEEDED(hr)) hr=ID3D12GraphicsCommandList_Reset(c->list,c->allocator,NULL);
@@ -297,6 +317,7 @@ static HRESULT NT_MS_ABI chain_resize(IUnknown *object,UINT count,UINT width,UIN
 {
     struct readback_chain *c=(void*)object;
     if(c->broken) return CHAIN_REMOVED;
+    if(!nt_runtime_desktop_active() || !nt_runtime_window_valid(c->window)) return NT_DXGI_ERROR_INVALID_CALL;
     struct chain_desc1 d=c->desc;
     d.count=count?count:d.count;d.width=width;d.height=height;
     if(format) d.format=format;
@@ -308,6 +329,20 @@ static HRESULT NT_MS_ABI chain_resize(IUnknown *object,UINT count,UINT width,UIN
         ULONG refs=ID3D12Resource_AddRef(c->buffers.images[i]);
         ID3D12Resource_Release(c->buffers.images[i]);
         if(refs!=2) return NT_DXGI_ERROR_INVALID_CALL;
+    }
+    if(c->direct) {
+        /* Old WSI must be retired before acquiring a new native lease.
+         * Failure after retirement is explicit device removal, not a
+         * fake success or fallback to readback. */
+        if(!c->wsi || !wsi_resources_idle(c->wsi)) return NT_DXGI_ERROR_INVALID_CALL;
+        if(!wsi_destroy(c)) {c->broken=true;return CHAIN_REMOVED;}
+        c->desc=d;c->current=0;
+        hr=wsi_create(c,&d);
+        if(FAILED(hr)) {
+            if(!c->broken) (void)wsi_destroy(c);
+            c->broken=true;return hr;
+        }
+        return S_OK;
     }
     struct chain_buffers next;
     if(FAILED(hr=chain_buffers_new(c->device,&d,&next))) return hr;
@@ -410,10 +445,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
 {
     if(!out) return E_POINTER;
     *out=NULL;
-    /* Direct path is not yet attached to D3D12. Never silently substitute
-     * CPU readback; return an honest unsupported result. */
-    if(present_policy!=NT_PRESENT_DIAGNOSTIC)
-        return NT_DXGI_ERROR_UNSUPPORTED;
+    if(present_policy==NT_PRESENT_INVALID) return E_INVALIDARG;
     if(!chain_native_object(device) || !desc || output || (fullscreen && !fullscreen->windowed))
         return NT_DXGI_ERROR_INVALID_CALL;
     struct chain_desc1 d=*desc;
@@ -422,6 +454,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     struct readback_chain *c=calloc(1,sizeof(*c));
     if(!c) return E_OUTOFMEMORY;
     c->vtable=readback_vtable;atomic_init(&c->refs,1);c->window=hwnd;c->desc=d;
+    c->direct=present_policy==NT_PRESENT_DIRECT;
     HRESULT hr=NT_DXGI_ERROR_INVALID_CALL;
     if(!chain_admit(c)) goto fail;
     hr=IUnknown_QueryInterface(device,&chain_queue_iid,(void**)&c->queue);
@@ -441,6 +474,16 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     hr=ID3D12CommandQueue_GetDevice(c->queue,&chain_device_iid,(void**)&c->device);
     if(FAILED(hr)) goto fail;
     if(!chain_native_object((IUnknown*)c->device)) {hr=NT_DXGI_ERROR_UNSUPPORTED;goto fail;}
+    if(c->direct) {
+        hr=ID3D12Device_CreateFence(c->device,0,D3D12_FENCE_FLAG_NONE,&chain_fence_iid,(void**)&c->fence);
+        if(FAILED(hr)) goto fail;
+        c->event=nt_CreateEventW(NULL,0,0,NULL);
+        if(!c->event) {hr=E_OUTOFMEMORY;goto fail;}
+        hr=wsi_create(c,&d);
+        if(FAILED(hr)) goto fail;
+        c->factory=(void*)factory;factory_ref(factory);
+        *out=c;return S_OK;
+    }
     hr=chain_buffers_new(c->device,&d,&c->buffers);
     if(FAILED(hr)) goto fail;
     hr=ID3D12Device_CreateCommandAllocator(c->device,D3D12_COMMAND_LIST_TYPE_DIRECT,
