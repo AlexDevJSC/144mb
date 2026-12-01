@@ -93,6 +93,39 @@ class SecurityMetadataIPC(unittest.TestCase):
         encoded = struct.pack("<I", 2) + b"".join(
             struct.pack("<HHI", tag, perm, ident)
             for tag, perm, ident in tags)
+        # Diagnostic only: retain the original failure and assertions.
+        # Never log the host-side column of uid_map.
+        try:
+            ranges = [(int(fields[0]), int(fields[2]))
+                      for fields in (line.split() for line in
+                                     Path("/proc/self/uid_map").read_text().splitlines())]
+            mapped = any(start <= 65534 < start + count
+                         for start, count in ranges)
+            euid_mapped = any(start <= os.geteuid() < start + count
+                              for start, count in ranges)
+            print(f"FS4-ACL-01: internal ranges={ranges}; "
+                  f"uid65534_mapped={mapped}; euid_mapped={euid_mapped}",
+                  file=sys.stderr, flush=True)
+        except (OSError, ValueError, IndexError):
+            print("FS4-ACL-01: uid_map unavailable", file=sys.stderr, flush=True)
+        # Compare the fixed UID with the effective UID on separate private
+        # files. Do not change the original fixture or report host IDs.
+        for label, uid in (("fixed", 65534), ("effective", os.geteuid())):
+            with tempfile.NamedTemporaryFile(dir=self.temporary.name) as probe:
+                payload = struct.pack("<I", 2) + b"".join(
+                    struct.pack("<HHI", tag, perm, uid if tag == 2 else ident)
+                    for tag, perm, ident in tags)
+                try:
+                    os.setxattr(probe.name, "system.posix_acl_access", payload)
+                    stored = os.getxattr(probe.name, "system.posix_acl_access")
+                    retained = (len(stored) == len(payload) and
+                                struct.unpack_from("<HHI", stored, 12) ==
+                                (2, 4, uid))
+                    print(f"FS4-ACL-01: {label} stored; named_entry={retained}",
+                          file=sys.stderr, flush=True)
+                except OSError as exc:
+                    print(f"FS4-ACL-01: {label} errno={exc.errno}",
+                          file=sys.stderr, flush=True)
         try:
             os.setxattr(self.target, "system.posix_acl_access", encoded)
         except OSError as exc:
