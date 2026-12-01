@@ -3,6 +3,7 @@
 #include "sync.h"
 #include "host_profile_policy.h"
 #include <stdlib.h>
+#include <stdio.h>
 
 #include <vkd3d_utils.h>
 
@@ -18,12 +19,30 @@ HRESULT nt_vulkan_adapters_open(struct nt_vulkan_adapters *adapters)
         .application_name = "nt-native-linux",
         .api_version = VKD3D_API_VERSION_1_2,
     };
+    /* Enable available native WSI instance extensions before creating a
+     * D3D12 device; no display socket or new privilege is opened here. */
+    const char *names[]={"VK_KHR_surface","VK_KHR_xlib_surface","VK_KHR_xcb_surface","VK_KHR_wayland_surface"};
+    const char *enabled[4];
+    uint32_t enabled_count=0,extension_count=0;
+    if(vkEnumerateInstanceExtensionProperties(NULL,&extension_count,NULL)==VK_SUCCESS &&
+       extension_count && extension_count<=1024) {
+        VkExtensionProperties *extensions=calloc(extension_count,sizeof(*extensions));
+        if(!extensions) return E_OUTOFMEMORY;
+        if(vkEnumerateInstanceExtensionProperties(NULL,&extension_count,extensions)==VK_SUCCESS)
+            for(size_t n=0;n<sizeof(names)/sizeof(*names);n++)
+                for(uint32_t i=0;i<extension_count;i++)
+                    if(!strcmp(names[n],extensions[i].extensionName)) {
+                        enabled[enabled_count++]=names[n];break;
+                    }
+        free(extensions);
+    }
     const struct vkd3d_instance_create_info info = {
         .type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
         .next = &application,
         .pfn_signal_event = signal_guest_event,
         .wchar_size = sizeof(uint16_t),
         .pfn_vkGetInstanceProcAddr = vkGetInstanceProcAddr,
+        .instance_extensions=enabled,.instance_extension_count=enabled_count,
     };
     *adapters = (struct nt_vulkan_adapters){0};
     HRESULT hr = vkd3d_create_instance(&info, &adapters->instance);
@@ -145,6 +164,13 @@ int32_t NT_MS_ABI nt_D3D12CreateDevice(void *adapter, uint32_t minimum_level,
         info.adapter_luid = nt_vulkan_adapter_luid(&available,index);
     }
 
+    /* Request swapchain optionally: offscreen/compute adapters remain
+     * usable; a direct chain will refuse devices without actual WSI. */
+    const char *wsi_extensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const struct vkd3d_optional_device_extensions_info optional={
+        .type=VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO,
+        .extensions=wsi_extensions,.extension_count=1};
+    info.next=&optional;
     void *probe = NULL;
     HRESULT hr = vkd3d_create_device(&info, iid, device ? device : &probe);
     nt_vulkan_adapters_close(&available);
