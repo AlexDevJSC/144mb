@@ -120,8 +120,15 @@ static int present_test(VkInstance instance,VkPhysicalDevice physical,uint32_t f
            vkResetFences(device,1,&fence)!=VK_SUCCESS || vkResetCommandBuffer(cmd,0)!=VK_SUCCESS) return 38;
     }
     vkFreeCommandBuffers(device,pool,1,&cmd);vkDestroyCommandPool(device,pool,NULL);
+    sc.oldSwapchain=swap;
+    VkSwapchainKHR replacement=VK_NULL_HANDLE;
+    if(vkCreateSwapchainKHR(device,&sc,NULL,&replacement)!=VK_SUCCESS || !replacement) return 39;
+    uint32_t retired_index=UINT32_MAX;
+    if(vkAcquireNextImageKHR(device,swap,0,VK_NULL_HANDLE,fence,&retired_index)!=VK_ERROR_OUT_OF_DATE_KHR)
+        return 40;
     vkDestroyFence(device,fence,NULL);vkDestroySemaphore(device,rendered,NULL);vkDestroySemaphore(device,acquired,NULL);
     vkDestroySwapchainKHR(device,swap,NULL);
+    vkDestroySwapchainKHR(device,replacement,NULL);
     vkDestroyDevice(device,NULL);
     return 0;
 }

@@ -131,10 +131,33 @@ void NT_MS_ABI nt_##name(VkPhysicalDevice physical,type *out) { \
     if(physical_find(physical)) name(physical,out); else memset(out,0,sizeof(*out)); \
     pthread_mutex_unlock(&lock); \
 }
-PHYSICAL_QUERY(vkGetPhysicalDeviceProperties,VkPhysicalDeviceProperties)
-PHYSICAL_QUERY(vkGetPhysicalDeviceFeatures,VkPhysicalDeviceFeatures)
+
 PHYSICAL_QUERY(vkGetPhysicalDeviceMemoryProperties,VkPhysicalDeviceMemoryProperties)
 #undef PHYSICAL_QUERY
+void NT_MS_ABI nt_vkGetPhysicalDeviceProperties(VkPhysicalDevice physical,VkPhysicalDeviceProperties *out)
+{
+    if(!out) return;
+    memset(out,0,sizeof(*out));
+    pthread_mutex_lock(&lock);
+    if(physical_find(physical)) {
+        vkGetPhysicalDeviceProperties(physical,out);
+        /* Device hardware may support 1.3; bridge ABI does not. */
+        if(out->apiVersion>VK_API_VERSION_1_0) out->apiVersion=VK_API_VERSION_1_0;
+    }
+    pthread_mutex_unlock(&lock);
+}
+void NT_MS_ABI nt_vkGetPhysicalDeviceFeatures(VkPhysicalDevice physical,VkPhysicalDeviceFeatures *out)
+{
+    if(!out) return;
+    memset(out,0,sizeof(*out));
+    pthread_mutex_lock(&lock);
+    if(physical_find(physical)) {
+        VkPhysicalDeviceFeatures host;
+        vkGetPhysicalDeviceFeatures(physical,&host);
+        out->robustBufferAccess=host.robustBufferAccess;
+    }
+    pthread_mutex_unlock(&lock);
+}
 void NT_MS_ABI nt_vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice physical,uint32_t *count,VkQueueFamilyProperties *out) {
     if(!count) return;
     pthread_mutex_lock(&lock);
@@ -167,6 +190,13 @@ VkResult NT_MS_ABI nt_vkCreateDevice(VkPhysicalDevice physical,const VkDeviceCre
     struct device_record *slot=NULL;
     VkResult result=VK_ERROR_INITIALIZATION_FAILED;
     if(!parent) goto done;
+    if(info->pEnabledFeatures) {
+        VkPhysicalDeviceFeatures requested=*info->pEnabledFeatures,empty={0};
+        requested.robustBufferAccess=0;
+        if(memcmp(&requested,&empty,sizeof(empty))!=0 || info->pEnabledFeatures->robustBufferAccess>VK_TRUE) {
+            result=VK_ERROR_FEATURE_NOT_PRESENT;goto done;
+        }
+    }
     bool swap=info->enabledExtensionCount!=0;
     if(swap && !guest_swap_supported(physical)) {result=VK_ERROR_EXTENSION_NOT_PRESENT;goto done;}
     uint32_t families=0,total=0;

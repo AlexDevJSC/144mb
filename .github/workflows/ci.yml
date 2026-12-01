@@ -91,6 +91,18 @@ jobs:
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$icd"
           VK_DRIVER_FILES="$icd" make -j2 check-pe-graphics check-pe-vulkan-compute
+      - name: Model 6 matched 720p CPU Vulkan Present benchmark (not physical FPS)
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          VK_DRIVER_FILES="$icd" SDL_VIDEODRIVER=x11 xvfb-run -a python3 scripts/model6-present-benchmark.py --gpu cpu --repeat 1 --report build/m6-present-benchmark
+      - name: Save Model 6 Present timing evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m6-present-benchmark
+          path: build/m6-present-benchmark/
+          if-no-files-found: warn
       - name: NT144 QA scroll/menu and Raw Input regression offscreen
         run: SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 make -j2 check-desktop
       # Bubblewrap might be forbidden on hosted Ubuntu. Run the full

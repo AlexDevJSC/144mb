@@ -378,6 +378,7 @@ static HRESULT NT_MS_ABI chain_resize(IUnknown *object,UINT count,UINT width,UIN
     struct chain_buffers next;
     if(FAILED(hr=chain_buffers_new(c->device,&d,&next))) return hr;
     chain_buffers_free(&c->buffers);c->buffers=next;c->desc=d;c->current=0;
+    c->source_width=d.width;c->source_height=d.height;
     return S_OK;
 }
 static HRESULT NT_MS_ABI chain_resize_target(IUnknown *object,const struct chain_mode *mode)
@@ -445,7 +446,7 @@ static HRESULT NT_MS_ABI chain_set_source(IUnknown *object,UINT w,UINT h)
     if(!w || !h || w>c->desc.width || h>c->desc.height) return NT_DXGI_ERROR_INVALID_CALL;
     if(c->broken) return CHAIN_REMOVED;
     if(!c->direct) return w==c->desc.width && h==c->desc.height?S_OK:NT_DXGI_ERROR_UNSUPPORTED;
-    if(!nt_runtime_desktop_active() || !c->wsi) return NT_DXGI_ERROR_INVALID_CALL;
+    if(!nt_runtime_desktop_active() || !c->wsi || !nt_runtime_window_valid(c->window)) return NT_DXGI_ERROR_INVALID_CALL;
     if(w==c->source_width && h==c->source_height) return S_OK;
     HRESULT hr=chain_wait(c);
     if(FAILED(hr)) return hr;

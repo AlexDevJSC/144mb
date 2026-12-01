@@ -16,7 +16,7 @@ struct guest_swap {
     VkQueue queue;
     uint32_t family,count;
     struct guest_swap_image images[GUEST_SWAP_IMAGES];
-    bool stale;
+    bool stale,retired;
 };
 static struct guest_swap guest_swaps[GUEST_SWAP_MAX];
 static bool guest_swap_enabled(void)
@@ -46,6 +46,12 @@ static struct guest_swap *guest_swap_find(VkDevice device,VkSwapchainKHR swap)
 static bool guest_surface_has_swap(VkSurfaceKHR surface)
 {
     for(size_t i=0;i<GUEST_SWAP_MAX;i++) if(guest_swaps[i].handle && guest_swaps[i].surface==surface) return true;
+    return false;
+}
+static bool guest_surface_has_active_swap(VkSurfaceKHR surface)
+{
+    for(size_t i=0;i<GUEST_SWAP_MAX;i++) if(guest_swaps[i].handle &&
+        !guest_swaps[i].retired && guest_swaps[i].surface==surface) return true;
     return false;
 }
 static bool guest_device_has_swap(VkDevice device)
@@ -102,7 +108,7 @@ VkResult NT_MS_ABI nt_vkCreateSwapchainKHR(VkDevice device,const VkSwapchainCrea
     if(!out) return VK_ERROR_INITIALIZATION_FAILED;
     *out=VK_NULL_HANDLE;
     if(!info || allocator || info->sType!=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR ||
-       info->pNext || info->flags || info->oldSwapchain || !info->minImageCount ||
+       info->pNext || info->flags || !info->minImageCount ||
        info->minImageCount>GUEST_SWAP_IMAGES || !info->imageExtent.width || !info->imageExtent.height ||
        info->imageExtent.width>4096 || info->imageExtent.height>4096 || info->imageArrayLayers!=1 ||
        info->imageUsage!=VK_IMAGE_USAGE_TRANSFER_DST_BIT || info->imageSharingMode!=VK_SHARING_MODE_EXCLUSIVE ||
@@ -116,7 +122,19 @@ VkResult NT_MS_ABI nt_vkCreateSwapchainKHR(VkDevice device,const VkSwapchainCrea
     VkResult r=VK_ERROR_EXTENSION_NOT_PRESENT;
     if(!t || !d->swapchain) goto done;
     struct guest_surface *surface=guest_surface_find(info->surface,d->parent);
-    if(!surface || guest_surface_has_swap(info->surface)) {r=VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;goto done;}
+    if(!surface) {r=VK_ERROR_SURFACE_LOST_KHR;goto done;}
+    struct guest_swap *old=NULL;
+    if(info->oldSwapchain) {
+        old=guest_swap_find(device,info->oldSwapchain);
+        if(!old || old->retired || old->surface!=info->surface || guest_swap_command_ref(t,old)) {
+            r=VK_ERROR_INITIALIZATION_FAILED;goto done;
+        }
+        for(uint32_t i=0;i<old->count;i++) if(old->images[i].acquired && !old->stale) {
+            r=VK_ERROR_INITIALIZATION_FAILED;goto done;
+        }
+    } else if(guest_surface_has_active_swap(info->surface)) {
+        r=VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;goto done;
+    }
     struct guest_swap *slot=NULL;
     for(size_t i=0;i<GUEST_SWAP_MAX;i++) if(!guest_swaps[i].handle) {slot=&guest_swaps[i];break;}
     if(!slot) {r=VK_ERROR_TOO_MANY_OBJECTS;goto done;}
@@ -156,6 +174,14 @@ VkResult NT_MS_ABI nt_vkCreateSwapchainKHR(VkDevice device,const VkSwapchainCrea
     vkGetPhysicalDeviceFormatProperties(d->physical,info->imageFormat,&props);
     if(!(props.optimalTilingFeatures&VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) {r=VK_ERROR_FORMAT_NOT_SUPPORTED;goto done;}
     VkSwapchainKHR native=VK_NULL_HANDLE;
+    if(old) {
+        if(old->queue!=q->handle) {r=VK_ERROR_INITIALIZATION_FAILED;goto done;}
+        r=vkQueueWaitIdle(old->queue);
+        if(r!=VK_SUCCESS || !transfer_reap(d)) {d->broken=true;r=VK_ERROR_DEVICE_LOST;goto done;}
+        /* Vulkan retires oldSwapchain as soon as creation is attempted,
+         * including failure; never let a retired chain acquire again. */
+        old->retired=old->stale=true;
+    }
     r=vkCreateSwapchainKHR(device,info,NULL,&native);
     if(r!=VK_SUCCESS) goto done;
     VkImage images[GUEST_SWAP_IMAGES];n=0;
@@ -269,6 +295,8 @@ void NT_MS_ABI nt_vkCmdPipelineBarrier(VkCommandBuffer command,VkPipelineStageFl
        bar->sType!=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER || bar->pNext ||
        bar->srcQueueFamilyIndex!=VK_QUEUE_FAMILY_IGNORED || bar->dstQueueFamilyIndex!=VK_QUEUE_FAMILY_IGNORED ||
        ((bar->srcAccessMask|bar->dstAccessMask)&~accesses) ||
+       (bar->srcAccessMask && !(src&(VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))) ||
+       (bar->dstAccessMask && !(dst&(VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))) ||
        range->aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT || range->baseMipLevel || range->levelCount!=1 ||
        range->baseArrayLayer || range->layerCount!=1 ||
        (bar->newLayout!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
