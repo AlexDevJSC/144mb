@@ -88,6 +88,15 @@ int main(void)
     assert(found==1);
     assert(nt_RegDeleteValueA(ansi,"Caf\xe9")==0);
     assert(nt_RegQueryValueExW(key,u"Caf\u00e9",NULL,NULL,NULL,NULL)==2);
+    uint64_t q=UINT64_C(0xfedcba9876543210),qout=0;
+    assert(nt_RegSetValueExW(key,u"Qword",0,11,(const unsigned char*)&q,7)==87);
+    assert(nt_RegSetValueExW(key,u"Qword",0,11,(const unsigned char*)&q,8)==0);
+    size=8;
+    assert(nt_RegQueryValueExA(ansi,"Qword",NULL,&type,(unsigned char*)&qout,&size)==0 && type==11 && size==8 && q==qout);
+    const unsigned char expand[]="%TEMP%";
+    assert(nt_RegSetValueExA(ansi,"Expand",0,2,expand,sizeof(expand))==0);
+    size=sizeof(wtext);
+    assert(nt_RegQueryValueExW(key,u"Expand",NULL,&type,(unsigned char*)wtext,&size)==0 && type==2 && size==14 && !memcmp(wtext,u"%TEMP%",14));
     assert(nt_RegCloseKey(ansi)==0);
     assert(nt_RegDeleteValueW(key,u"Number")==0);
     assert(nt_RegQueryValueExW(key,u"Number",NULL,NULL,NULL,NULL)==2);
@@ -98,6 +107,8 @@ int main(void)
     assert(nt_RegOpenKeyExW(hkcu,u"Software\\Demo",0,1,&key)==0);
     uint16_t text[16]; size=sizeof(text);
     assert(nt_RegQueryValueExW(key,NULL,NULL,&type,(unsigned char*)text,&size)==0 && type==1 && size==sizeof(greeting) && !memcmp(text,greeting,size));
+    size=8; qout=0;
+    assert(nt_RegQueryValueExW(key,u"Qword",NULL,&type,(unsigned char*)&qout,&size)==0 && type==11 && q==qout);
     assert(nt_RegCloseKey(key)==0);
     assert(nt_runtime_set_file_root(NULL));
     puts("PASS HKCU registry create/set/delete/enumerate/reopen; HKLM and read-only handles denied");
