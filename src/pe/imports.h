@@ -21,4 +21,17 @@ typedef void (*pe_import_visitor)(const struct pe_import *, void *);
 bool pe_scan_imports(const unsigned char *file, size_t length,
                      pe_import_visitor visit, void *context);
 
+/* Enumerate the file-backed export table without loading a DLL.
+ * Each nonempty ordinal is emitted once, followed by its named aliases.
+ * Forwarders are distinguished from direct code/data RVAs.
+ * Discard partial results on false, as for pe_scan_imports. */
+struct pe_export {
+    uint32_t ordinal;
+    const char *name;
+    const char *forwarder;
+};
+typedef void (*pe_export_visitor)(const struct pe_export *, void *);
+bool pe_scan_exports(const unsigned char *file, size_t length,
+                     pe_export_visitor visit, void *context);
+
 #endif

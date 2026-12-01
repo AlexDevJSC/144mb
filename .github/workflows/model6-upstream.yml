@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'scripts/model6-provider-stage.py'
+      - 'src/pe/imports.*'
+      - 'src/tools/pe_import_audit.c'
+      - 'tests/model6_provider_audit_test.py'
+      - 'tests/pe/import_scan_test.c'
       - '.github/workflows/model6-upstream.yml'
   workflow_dispatch:
 permissions:
@@ -30,6 +34,8 @@ jobs:
           meson --version
       - name: Compile native import auditor
         run: make -j2 build/pe-import-audit
+      - name: Test provider family classification
+        run: python3 tests/model6_provider_audit_test.py
       - name: Build pinned upstream PE DLLs and inspect imports without executing them
         run: python3 scripts/model6-provider-stage.py --stage upstream-stage --jobs 2
       - name: Preserve build audit and licenses

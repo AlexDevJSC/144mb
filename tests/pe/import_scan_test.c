@@ -85,6 +85,61 @@ static void collect(const struct pe_import *import, void *context)
     }
 }
 
+struct exports_seen {
+    size_t total;
+    bool direct, forwarded, ordinal;
+};
+static void collect_export(const struct pe_export *entry, void *context)
+{
+    struct exports_seen *seen = context;
+    ++seen->total;
+    if (!entry->name && entry->ordinal == 9 && !entry->forwarder) seen->ordinal = true;
+    if (entry->name && !strcmp(entry->name, "Direct") && entry->ordinal == 7 &&
+        !entry->forwarder) seen->direct = true;
+    if (entry->name && !strcmp(entry->name, "Forward") && entry->ordinal == 10 &&
+        entry->forwarder && !strcmp(entry->forwarder, "OTHER.Target")) seen->forwarded = true;
+}
+static void test_exports(void)
+{
+    unsigned char file[FILE_SIZE] = {0};
+    build_image(file);
+    unsigned char *data = file + RAW + 0x100;
+    uint32_t rva = SECTION_RVA + 0x100;
+    write_u32(file + OPTIONAL + 112, rva);
+    write_u32(file + OPTIONAL + 116, 0x80);
+    write_u32(data + 16, 7); /* ordinal base */
+    write_u32(data + 20, 4);
+    write_u32(data + 24, 2);
+    write_u32(data + 28, rva + 0x28);
+    write_u32(data + 32, rva + 0x38);
+    write_u32(data + 36, rva + 0x40);
+    write_u32(data + 0x28, SECTION_RVA + 0x190);
+    /* ordinal 8 is a hole */
+    write_u32(data + 0x30, SECTION_RVA + 0x194);
+    write_u32(data + 0x34, rva + 0x60);
+    write_u32(data + 0x38, rva + 0x48);
+    write_u32(data + 0x3c, rva + 0x50);
+    data[0x42] = 3;
+    memcpy(data + 0x48, "Direct", sizeof("Direct"));
+    memcpy(data + 0x50, "Forward", sizeof("Forward"));
+    memcpy(data + 0x60, "OTHER.Target", sizeof("OTHER.Target"));
+    struct exports_seen seen = {0};
+    check(pe_scan_exports(file, sizeof(file), collect_export, &seen) &&
+        seen.total == 5 && seen.direct && seen.forwarded && seen.ordinal,
+        "named, ordinal-only, sparse and forwarded PE exports");
+    data[0x42] = 1;
+    check(!pe_scan_exports(file, sizeof(file), collect_export, &seen), "named ordinal hole");
+    data[0x42] = 4;
+    check(!pe_scan_exports(file, sizeof(file), collect_export, &seen), "name ordinal out of bounds");
+    data[0x42] = 3;
+    write_u32(data + 0x34, rva + 0x7f);
+    data[0x7f] = 'X';
+    check(!pe_scan_exports(file, sizeof(file), collect_export, &seen), "unterminated forwarder");
+    write_u32(data + 0x34, 0xfffffff0);
+    check(!pe_scan_exports(file, sizeof(file), collect_export, &seen), "unmapped export target");
+    puts("PASS static PE export audit");
+}
+
 int main(void)
 {
     unsigned char file[FILE_SIZE] = {0};
@@ -118,5 +173,6 @@ int main(void)
         file[bad[i].offset] = before;
     }
     puts("PASS AMD64 direct imports by name and ordinal and malformed import checks");
+    test_exports();
     return EXIT_SUCCESS;
 }

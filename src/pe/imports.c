@@ -182,3 +182,70 @@ bool pe_scan_imports(const unsigned char *file, size_t length,
     }
     return false;
 }
+
+/* Export addresses may name code or data in mapped section memory,
+ * including zero-initialized data. Forwarder strings must instead be
+ * backed by bytes entirely inside the export directory. */
+static bool export_target(const struct pe_file *image, uint32_t rva)
+{
+    for (size_t i = 0; i < image->section_count; ++i) {
+        const unsigned char *s = image->sections + i * SECTION_SIZE;
+        uint32_t first = read_u32(s + 12), virt = read_u32(s + 8), raw = read_u32(s + 16);
+        uint32_t extent = virt > raw ? virt : raw;
+        if (rva >= first && rva - first < extent)
+            return true;
+    }
+    return false;
+}
+static bool export_entry(const struct pe_file *image, struct bytes table,
+                         uint32_t index, uint32_t base, uint32_t start,
+                         uint32_t size, const char *name, pe_export_visitor visit,
+                         void *context)
+{
+    uint32_t target = read_u32(table.data + (size_t)index * 4);
+    if (!target)
+        return name == NULL; /* sparse ordinal hole, never a named export */
+    const char *forwarder = NULL;
+    if (target >= start && target - start < size) {
+        struct bytes span = rva_bytes(image, target);
+        size_t remaining = size - (target - start);
+        if (span.length > remaining) span.length = remaining;
+        forwarder = read_name(span, 0);
+        if (!forwarder) return false;
+    } else if (!export_target(image, target)) return false;
+    const struct pe_export entry = {base + index, name, forwarder};
+    visit(&entry, context);
+    return true;
+}
+bool pe_scan_exports(const unsigned char *file, size_t length,
+                     pe_export_visitor visit, void *context)
+{
+    struct pe_file image;
+    if (!visit || !read_headers(file, length, &image)) return false;
+    if (!read_u32(image.optional + 108)) return true;
+    uint32_t start = read_u32(image.optional + OPTIONAL_FIXED);
+    uint32_t size = read_u32(image.optional + OPTIONAL_FIXED + 4);
+    if (!start || !size) return !start && !size;
+    struct bytes directory = rva_bytes(&image, start);
+    if (size < 40 || size > directory.length ||
+        size > UINT32_MAX - start) return false;
+    const unsigned char *d = directory.data;
+    uint32_t base = read_u32(d + 16), functions = read_u32(d + 20), names = read_u32(d + 24);
+    if (functions > 65536 || names > 65536 ||
+        (functions && base > UINT32_MAX - (functions - 1))) return false;
+    struct bytes addresses = rva_bytes(&image, read_u32(d + 28));
+    struct bytes symbols = rva_bytes(&image, read_u32(d + 32));
+    struct bytes ordinals = rva_bytes(&image, read_u32(d + 36));
+    if ((size_t)functions * 4 > addresses.length ||
+        (size_t)names * 4 > symbols.length || (size_t)names * 2 > ordinals.length) return false;
+    for (uint32_t i = 0; i < functions; ++i)
+        if (!export_entry(&image, addresses, i, base, start, size, NULL, visit, context)) return false;
+    for (uint32_t i = 0; i < names; ++i) {
+        uint32_t index = read_u16(ordinals.data + (size_t)i * 2);
+        const char *name = read_name(rva_bytes(&image, read_u32(symbols.data + (size_t)i * 4)), 0);
+        if (index >= functions || !name ||
+            !export_entry(&image, addresses, index, base, start, size, name, visit, context))
+            return false;
+    }
+    return true;
+}

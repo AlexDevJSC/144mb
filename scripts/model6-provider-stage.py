@@ -24,6 +24,54 @@ def digest(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
+def audit_family(modules):
+    exports = {}
+    for dll, entry in modules.items():
+        table = {}
+        for line in entry["exports"]:
+            fields = line.split("\t")
+            if len(fields) != 4 or fields[0] != "export" or fields[1] not in ("name", "ordinal"):
+                raise RuntimeError(f"malformed export record in {dll}")
+            key = tuple(fields[1:3])
+            if key in table:
+                raise RuntimeError(f"duplicate export record in {dll}: {key}")
+            table[key] = fields[3]
+        exports[dll.lower()] = table
+    direct, forwarded, missing, native, external = [], [], [], [], []
+    for dll, entry in modules.items():
+        for line in entry["imports"]:
+            fields = line.split("\t")
+            if fields[0] != "import":
+                continue  # human-readable totals
+            if len(fields) != 5 or fields[2] not in ("name", "ordinal") or fields[4] not in ("native", "unresolved"):
+                raise RuntimeError(f"malformed import record in {dll}")
+            _, module, kind, symbol, state = fields
+            module = module.lower()
+            edge = {"from": dll, "module": module, "kind": kind, "symbol": symbol}
+            if module in exports:
+                target = exports[module].get((kind, symbol))
+                if target is None:
+                    missing.append(edge)
+                elif target:
+                    forwarded.append(dict(edge, forwarder=target))
+                else:
+                    direct.append(edge)
+            elif state == "native":
+                native.append(edge)
+            else:
+                external.append(edge)
+    return {
+        "sibling_direct_exports_found": direct,
+        "sibling_forwarders_unverified": forwarded,
+        "sibling_exports_missing": missing,
+        "native_direct_import_matches": native,
+        "missing_native_or_external_edges": external,
+        "family_direct_symbol_matches_complete": not (missing or forwarded or external),
+        # Deliberately never promote static matches to ABI/lifecycle proof.
+        "family_imports_verified": False,
+        "dynamic_imports_verified": False,
+    }
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--stage", type=Path, required=True)
@@ -38,7 +86,7 @@ def main():
     stage = a.stage.resolve()
     dlls = stage / "dlls"
     dlls.mkdir()
-    report = {"schema": 1, "admitted": False, "runtime_execution_tested": False, "providers": {}, "dynamic_imports_verified": False, "family_imports_verified": False}
+    report = {"schema": 2, "admitted": False, "runtime_execution_tested": False, "providers": {}, "dynamic_imports_verified": False, "family_imports_verified": False}
     def save():
         tmp = stage / "manifest.tmp"
         tmp.write_text(json.dumps(report, indent=2) + "\n")
@@ -76,12 +124,16 @@ def main():
                 if dest.exists():
                     raise RuntimeError(f"duplicate module authority: {dll}")
                 shutil.copyfile(candidates[0], dest)
-                proc = subprocess.run([str(audit), "--unresolved", str(dest)], capture_output=True, text=True, timeout=120)
+                proc = subprocess.run([str(audit), "--all-imports", str(dest)], capture_output=True, text=True, timeout=120)
                 (stage / (dll + ".audit.log")).write_text(proc.stdout + proc.stderr)
                 if proc.returncode not in (0, 1):
                     raise RuntimeError(f"invalid PE or audit failed: {dll}")
+                exports = subprocess.run([str(audit), "--exports", str(dest)], capture_output=True, text=True, timeout=120)
+                (stage / (dll + ".exports.log")).write_text(exports.stdout + exports.stderr)
+                if exports.returncode != 0:
+                    raise RuntimeError(f"invalid PE export table: {dll}")
                 entry["dlls"][dll] = {"sha256": digest(dest), "audit_exit": proc.returncode,
-                                       "unresolved": proc.stdout.splitlines()}
+                                       "imports": proc.stdout.splitlines(), "exports": exports.stdout.splitlines()}
             entry["state"] = "STAGED_NOT_ADMITTED"
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             entry["state"] = "FAILED"
@@ -92,18 +144,11 @@ def main():
             save()
             raise
         save()
-    # Sibling module names are not proof of actual exports or forwarders.
-    module_names={dll for provider in report["providers"].values() for dll in provider["dlls"]}
-    candidates,missing=[],[]
-    for provider in report["providers"].values():
-        for dll,entry in provider["dlls"].items():
-            for line in entry["unresolved"]:
-                fields=line.split("\t")
-                if len(fields)!=3 or fields[0]!="unresolved": continue
-                edge={"from":dll,"module":fields[1].lower(),"symbol":fields[2]}
-                (candidates if edge["module"] in module_names else missing).append(edge)
-    report["sibling_edges_unverified"]=candidates
-    report["missing_native_or_external_edges"]=missing
+    # Resolve exact family exports before considering the native runtime.
+    # A native stub with the same name must not hide a missing family export.
+    modules = {dll: entry for provider in report["providers"].values()
+               for dll, entry in provider["dlls"].items()}
+    report.update(audit_family(modules))
     report["state"]="STAGED_NOT_ADMITTED"
     save()
     print(stage / "manifest.json")
