@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 import fcntl
+import hashlib
+import struct
 import json
 import os
 from pathlib import Path
@@ -56,6 +58,32 @@ class Environment(unittest.TestCase):
         self.call('open','--profile','demo',code=2)
         self.call('provision','plan','demo'); self.call('provision','apply','demo','--offline-confirm',code=2)
         self.call('provision','apply','demo','--offline-confirm','--replace-registry'); self.reg('verify')
+    def test_installer_publish_new_only(self):
+        self.reg('apply','demo','--offline-confirm')
+        source=self.drive('demo')
+        cfg=self.root/'demo.toml'
+        cfg.write_text(f'[nt]\napp_id="demo"\nexe={json.dumps(str(self.exe))}\n')
+        self.call('profile','import','demo',cfg)
+        image=bytearray(512);image[:2]=b'MZ';struct.pack_into('<I',image,60,64)
+        image[64:68]=b'PE\0\0';struct.pack_into('<HH',image,68,0x8664,1)
+        struct.pack_into('<HHH',image,84,112,2,0x20b)
+        installer=self.root/'setup.exe';installer.write_bytes(image)
+        # Inert host fixture simulates writing installer output, never
+        # executes the synthetic PE header.
+        runner=self.bin/'pe-isolated-run'
+        runner.write_text('#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\nc=Path(os.environ["XDG_STATE_HOME"])/"nt-native-linux"/"C:"\n(c/"installed.bin").write_bytes(b"new")\nsys.exit(9 if "--fail" in sys.argv else 0)\n')
+        cmd=('install-exe','demo','--offline-confirm','--file',installer,'--sha256',hashlib.sha256(image).hexdigest())
+        digest=hashlib.sha256(b'new').hexdigest()
+        self.call('provision',*cmd,'--new-app','fail','--expect-file','installed.bin='+digest,'--argument=--fail',code=9)
+        self.assertFalse(self.drive('fail').exists())
+        self.call('provision',*cmd,'--new-app','bad','--expect-file','installed.bin='+'0'*64,code=2)
+        self.assertFalse(self.drive('bad').exists())
+        self.call('provision',*cmd,'--new-app','installed','--expect-file','installed.bin='+digest)
+        self.assertEqual((self.drive('installed')/'installed.bin').read_bytes(),b'new')
+        self.assertEqual((self.drive('installed')/'Registry/HKCU/Software/Demo/Text.sz').read_bytes(),b'hola')
+        self.assertFalse((source/'installed.bin').exists())
+        self.call('provision',*cmd,'--new-app','installed','--expect-file','installed.bin='+digest,code=2)
+
     def test_backup_restore_and_integrity(self):
         self.reg('apply','demo','--offline-confirm'); drive=self.drive('demo'); (drive/'data').mkdir(mode=0o700); (drive/'data/save').write_bytes(b'1234')
         self.call('environment','backup','demo','snap','--offline-confirm'); self.call('environment','verify','snap')
