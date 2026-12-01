@@ -7,6 +7,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <netinet/tcp.h>
+#include <netdb.h>
+#include <stdlib.h>
+#include <stddef.h>
 #include <poll.h>
 #include <pthread.h>
 #include <string.h>
@@ -593,5 +596,119 @@ int NT_MS_ABI nt_getsockopt(uintptr_t handle,int level,int option,void *value,in
         memcpy(value,words,sizeof(words));
     } else memcpy(value,&integer,sizeof(integer));
     *length=4;
+    return 0;
+}
+
+
+_Static_assert(sizeof(struct nt_addrinfo)==48,"ADDRINFOA Win64 ABI");
+_Static_assert(offsetof(struct nt_addrinfo,canonname)==24,"ADDRINFOA canonname");
+_Static_assert(offsetof(struct nt_addrinfo,addr)==32,"ADDRINFOA address");
+
+static int resolver_error(int error)
+{
+    switch(error) {
+    case EAI_AGAIN:return 11002;
+    case EAI_BADFLAGS:return WSAEINVAL;
+    case EAI_FAIL:return 11003;
+    case EAI_FAMILY:return WSAEAFNOSUPPORT;
+    case EAI_MEMORY:return WSAENOBUFS;
+    case EAI_NONAME:return 11001;
+    case EAI_SERVICE:return 10109;
+    case EAI_SOCKTYPE:return 10044;
+    case EAI_SYSTEM:return socket_error(errno);
+    default:return 11003;
+    }
+}
+
+static int dns_fail(int error)
+{
+    last_socket_error=error;
+    return error;
+}
+
+void NT_MS_ABI nt_freeaddrinfo(struct nt_addrinfo *list)
+{
+    while(list) {
+        struct nt_addrinfo *next=list->next;
+        free(list->addr);free(list->canonname);free(list);
+        list=next;
+    }
+}
+
+int NT_MS_ABI nt_getaddrinfo(const char *node,const char *service,
+                            const struct nt_addrinfo *hints,struct nt_addrinfo **out)
+{
+    if(!out) return dns_fail(WSAEFAULT);
+    *out=NULL;
+    pthread_mutex_lock(&socket_lock);
+    bool ready=startup_count!=0;
+    pthread_mutex_unlock(&socket_lock);
+    if(!ready) return dns_fail(WSANOTINITIALISED);
+    if((!node && !service) || (node && strnlen(node,1025)>1024) ||
+       (service && strnlen(service,257)>256)) return dns_fail(WSAEINVAL);
+    struct addrinfo native={0};
+    if(hints) {
+        if(hints->addrlen || hints->canonname || hints->addr || hints->next)
+            return dns_fail(WSAEINVAL);
+        unsigned flags=(unsigned)hints->flags;
+        if(flags&~0xd0fu) return dns_fail(WSAEINVAL);
+        if(flags&1) native.ai_flags|=AI_PASSIVE;
+        if(flags&2) native.ai_flags|=AI_CANONNAME;
+        if(flags&4) native.ai_flags|=AI_NUMERICHOST;
+        if(flags&8) native.ai_flags|=AI_NUMERICSERV;
+        if(flags&0x100) native.ai_flags|=AI_ALL;
+        if(flags&0x400) native.ai_flags|=AI_ADDRCONFIG;
+        if(flags&0x800) native.ai_flags|=AI_V4MAPPED;
+        switch(hints->family) {
+        case 0:native.ai_family=AF_UNSPEC;break;
+        case 2:native.ai_family=AF_INET;break;
+        case 23:native.ai_family=AF_INET6;break;
+        default:return dns_fail(WSAEAFNOSUPPORT);
+        }
+        if(hints->socktype!=0 && hints->socktype!=1 && hints->socktype!=2)
+            return dns_fail(10044);
+        native.ai_socktype=hints->socktype==1?SOCK_STREAM:hints->socktype==2?SOCK_DGRAM:0;
+        if(hints->protocol!=0 && hints->protocol!=IPPROTO_TCP && hints->protocol!=IPPROTO_UDP)
+            return dns_fail(10043);
+        native.ai_protocol=hints->protocol;
+    }
+    struct addrinfo *resolved=NULL;
+    int error=getaddrinfo(node,service,&native,&resolved);
+    if(error) return dns_fail(resolver_error(error));
+    struct nt_addrinfo *head=NULL,**tail=&head;
+    unsigned count=0;
+    for(struct addrinfo *p=resolved;p;p=p->ai_next) {
+        if((p->ai_family!=AF_INET && p->ai_family!=AF_INET6) ||
+           (p->ai_socktype!=SOCK_STREAM && p->ai_socktype!=SOCK_DGRAM)) continue;
+        size_t length=p->ai_family==AF_INET?sizeof(struct sockaddr_in):sizeof(struct sockaddr_in6);
+        if(!p->ai_addr || p->ai_addrlen!=length || ++count>256) {
+            error=WSAENOBUFS;break;
+        }
+        struct nt_addrinfo *entry=calloc(1,sizeof(*entry));
+        if(!entry) {error=WSAENOBUFS;break;}
+        *tail=entry;tail=&entry->next;
+        entry->addr=malloc(length);
+        if(!entry->addr) {error=WSAENOBUFS;break;}
+        struct sockaddr_storage storage={0};
+        memcpy(&storage,p->ai_addr,length);
+        int capacity=(int)length;
+        if(!encode_address(entry->addr,&capacity,&storage,(socklen_t)length)) {
+            error=WSAEFAULT;break;
+        }
+        entry->family=p->ai_family==AF_INET?2:23;
+        entry->socktype=p->ai_socktype==SOCK_STREAM?1:2;
+        entry->protocol=p->ai_protocol;entry->addrlen=length;
+        entry->flags=hints?hints->flags:0;
+        if(p->ai_canonname) {
+            if(strnlen(p->ai_canonname,1025)>1024 ||
+               !(entry->canonname=strdup(p->ai_canonname))) {error=WSAENOBUFS;break;}
+        }
+    }
+    freeaddrinfo(resolved);
+    if(error || !head) {
+        nt_freeaddrinfo(head);
+        return dns_fail(error?error:11001);
+    }
+    *out=head;
     return 0;
 }
