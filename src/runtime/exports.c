@@ -924,6 +924,8 @@ static const struct runtime_export ws2_32_exports[] = {
     {"WSACleanup", (nt_guest_proc)nt_WSACleanup, 116},
     WIN_EXPORT(getaddrinfo),
     WIN_EXPORT(freeaddrinfo),
+    WIN_EXPORT(WSASocketA), WIN_EXPORT(WSASocketW), WIN_EXPORT(WSAConnect),
+    WIN_EXPORT(WSASend), WIN_EXPORT(WSARecv), WIN_EXPORT(WSASendTo), WIN_EXPORT(WSARecvFrom), WIN_EXPORT(WSAPoll),
 };
 
 static const struct runtime_export fluid_exports[] = {
