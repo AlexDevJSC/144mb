@@ -47,13 +47,17 @@ struct dev {struct object o;struct guid id;SDL_Joystick *joy;unsigned axes,butto
     uintptr_t hwnd;uint32_t coop,size,n;bool acquired;uint64_t last[3];
     int32_t min,max;struct field fields[MAX_FIELDS];
     struct buffered_event *queue;uint32_t capacity,first,count,sequence;
-    bool overflow;uint32_t sampled[MAX_FIELDS];struct nt_host_event *event;};
+    bool overflow;uint32_t sampled[MAX_FIELDS];struct nt_host_event *event;
+    SDL_Haptic *haptic;struct ff_effect *effects;};
 struct object_format {const struct guid *guid;uint32_t offset,type,flags;};
 struct data_format {uint32_t size,obj_size,flags,data_size,n;const struct object_format *objects;};
 _Static_assert(sizeof(struct data_format)==32 && sizeof(struct object_format)==24,"DirectInput Win64 format layout");
 static const nt_guest_proc root_vt[11],dev_vt[32];
 static struct dev *devices[MAX_DEVICES];
-static bool joystick_started;
+static bool joystick_started,haptic_started;
+struct ff_effect;
+static void ff_stop_device(struct dev *d);
+static void ff_close_device(struct dev *d);
 static uint8_t keys[256],mouse[8];
 static uint64_t motion[3];
 /* SDL HID scancodes -> Windows DIK (set-1 with extended bit).
@@ -122,7 +126,7 @@ void nt_runtime_dinput_button(unsigned b,bool down)
 void nt_runtime_dinput_clear(void)
 {
     memset(keys,0,sizeof(keys));memset(mouse,0,sizeof(mouse));
-    for(unsigned i=0;i<MAX_DEVICES;i++)if(devices[i]&&(devices[i]->coop&4))devices[i]->acquired=false;
+    for(unsigned i=0;i<MAX_DEVICES;i++)if(devices[i]&&(devices[i]->coop&4)){ff_stop_device(devices[i]);devices[i]->acquired=false;}
 }
 static bool init_joystick(void)
 {if(!joystick_started){if(SDL_InitSubSystem(SDL_INIT_JOYSTICK))return false;joystick_started=true;}return true;}
@@ -140,6 +144,7 @@ static uint32_t NT_MS_ABI addref(struct object *o)
 static void drop_device(struct dev *d)
 {
     for(unsigned i=0;i<MAX_DEVICES;i++)if(devices[i]==d)devices[i]=NULL;
+    ff_close_device(d);
     if(d->joy)SDL_JoystickClose(d->joy);
     nt_runtime_release_local_event(d->event);free(d->queue);
     free(d);
@@ -180,6 +185,11 @@ static hr NT_MS_ABI create_device(struct object *o,const void *guid,void **out,v
         d->joy=SDL_JoystickOpen(j);if(!d->joy){free(d);return H(0x80040154);}
         int a=SDL_JoystickNumAxes(d->joy),b=SDL_JoystickNumButtons(d->joy),p=SDL_JoystickNumHats(d->joy);
         d->axes=a<0?0:a>8?8:(unsigned)a;d->buttons=b<0?0:b>128?128:(unsigned)b;d->povs=p<0?0:p>4?4:(unsigned)p;
+        if(!haptic_started && SDL_InitSubSystem(SDL_INIT_HAPTIC)==0)haptic_started=true;
+        if(haptic_started && SDL_JoystickIsHaptic(d->joy)>0){
+            d->haptic=SDL_HapticOpenFromJoystick(d->joy);
+            if(d->haptic && !(SDL_HapticQuery(d->haptic)&SDL_HAPTIC_CONSTANT)){SDL_HapticClose(d->haptic);d->haptic=NULL;}
+        }
     }
     devices[slot]=d;*out=d;return 0;
 }
@@ -237,7 +247,7 @@ static hr NT_MS_ABI caps(struct dev *d,uint32_t *p)
 {
     if(!p||(p[0]!=24&&p[0]!=44))return BAD;
     uint32_t size=p[0];memset(p,0,size);
-    p[0]=size;p[1]=1;p[2]=dtype(d->o.kind);p[3]=d->axes;p[4]=d->buttons;p[5]=d->povs;return 0;
+    p[0]=size;p[1]=1|(d->haptic?0x100u:0);p[2]=dtype(d->o.kind);p[3]=d->axes;p[4]=d->buttons;p[5]=d->povs;return 0;
 }
 static bool supported_key(unsigned k)
 {for(unsigned i=0;i<sizeof(scanmap);i++)if(scanmap[i]&&scanmap[i]==k)return true;return false;}
@@ -332,8 +342,8 @@ static hr NT_MS_ABI cooperative(struct dev *d,uintptr_t hwnd,uint32_t flags)
 {
     if(d->acquired)return ACQUIRED;
     /* Never acquire global keyboard/mouse or exclusive compositor rights. */
-    if(flags!=6 && !(flags==10&&d->o.kind==JOYSTICK))return UNSUP;
-    if(flags==6&&!nt_runtime_window_id(hwnd))return BAD;
+    if(flags!=6 && !(flags==10&&d->o.kind==JOYSTICK) && !(flags==5&&d->haptic))return UNSUP;
+    if((flags&4)&&!nt_runtime_window_id(hwnd))return BAD;
     d->hwnd=hwnd;d->coop=flags;return 0;
 }
 static bool ready(struct dev *d)
@@ -349,17 +359,22 @@ static hr NT_MS_ABI acquire(struct dev *d)
     if(d->acquired)return 1;
     nt_runtime_dinput_pump();
     if(!ready(d))return NOACCESS;
+    if(d->joy)for(unsigned i=0;i<MAX_DEVICES;i++){
+        struct dev *other=devices[i];
+        if(other&&other!=d&&other->joy&&other->acquired&&
+           SDL_JoystickInstanceID(other->joy)==SDL_JoystickInstanceID(d->joy)&&((other->coop|d->coop)&1u))return NOACCESS;
+    }
     memcpy(d->last,motion,sizeof(motion));d->first=d->count=0;d->overflow=false;
     if(d->joy){SDL_JoystickUpdate();for(unsigned i=0;i<d->n;i++)if(d->fields[i].present)d->sampled[i]=joystick_value(d,&d->fields[i]);}
     d->acquired=true;return 0;
 }
 static hr NT_MS_ABI unacquire(struct dev *d)
-{bool was=d->acquired;d->acquired=false;return was?0:1;}
+{bool was=d->acquired;ff_stop_device(d);d->acquired=false;return was?0:1;}
 static hr NT_MS_ABI poll(struct dev *d)
 {
     nt_runtime_dinput_pump();
     if(!d->acquired)return NOTACQUIRED;
-    if(!ready(d)){d->acquired=false;return INPUTLOST;}
+    if(!ready(d)){ff_stop_device(d);d->acquired=false;return INPUTLOST;}
     if(d->joy){SDL_JoystickUpdate();for(unsigned i=0;i<d->n;i++)if(d->fields[i].present){
         uint32_t value=joystick_value(d,&d->fields[i]);
         if(value!=d->sampled[i]){d->sampled[i]=value;push_event(d,i,value);}
@@ -437,22 +452,154 @@ static hr NT_MS_ABI device_info(struct dev *d,void *out)
 }
 static hr NT_MS_ABI dev_init(struct dev *d,uintptr_t h,uint32_t v,const void *g)
 {(void)h;return v==0x800&&same(g,&d->id)?0:BAD;}
+/* Constant-force subset. SDL owns haptic device operations; never map
+ * arbitrary HID reports or claim exclusive access outside this runtime. */
+static const struct guid constant_guid={0x13541c20,0x8e33,0x11d0,{0x9a,0xd0,0,0xa0,0xc9,0xa0,0x6e,0x35}};
+static const struct guid effect_iid={0xe7e1f7c0,0x88d2,0x11d0,{0x9a,0xd0,0,0xa0,0xc9,0xa0,0x6e,0x35}};
+struct guest_effect {uint32_t size,flags,duration,sample,gain,trigger,repeat,axes;
+    const uint32_t *axis_ids;const int32_t *direction;const void *envelope;
+    uint32_t bytes;const void *params;uint32_t delay;};
+_Static_assert(sizeof(struct guest_effect)==80,"DIEFFECT Win64");
+struct ff_effect {const nt_guest_proc *vt;unsigned refs;struct dev *dev;struct ff_effect *next;SDL_HapticEffect native;int slot;};
+static const nt_guest_proc ff_vt[13];
+static void ff_stop_device(struct dev *d)
+{if(d->haptic)(void)SDL_HapticStopAll(d->haptic);}
+static void ff_close_device(struct dev *d)
+{
+    if(!d->haptic)return;
+    ff_stop_device(d);
+    for(struct ff_effect *e=d->effects;e;e=e->next){
+        if(e->slot>=0)SDL_HapticDestroyEffect(d->haptic,e->slot);
+        e->slot=-1;e->dev=NULL;
+    }
+    SDL_HapticClose(d->haptic);d->haptic=NULL;d->effects=NULL;
+}
+static bool constant_parameters(const struct guest_effect *p,SDL_HapticEffect *out)
+{
+    if(!p||p->size!=sizeof(*p)||p->flags!=0x11u||!p->duration||p->gain>10000||
+       p->sample||p->trigger!=UINT32_MAX||p->repeat||p->axes<1||p->axes>2||
+       !p->axis_ids||!p->direction||p->envelope||p->bytes!=4||!p->params||p->delay>65535000u)return false;
+    int32_t magnitude;memcpy(&magnitude,p->params,4);
+    if(magnitude< -10000||magnitude>10000)return false;
+    memset(out,0,sizeof(*out));out->type=SDL_HAPTIC_CONSTANT;
+    out->constant.direction.type=SDL_HAPTIC_CARTESIAN;
+    for(unsigned i=0;i<p->axes;i++){
+        /* DIPH_BYID: absolute axis instances 0 and 1 only. */
+        if(p->axis_ids[i]!=(2u|(i<<8))||p->direction[i]< -10000||p->direction[i]>10000)return false;
+        out->constant.direction.dir[i]=p->direction[i];
+    }
+    if(!out->constant.direction.dir[0]&&!out->constant.direction.dir[1])return false;
+    out->constant.length=p->duration==UINT32_MAX?SDL_HAPTIC_INFINITY:(uint32_t)(((uint64_t)p->duration+999)/1000);
+    out->constant.delay=(uint16_t)((p->delay+999)/1000);
+    out->constant.level=(int16_t)((int64_t)magnitude*p->gain*32767/100000000);
+    return true;
+}
+static uint32_t NT_MS_ABI ff_addref(struct ff_effect *e){return ++e->refs;}
+static uint32_t NT_MS_ABI ff_release(struct ff_effect *e)
+{
+    unsigned n=--e->refs;if(n)return n;
+    if(e->dev){
+        struct ff_effect **p=&e->dev->effects;while(*p&&*p!=e)p=&(*p)->next;if(*p)*p=e->next;
+        if(e->slot>=0)SDL_HapticDestroyEffect(e->dev->haptic,e->slot);
+    }
+    free(e);return 0;
+}
+static hr NT_MS_ABI ff_query(struct ff_effect *e,const void *iid,void **out)
+{
+    if(!out)return BAD;
+    *out=NULL;if(!same(iid,&unknown)&&!same(iid,&effect_iid))return NOIF;
+    ff_addref(e);*out=e;return 0;
+}
+static hr NT_MS_ABI ff_init(struct ff_effect *e,uintptr_t instance,uint32_t version,const void *id)
+{(void)e;(void)instance;return version==0x800&&same(id,&constant_guid)?0:BAD;}
+static hr NT_MS_ABI ff_guid(struct ff_effect *e,void *out)
+{(void)e;if(!out)return BAD;memcpy(out,&constant_guid,16);return 0;}
+static hr NT_MS_ABI ff_get(struct ff_effect *e,void *out,uint32_t flags)
+{(void)e;(void)out;(void)flags;return UNSUP;}
+static bool ff_ready(struct ff_effect *e)
+{return e->dev&&e->dev->haptic&&e->dev->acquired&&(e->dev->coop&1u)&&ready(e->dev);}
+static hr NT_MS_ABI ff_download(struct ff_effect *e)
+{
+    if(!ff_ready(e))return H(0x80040205);
+    if(e->slot>=0)return 0;
+    e->slot=SDL_HapticNewEffect(e->dev->haptic,&e->native);
+    return e->slot>=0?0:H(0x80040201);
+}
+static hr NT_MS_ABI ff_unload(struct ff_effect *e)
+{
+    if(!e->dev)return INPUTLOST;
+    if(e->slot>=0){SDL_HapticDestroyEffect(e->dev->haptic,e->slot);e->slot=-1;}
+    return 0;
+}
+static hr NT_MS_ABI ff_start(struct ff_effect *e,uint32_t count,uint32_t flags)
+{
+    if(!count||(flags&~0x80000001u))return BAD;
+    if(!ff_ready(e))return H(0x80040205);
+    if(e->slot<0){if(flags&0x80000000u)return H(0x80040203);hr r=ff_download(e);if(r)return r;}
+    if(flags&1u)ff_stop_device(e->dev);
+    return SDL_HapticRunEffect(e->dev->haptic,e->slot,count)==0?0:H(0x80004005);
+}
+static hr NT_MS_ABI ff_stop(struct ff_effect *e)
+{
+    if(!e->dev)return INPUTLOST;
+    return e->slot<0||SDL_HapticStopEffect(e->dev->haptic,e->slot)==0?0:H(0x80004005);
+}
+static hr NT_MS_ABI ff_status(struct ff_effect *e,uint32_t *out)
+{
+    if(!out)return BAD;
+    if(!e->dev)return INPUTLOST;
+    if(e->slot<0){*out=0;return 0;}
+    int s=SDL_HapticGetEffectStatus(e->dev->haptic,e->slot);
+    if(s<0)return UNSUP;
+    *out=s?1u:0u;return 0;
+}
+static hr NT_MS_ABI ff_set(struct ff_effect *e,const struct guest_effect *p,uint32_t flags)
+{
+    if((flags&0x3ffu)!=0x3ffu||(flags&~0xa00003ffu))return UNSUP;
+    SDL_HapticEffect v;if(!constant_parameters(p,&v))return BAD;
+    if(!e->dev)return INPUTLOST;
+    if(e->slot>=0&&SDL_HapticUpdateEffect(e->dev->haptic,e->slot,&v)!=0)return H(0x80004005);
+    e->native=v;
+    if(flags&0x20000000u)return ff_start(e,1,flags&0x80000000u);
+    return 0;
+}
+static hr NT_MS_ABI ff_escape(struct ff_effect *e,void *p){(void)e;(void)p;return UNSUP;}
+static const nt_guest_proc ff_vt[13]={METHOD(ff_query),METHOD(ff_addref),METHOD(ff_release),METHOD(ff_init),METHOD(ff_guid),METHOD(ff_get),METHOD(ff_set),METHOD(ff_start),METHOD(ff_stop),METHOD(ff_status),METHOD(ff_download),METHOD(ff_unload),METHOD(ff_escape)};
 static hr NT_MS_ABI effect_create(struct dev *d,const void *g,const void *p,void **out,void *outer)
-{(void)d;(void)g;(void)p;(void)outer;if(out)*out=NULL;return UNSUP;}
+{
+    if(!out)return BAD;
+    *out=NULL;if(outer||!same(g,&constant_guid)||!d->haptic)return UNSUP;
+    SDL_HapticEffect v;if(!constant_parameters(p,&v))return BAD;
+    unsigned count=0;for(struct ff_effect *e=d->effects;e;e=e->next)++count;
+    if(count>=16)return NOMEM;
+    if(SDL_HapticEffectSupported(d->haptic,&v)!=1)return UNSUP;
+    struct ff_effect *e=calloc(1,sizeof(*e));if(!e)return NOMEM;
+    *e=(struct ff_effect){ff_vt,1,d,d->effects,v,-1};d->effects=e;*out=e;return 0;
+}
+static hr NT_MS_ABI ff_command(struct dev *d,uint32_t command)
+{
+    if(!d->haptic)return UNSUP;
+    if(!d->acquired||!(d->coop&1u))return H(0x80040205);
+    if(command==2){return SDL_HapticStopAll(d->haptic)==0?0:H(0x80004005);}
+    if(command==1){ff_stop_device(d);for(struct ff_effect *e=d->effects;e;e=e->next)(void)ff_unload(e);return 0;}
+    if(command==4)return SDL_HapticPause(d->haptic)==0?0:UNSUP;
+    if(command==8)return SDL_HapticUnpause(d->haptic)==0?0:UNSUP;
+    return UNSUP;
+}
 static hr NT_MS_ABI effect_enum(struct dev *d,void *cb,void *ctx,uint32_t f){(void)d;(void)cb;(void)ctx;(void)f;return UNSUP;}
 static hr NT_MS_ABI effect_info(struct dev *d,void *p,const void *g){(void)d;(void)p;(void)g;return UNSUP;}
 static hr NT_MS_ABI no_ptr(struct dev *d,void *p){(void)d;(void)p;return UNSUP;}
-static hr NT_MS_ABI no_u32(struct dev *d,uint32_t f){(void)d;(void)f;return UNSUP;}
 static hr NT_MS_ABI no_send(struct dev *d,uint32_t n,const void *p,uint32_t *c,uint32_t f){(void)d;(void)n;(void)p;(void)c;(void)f;return UNSUP;}
 static hr NT_MS_ABI no_file(struct dev *d,const void *n,void *a,void *b,uint32_t f){(void)d;(void)n;(void)a;(void)b;(void)f;return UNSUP;}
 static hr NT_MS_ABI no_write(struct dev *d,const void *n,uint32_t c,void *p,uint32_t f){(void)d;(void)n;(void)c;(void)p;(void)f;return UNSUP;}
 static hr NT_MS_ABI no_action(struct dev *d,void *a,const void *n,uint32_t f){(void)d;(void)a;(void)n;(void)f;return UNSUP;}
 #define UNKNOWN METHOD(query),METHOD(addref),METHOD(release)
 static const nt_guest_proc root_vt[11]={UNKNOWN,METHOD(create_device),METHOD(enumerate),METHOD(status),METHOD(panel),METHOD(root_init),METHOD(find_device),METHOD(semantics),METHOD(configure)};
-static const nt_guest_proc dev_vt[32]={UNKNOWN,METHOD(caps),METHOD(enum_objects),METHOD(property_get),METHOD(property_set),METHOD(acquire),METHOD(unacquire),METHOD(state),METHOD(data),METHOD(data_format),METHOD(notification),METHOD(cooperative),METHOD(info),METHOD(device_info),METHOD(panel),METHOD(dev_init),METHOD(effect_create),METHOD(effect_enum),METHOD(effect_info),METHOD(no_ptr),METHOD(no_u32),METHOD(effect_enum),METHOD(no_ptr),METHOD(poll),METHOD(no_send),METHOD(no_file),METHOD(no_write),METHOD(no_action),METHOD(no_action),METHOD(no_ptr)};
+static const nt_guest_proc dev_vt[32]={UNKNOWN,METHOD(caps),METHOD(enum_objects),METHOD(property_get),METHOD(property_set),METHOD(acquire),METHOD(unacquire),METHOD(state),METHOD(data),METHOD(data_format),METHOD(notification),METHOD(cooperative),METHOD(info),METHOD(device_info),METHOD(panel),METHOD(dev_init),METHOD(effect_create),METHOD(effect_enum),METHOD(effect_info),METHOD(no_ptr),METHOD(ff_command),METHOD(effect_enum),METHOD(no_ptr),METHOD(poll),METHOD(no_send),METHOD(no_file),METHOD(no_write),METHOD(no_action),METHOD(no_action),METHOD(no_ptr)};
 void nt_runtime_close_dinput(void)
 {
     for(unsigned i=0;i<MAX_DEVICES;i++)if(devices[i])drop_device(devices[i]);
+    if(haptic_started){SDL_QuitSubSystem(SDL_INIT_HAPTIC);haptic_started=false;}
     if(joystick_started){SDL_QuitSubSystem(SDL_INIT_JOYSTICK);joystick_started=false;}
     nt_runtime_dinput_clear();memset(motion,0,sizeof(motion));
 }

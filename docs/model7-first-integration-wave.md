@@ -192,3 +192,12 @@ existing pump, with a bounded 2-second wait. Independent queues see no
 focus. Native pthread test verifies attach, clear focus and detach.
 No cross-process attach, secondary SDL window owners, complete message
 queue merging, keyboard state reset or arbitrary thread-to-thread send.
+
+DirectInput Force Feedback constant force: SDL_Haptic capability check,
+CreateEffect, retained effect object, validated Cartesian constant force,
+Download/Unload/Start/Stop/status and device reset/pause/stop commands.
+Foreground exclusive joystick admission is local to this runtime (not
+an OS-wide device lock), and all effects stop on loss of acquisition.
+No effect is advertised for a non-haptic device. This is a bounded
+constant-force path, not all DirectInput effect types; physical haptic
+hardware validation and additional automated tests remain necessary.

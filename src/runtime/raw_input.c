@@ -99,8 +99,8 @@ bool nt_runtime_raw_key(uintptr_t window, uint16_t scan, uint16_t key, bool pres
     if (packet == NULL)
         return false;
     unsigned mapped=nt_runtime_input_scan(scan);
-    uint16_t flags=(uint16_t)(!pressed | ((mapped&0x80)?2u:0u));
-    if(mapped==0xc5)flags=(uint16_t)(!pressed|4u);
+    uint16_t flags=(uint16_t)((pressed?0u:1u) | ((mapped&0x80)?2u:0u));
+    if(mapped==0xc5)flags=(uint16_t)((pressed?0u:1u)|4u);
     packet->data.key = (struct raw_keyboard){.scan = (uint16_t)(mapped&0x7f), .flags = flags, .key = key,
         .message = pressed ? NT_WM_KEYDOWN : NT_WM_KEYUP};
     return registration[KEYBOARD].no_legacy;
