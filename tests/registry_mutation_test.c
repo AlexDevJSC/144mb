@@ -97,6 +97,31 @@ int main(void)
     assert(nt_RegSetValueExA(ansi,"Expand",0,2,expand,sizeof(expand))==0);
     size=sizeof(wtext);
     assert(nt_RegQueryValueExW(key,u"Expand",NULL,&type,(unsigned char*)wtext,&size)==0 && type==2 && size==14 && !memcmp(wtext,u"%TEMP%",14));
+    const unsigned char multia[]={'a',0,'b',0,0};
+    const uint16_t multiw[]={'a',0,'b',0,0};
+    assert(nt_RegSetValueExA(ansi,"Multi",0,7,multia,sizeof(multia))==0);
+    size=sizeof(wtext);
+    assert(nt_RegQueryValueExW(key,u"Multi",NULL,&type,(unsigned char*)wtext,&size)==0 &&
+           type==7 && size==sizeof(multiw) && !memcmp(wtext,multiw,size));
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"Multi",NULL,&type,ansi_data,&size)==0 &&
+           type==7 && size==sizeof(multia) && !memcmp(ansi_data,multia,size));
+    assert(nt_RegSetValueExA(ansi,"BadMulti",0,7,multia,sizeof(multia)-1)==87);
+    const unsigned char big[]={0xde,0xad,0xbe,0xef};
+    assert(nt_RegSetValueExW(key,u"Big",0,5,big,sizeof(big))==0);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"Big",NULL,&type,ansi_data,&size)==0 &&
+           type==5 && size==4 && !memcmp(ansi_data,big,4));
+    assert(nt_RegSetValueExW(key,u"None",0,0,NULL,0)==0);
+    size=10; type=99;
+    assert(nt_RegQueryValueExW(key,u"None",NULL,&type,NULL,&size)==0 && type==0 && size==0);
+    assert(nt_RegSetValueExW(key,u"None",0,0,big,4)==0);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"None",NULL,&type,ansi_data,&size)==0 &&
+           type==0 && size==4 && !memcmp(ansi_data,big,4));
+    assert(nt_RegDeleteValueA(ansi,"None")==0);
+    assert(nt_RegQueryValueExA(ansi,"None",NULL,NULL,NULL,NULL)==2);
+    assert(nt_RegFlushKey(ansi)==0);
     assert(nt_RegCloseKey(ansi)==0);
     assert(nt_RegDeleteValueW(key,u"Number")==0);
     assert(nt_RegQueryValueExW(key,u"Number",NULL,NULL,NULL,NULL)==2);
