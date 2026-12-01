@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>
@@ -27,9 +30,16 @@ static int run_udp(void)
     if(WSAPoll(&p,1,0)!=0)return 10;
     OVERLAPPED ov={0};
     if(WSASend(a,sendbuf,2,&done,0,&ov,NULL)!=SOCKET_ERROR||WSAGetLastError()!=WSAEOPNOTSUPP)return 11;
-    if(closesocket(b))return 12;
-    if(WSAPoll(&p,1,0)!=1||p.revents!=POLLNVAL)return 13;
-    return closesocket(a)?14:0;
+    u_long nonblocking=1;
+    if(ioctlsocket(b,FIONBIO,&nonblocking)||WSARecv(b,recvbuf,1,&done,&flags,NULL,NULL)!=SOCKET_ERROR||
+       WSAGetLastError()!=WSAEWOULDBLOCK)return 12;
+    if(closesocket(b))return 13;
+    if(WSAPoll(&p,1,0)!=SOCKET_ERROR||WSAGetLastError()!=WSAENOTSOCK||p.revents!=POLLNVAL)return 14;
+    WSAPOLLFD mixed[2]={{b,POLLRDNORM,0},{a,POLLWRNORM,0}};
+    if(WSAPoll(mixed,2,0)!=1||mixed[0].revents!=POLLNVAL||!(mixed[1].revents&POLLWRNORM))return 15;
+    mixed[1].events=POLLWRBAND;
+    if(WSAPoll(mixed,2,0)!=SOCKET_ERROR||WSAGetLastError()!=WSAEINVAL)return 16;
+    return closesocket(a)?17:0;
 }
 static int run_tcp(void)
 {

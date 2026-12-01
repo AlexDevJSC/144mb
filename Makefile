@@ -1817,3 +1817,9 @@ $(BUILD_DIR)/winsock2-fixture.exe: tests/pe/winsock2_fixture.c $(BUILD_DIR)/fixt
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lws2_32 -lkernel32
 check-pe-winsock2: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/winsock2-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/winsock2-fixture.exe
+
+.PHONY: check-pe-registry-values
+$(BUILD_DIR)/registry-values-fixture.exe: tests/pe/registry_values_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ladvapi32 -lkernel32
+check-pe-registry-values: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe

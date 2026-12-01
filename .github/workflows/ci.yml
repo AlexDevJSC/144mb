@@ -117,8 +117,8 @@ jobs:
           if-no-files-found: warn
       - name: NT144 QA scroll/menu and Raw Input regression offscreen
         run: SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 make -j2 check-desktop
-      - name: M7.3 Winsock2 real TCP and UDP vectored I/O
-        run: make check-pe-winsock2
+      - name: M7.3 Winsock2 and registry value PE acceptance
+        run: make -j2 check-pe-winsock2 check-pe-registry-values
       - name: M7.2 repeat audio, input and cross-thread desktop acceptance
         run: |
           set -e

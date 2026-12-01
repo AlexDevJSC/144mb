@@ -788,16 +788,14 @@ int NT_MS_ABI nt_WSARecvFrom(uintptr_t s,const struct nt_wsa_buf *b,uint32_t n,u
 {return vector_transfer(s,b,n,done,flags,0,NULL,0,from,len,false,ov,cb);}
 int NT_MS_ABI nt_WSAPoll(struct nt_wsa_pollfd *items,uint32_t count,int timeout)
 {
+    if(!count||count>NT_WSA_MAX_POLL)return fail(WSAEINVAL);
     if(!items)return fail(WSAEFAULT);
-    if(!count||count>NT_WSA_MAX_POLL||timeout< -1)return fail(WSAEINVAL);
     pthread_mutex_lock(&socket_lock);
     bool ready=startup_count!=0;
     pthread_mutex_unlock(&socket_lock);
     if(!ready)return fail(WSANOTINITIALISED);
     struct pollfd fds[NT_WSA_MAX_POLL];
-    for(uint32_t i=0;i<count;i++)
-        if(items[i].events&~0x310u)return fail(WSAEINVAL);
-    bool invalid=false;
+    unsigned valid=0;bool bad_flags=false;
     for(uint32_t i=0;i<count;i++){
         short events=items[i].events;
         int fd=borrow_socket(items[i].socket);
@@ -808,10 +806,19 @@ int NT_MS_ABI nt_WSAPoll(struct nt_wsa_pollfd *items,uint32_t count,int timeout)
                 for(uint32_t j=0;j<i;j++)if(fds[j].fd>=0)close(fds[j].fd);
                 return -1;
             }
-            invalid=true;
-        }
+        }else ++valid;
+        if(items[i].socket!=UINTPTR_MAX && (events&~0x310u))bad_flags=true;
     }
-    int result=poll(fds,count,invalid?0:timeout),err=errno;
+    /* Wine's Windows differential tests: invalid entries carry POLLNVAL
+     * but are not counted as ready; all-invalid fails WSAENOTSOCK. */
+    if(!valid||bad_flags){
+        for(uint32_t i=0;i<count;i++){
+            if(fds[i].fd>=0)close(fds[i].fd);
+            items[i].revents=fds[i].fd<0?4:0;
+        }
+        return fail(valid?WSAEINVAL:WSAENOTSOCK);
+    }
+    int result=poll(fds,count,timeout<0?-1:timeout),err=errno;
     int total=0;
     for(uint32_t i=0;i<count;i++){
         short flags=0,native=fds[i].revents;
@@ -824,8 +831,14 @@ int NT_MS_ABI nt_WSAPoll(struct nt_wsa_pollfd *items,uint32_t count,int timeout)
             if(native&POLLERR)flags|=1;
             if(native&POLLHUP)flags|=2;
             if(native&POLLNVAL)flags|=4;
+            pthread_mutex_lock(&socket_lock);
+            bool live=find_socket(items[i].socket)!=NULL;
+            pthread_mutex_unlock(&socket_lock);
+            if(!live)flags=4;
+            if(flags)++total;
         }
-        if(result>=0){items[i].revents=flags;total+=flags!=0;}
+        if(result>=0)items[i].revents=flags;
     }
-    return result<0?fail(socket_error(err)):total;
+    if(result<0)return fail(socket_error(err));
+    last_socket_error=0;return total;
 }

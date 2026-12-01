@@ -24,3 +24,9 @@ Wine 11.0 dlls/kernelbase/registry.c and include/winreg.h reference.
 Native test verifies A/W, expansion, noexpand, sizing, zeroing, masks,
 binary size restrictions, delete and access denials.
 No claim of transactions, key deletion, notifications or remote FS4.
+
+Additional acceptance: real PE imports for registry value helpers, and
+Winsock nonblocking WSAEWOULDBLOCK plus mixed/all-invalid WSAPoll.
+Windows expectations checked against Wine 11.0 dlls/ws2_32/tests/sock.c
+(test_WSAPoll). Invalid descriptors are marked but not counted as ready;
+all invalid returns WSAENOTSOCK. No full differential claim.
