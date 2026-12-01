@@ -646,6 +646,10 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     const char *storage_socket = getenv("NT_FS4_PE_SERVICE_SOCKET");
     const char *storage_uid = getenv("NT_FS4_PE_SERVICE_UID");
     const bool service_pe = storage_socket && *storage_socket;
+    if (present_mode && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
+        fputs("Presentation override requires ordinary unsupervised PE launch\n", stderr);
+        return 2;
+    }
     if (provider_lock && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
         fputs("Provider lock requires ordinary unsupervised PE launch\n", stderr);
         return 2;
