@@ -9,6 +9,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <sys/file.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/openat2.h>
@@ -432,7 +433,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "Usage: %s --root DIR --watch | --scan | --recover | --recover-with-drive D_ROOT | --refresh DOS_PATH | --mark DOS_PATH | --reconcile OLD NEW | --move OLD NEW | --replace OLD NEW | --sequence-move A B C D | --deferred-delete PATH | --two-deferred-deletes A B | --create PATH | --truncate PATH | --mkdir PATH | --rmdir PATH | --delete PATH | --symlink DOS_LINK RELATIVE_TARGET\n", argv[0]);
         return 2;
     }
-    if (!nt_runtime_set_file_root(argv[2])) {
+    /* Also cover standalone maintenance and recovery, not just FUSE. */
+    const int snapshot_lease=open(argv[2],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (snapshot_lease<0 || flock(snapshot_lease,LOCK_SH|LOCK_NB)!=0 ||
+        !nt_runtime_set_file_root(argv[2])) {
         perror("root");
         return 2;
     }
