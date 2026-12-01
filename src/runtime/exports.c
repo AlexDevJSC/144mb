@@ -1191,6 +1191,14 @@ static const struct {
     MODULE("libfluidsynth-3.dll", fluid_exports),
     MODULE("kernelbase.dll", kernel32_exports),
     MODULE("win32u.dll", win32u_exports),
+#ifdef NT_HAVE_VKD3D
+    MODULE("vulkan-1.dll", vulkan_guest_exports),
+    MODULE("d3d12.dll", d3d12_exports),
+    MODULE("dxgi.dll", dxgi_exports),
+    MODULE("d3dcompiler_47.dll", d3dcompiler_exports),
+    MODULE("dxcompiler.dll", dxcompiler_exports),
+    MODULE("sl.interposer.dll", streamline_exports),
+#endif
 #ifdef NT_HAVE_FAUDIO
     MODULE("x3daudio1_0.dll", x3daudio_exports),
     MODULE("x3daudio1_1.dll", x3daudio_exports),
@@ -1200,14 +1208,6 @@ static const struct {
     MODULE("x3daudio1_5.dll", x3daudio_exports),
     MODULE("x3daudio1_6.dll", x3daudio_exports),
     MODULE("x3daudio1_7.dll", x3daudio_exports),
-#endif
-#ifdef NT_HAVE_VKD3D
-    MODULE("vulkan-1.dll", vulkan_guest_exports),
-    MODULE("d3d12.dll", d3d12_exports),
-    MODULE("dxgi.dll", dxgi_exports),
-    MODULE("d3dcompiler_47.dll", d3dcompiler_exports),
-    MODULE("dxcompiler.dll", dxcompiler_exports),
-    MODULE("sl.interposer.dll", streamline_exports),
 #endif
 #undef MODULE
 };

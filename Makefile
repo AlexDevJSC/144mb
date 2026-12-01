@@ -1733,7 +1733,7 @@ check: check-x3daudio
 
 $(BUILD_DIR)/fixture-x3daudio.a: tests/pe/x3daudio.def | $(BUILD_DIR)
 	$(MINGW_DLLTOOL) -d "$<" -l "$@"
-$(BUILD_DIR)/x3daudio-fixture.exe: tests/pe/x3daudio_fixture.c $(BUILD_DIR)/fixture-x3daudio.a | $(BUILD_DIR)
+$(BUILD_DIR)/x3daudio-fixture.exe: tests/pe/x3daudio_fixture.c $(BUILD_DIR)/fixture-x3daudio.a $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32
 check-pe-x3daudio: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/x3daudio-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s \
