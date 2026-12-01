@@ -40,8 +40,35 @@ HRESULT nt_vulkan_adapters_open(struct nt_vulkan_adapters *adapters)
         }
         result = vkEnumeratePhysicalDevices(vk, &adapters->count, adapters->devices);
     }
-    if (result == VK_SUCCESS)
+    if (result == VK_SUCCESS) {
+        if(adapters->count) {
+            adapters->luids=calloc(adapters->count,sizeof(*adapters->luids));
+            if(!adapters->luids) {nt_vulkan_adapters_close(adapters);return E_OUTOFMEMORY;}
+        }
+        for(uint32_t i=0;i<adapters->count;++i) {
+            VkPhysicalDeviceIDProperties id={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+            VkPhysicalDeviceProperties2 props={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&id};
+            vkGetPhysicalDeviceProperties2(adapters->devices[i],&props);
+            /* A Linux LUID is normally unavailable. A deterministic 64-bit
+             * identity derived from deviceUUID is stable across independent
+             * instances and enumeration order; reject collisions. */
+            uint64_t value=UINT64_C(14695981039346656037);
+            bool nonzero=false;
+            for(size_t n=0;n<VK_UUID_SIZE;++n) {
+                nonzero|=id.deviceUUID[n]!=0;
+                value=(value^id.deviceUUID[n])*UINT64_C(1099511628211);
+            }
+            if(!nonzero || !value) {nt_vulkan_adapters_close(adapters);return NT_DXGI_ERROR_UNSUPPORTED;}
+            LUID luid={.LowPart=(uint32_t)value,.HighPart=(int32_t)(value>>32)};
+            for(uint32_t j=0;j<i;++j)
+                if(adapters->luids[j].LowPart==luid.LowPart &&
+                   adapters->luids[j].HighPart==luid.HighPart) {
+                    nt_vulkan_adapters_close(adapters);return NT_DXGI_ERROR_UNSUPPORTED;
+                }
+            adapters->luids[i]=luid;
+        }
         return S_OK;
+    }
 
     nt_vulkan_adapters_close(adapters);
     if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
@@ -52,14 +79,16 @@ HRESULT nt_vulkan_adapters_open(struct nt_vulkan_adapters *adapters)
 void nt_vulkan_adapters_close(struct nt_vulkan_adapters *adapters)
 {
     free(adapters->devices);
+    free(adapters->luids);
     if (adapters->instance)
         vkd3d_instance_decref(adapters->instance);
+    *adapters=(struct nt_vulkan_adapters){0};
 }
 
-LUID nt_vulkan_adapter_luid(uint32_t index)
+LUID nt_vulkan_adapter_luid(const struct nt_vulkan_adapters *adapters,uint32_t index)
 {
-    /* Identity of an adapter within the Vulkan enumeration exposed to the guest. */
-    return (LUID){.LowPart = index + 1, .HighPart = 0x4e540000};
+    return adapters && index<adapters->count && adapters->luids ?
+           adapters->luids[index] : (LUID){0};
 }
 
 static uint32_t default_adapter(const struct nt_vulkan_adapters *adapters)
@@ -113,7 +142,7 @@ int32_t NT_MS_ABI nt_D3D12CreateDevice(void *adapter, uint32_t minimum_level,
         }
         info.instance = available.instance;
         info.vk_physical_device = available.devices[index];
-        info.adapter_luid = nt_vulkan_adapter_luid(index);
+        info.adapter_luid = nt_vulkan_adapter_luid(&available,index);
     }
 
     void *probe = NULL;
