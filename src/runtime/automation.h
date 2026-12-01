@@ -2,6 +2,7 @@
 #ifndef NTNATIVE_AUTOMATION_H
 #define NTNATIVE_AUTOMATION_H
 #include "compat.h"
+#include <stddef.h>
 struct nt_variant {
     uint16_t type, reserved[3];
     union { uint64_t scalar; void *pointer; uint16_t *bstr; unsigned char bytes[16]; } value;
