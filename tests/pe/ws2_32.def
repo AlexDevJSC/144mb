@@ -18,3 +18,11 @@ EXPORTS
   WSAGetLastError @111 NONAME
   WSAStartup @115 NONAME
   WSACleanup @116 NONAME
+    getpeername
+    getsockopt
+    ntohl
+    ntohs
+    recvfrom
+    sendto
+    shutdown
+    WSASetLastError
