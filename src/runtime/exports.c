@@ -766,6 +766,7 @@ static const struct runtime_export gdi32_exports[] = {
     WIN_EXPORT(SelectObject),
     WIN_EXPORT(SetBkMode),
     WIN_EXPORT(SetMapMode),
+    WIN_EXPORT(GetPixel),
     WIN_EXPORT(SetPixel),
     WIN_EXPORT(SetTextColor),
     WIN_EXPORT(StartDocA),
