@@ -283,3 +283,109 @@ Pruebas:
 La CI es virtual; ejecutar última revisión en Fedora KDE/RADV y registrar
 vendor, resolución, backend, latencia, caché y fotogramas antes de
 clasificar rendimiento o compatibilidad de juego.
+
+
+## Modelo 6.2 — M6-03/04/05/06
+
+PR #231, rama feature/m6-2-wsi-upstream-sync, sobre main 9a244c3
+(PR #229 fusionado). Mantiene las autoridades, aislamiento y licencias.
+No se afirma conformidad DXGI/Vulkan general ni certificación física.
+
+### M6-03: DXGI y ventanas
+ResizeTarget windowed usa SetWindowPos sin cambiar modo de pantalla.
+La recreación WSI usa oldSwapchain tras retirar la cola, conserva HWND,
+SDL lease, superficie, recursos D3D12 lógicos e índice actual. OUT_OF_DATE
+requiere retry; SUBOPTIMAL marca refresh. SURFACE_LOST se distingue y
+no se disfraza de éxito. Si Vulkan retira oldSwapchain y falla la creación,
+la cadena se invalida. SetSourceSize acotado al tamaño del buffer,
+recorte desde (0,0), invalida caché, ResizeBuffers restaura extensión.
+No hay fullscreen exclusivo, HDR, tearing ni waitable-object latency.
+Fixture PE: 27 Present, identidad COM antes/después de ResizeTarget,
+SetSourceSize válido y rechazo fuera de rango, resize y caché.
+
+### M6-04: latencia, rendimiento y medición
+Se envía primero Signal D3D12; se solapa la espera WSI/acquire con el
+trabajo D3D12 pendiente. Antes de leer el buffer se comprueba/completa
+el fence de interoperabilidad. Si cualquier sincronización falla se
+cuarentenan recursos; no se elimina la garantía de orden de libvkd3d.
+Se registra espera residual D3D12, bytes de región fuente, copia/blit,
+cache hits, refreshes. NT_GRAPHICS_MEASURE=1 genera hasta 256 muestras
+por cadena. El fixture 720p usa el mismo EXE para ambos modos, 122
+Present correctos, descarta 12 muestras de calentamiento y calcula
+p50/p95/p99/media. Compara duración CPU de Present, no FPS ni latencia
+de escaneo; FIFO y readback tienen pacing distinto.
+
+    python3 scripts/model6-present-benchmark.py --gpu amd --repeat 3 --report /ruta/nueva/benchmark
+
+CI de software con Xvfb/Lavapipe y artefacto JSON/logs; no sustituye
+medición en AMD/RADV/KDE. No prometer ganancia porcentual.
+
+### M6-05: Vulkan PE y upstream
+El opt-in de perfil `vulkan_experimental_swapchain = true` (o variable
+host NT_VULKAN_EXPERIMENTAL_SWAPCHAIN=1) habilita la negociación
+experimental VK_KHR_swapchain sobre superficie Win32 ya existente.
+Solo runtime actual no supervisado; no cambia permisos DRM/FS4.
+Usa VkSwapchainKHR e imágenes WSI reales, un swapchain activo por
+superficie, hasta 8 imágenes, FIFO, RGBA/BGRA8, transferencia destino,
+cola exclusiva, acquire con fence real, semáforo binario, clear,
+transición de layout y Present. Se retiran waits de semáforo con una
+submission vacía/fence antes de Present para no prestar semáforos al
+motor de presentación; no es una ruta de baja latencia final.
+oldSwapchain se retira de forma explícita, sin admitir adquisición
+posterior; el dueño conserva la cadena hasta destruirla. No se admiten
+todos los formatos/usos/extensiones ni acquire2, timeline, multi-swap.
+Se limita la API anunciada a 1.0; se rechazan features no implementadas.
+No es conformidad Vulkan 1.0 completa.
+
+Se añaden 9 operaciones reales de imagen/vista y consultas: imágenes
+2D RGBA/BGRA8 de un nivel/capa, memoria vinculada sin alias, vistas,
+clear, layout y copy image->buffer. Un buffer y una imagen por
+asignación, ownership de cola conservador. El fixture verifica los
+256 bytes de una textura GPU, readback solo para prueba.
+Se añaden 15 operaciones de shader/cómputo: SPIR-V 1.0, descriptor
+storage buffer (un binding/una set), pipeline layout, shader module,
+compute pipeline y dispatch. Fixture compila GLSL propio a SPIR-V con
+glslangValidator y verifica 64 palabras escritas por el shader.
+No gráficos rasterizados Vulkan, pipelines gráficos, descriptor
+indexing, render passes, dynamic rendering, sincronización2 ni Vulkan
+1.3. No se ha implementado validación SPIR-V completa; código invitado
+se prueba en fixture confiable, no se considera frontera de seguridad.
+
+Upstream: se añade mingw-w64-tools para WIDL, explícito preflight
+y logging de fallos de Meson. CI 46618440316 completó la compilación
+y auditoría de DXVK 2.4.1 + VKD3D-Proton 2.13; artefacto 15471917399
+contiene manifest, hashes y logs, no distribución de DLL. Estado
+STAGED_NOT_ADMITTED. Se conservan revisiones y licencias, no se ejecuta
+Wine/Proton externo. Falta cierre y prueba ABI de todos los imports,
+admisión de familia coherente y ejecución real.
+
+### M6-06: kernel
+La capa privada NTSYNC usa el UAPI del sistema (Linux v6.14, ntsync.h
+y Documentation/userspace-api/ntsync.rst). Se amplía creación de
+eventos manuales/auto, reset, semáforos con release/query y mutex
+recursivo con unlock/abandon. Espera múltiple distingue READY, TIMEOUT,
+ABANDONED (adquisición ocurrió) y ERROR. Prueba real WaitAll mixto,
+overflow, recursión y abandono. Aún no se mueve autoridad global de
+HANDLEs, APC, broker, hilos/procesos a NTSYNC. La ruta privada anterior
+de fences sigue usando NTSYNC si se elige; el resto conserva el backend
+existente. No afirmar prueba física cuando /dev/ntsync no existe.
+
+    make check-pe-graphics-direct check-pe-vulkan-wsi check-pe-vulkan-compute
+    make check-nt-kernel-event-required
+    python3 scripts/model6-qa.py --gpu amd --report /ruta/nueva/informe --render-node renderD128 --ntsync --benchmark
+
+Elegir nodo real y disponer de permiso; `--ntsync` requiere dispositivo
+físico, no activar si no está autorizado. El target requerido falla si
+falta. No se cambia SELinux ni se instalan módulos propios.
+
+### Evidencia intermedia
+Revisión 09eea32: workflow 46620050654, job linux 142547263896, etapas
+M6 D3D12 direct Vulkan WSI y M6 PE ABI/readback/compute en verde;
+host prueba 2 frames, PE DXGI 27 frames (2 + 25) con CPU pixel bytes=0,
+una recreación WSI; PE guest swapchain y compute ejecutados. Vulkan
+transfer texture fixture incluido en ese commit. El resto del workflow
+se canceló al subir nuevas revisiones. Las optimizaciones de solapamiento,
+recorte, oldSwapchain guest y benchmark CI se incorporaron después:
+requieren su propia validación. No acreditar HEAD nuevo con CI anterior.
+Contenedor local: GCC 14.2, kernel 6.18.64, sin SDK Vulkan/SDL/vkd3d,
+MinGW, DNS GitHub ni /dev/ntsync. Sin mediciones físicas.
