@@ -119,3 +119,13 @@ No exclusive mode, endpoint notifications, properties, session manager,
 IAudioClient2/3 or endpoint volume yet. No new sandbox permission.
 PE fixture exercises render consumption and capture packet on dummy SDL.
 References Wine 11.0 mmdeviceapi.idl/audioclient.idl public contracts.
+
+DirectInput8 A/W now exposes native SDL-backed keyboard, mouse and
+joystick devices, device/object enumeration, capabilities, data formats,
+nonexclusive acquisition, polling, relative mouse and joystick axes,
+buttons/POVs and device-wide range. Keyboard maps SDL scancodes to DIK
+explicitly. Desktop owns the sole event pump; no global input hook.
+Unsupported buffered data, exclusive acquisition, force feedback,
+action mapping and arbitrary HID reports remain explicit refusals.
+PE fixture validates ABI/device/data-format admission; physical input
+and additional state tests are required before promotion.

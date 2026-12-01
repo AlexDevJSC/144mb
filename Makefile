@@ -31,7 +31,7 @@ DOS83_FUSE_TARGET = $(BUILD_DIR)/nt-dos83-fuse
 else
 DOS83_FUSE_TARGET =
 endif
-RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint exceptions exception_callbacks \
+RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint directinput_guest exceptions exception_callbacks \
                 gdi_memory printer menus menu_view messages desktop desktop_resources controls \
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
@@ -1794,3 +1794,12 @@ $(BUILD_DIR)/wasapi-fixture.exe: tests/pe/wasapi_fixture.c $(BUILD_DIR)/fixture-
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lole32 -lkernel32
 check-pe-wasapi: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
 	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
+
+# M7.2 DirectInput8 shared SDL keyboard, mouse and joystick provider.
+$(BUILD_DIR)/runtime-directinput_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
+$(BUILD_DIR)/runtime-directinput_guest.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-exports.o: src/runtime/directinput_guest.h
+.PHONY: check-pe-dinput
+$(BUILD_DIR)/dinput-fixture.exe: tests/pe/dinput_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ldinput8 -lkernel32
+check-pe-dinput: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe

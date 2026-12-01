@@ -27,6 +27,7 @@
 #include "raw_input.h"
 #include "xinput_guest.h"
 #include "waveout_guest.h"
+#include "directinput_guest.h"
 #include "task_dialog.h"
 #include "windesktop.h"
 #ifdef NT_HAVE_WIC
@@ -966,6 +967,9 @@ static const struct runtime_export xinput_modern_exports[] = {
     {"XInputGetKeystroke",(nt_guest_proc)nt_XInputGetKeystroke,8},
     {"",(nt_guest_proc)nt_XInputGetStateEx,100},
 };
+static const struct runtime_export dinput8_exports[] = {
+    WIN_EXPORT(DirectInput8Create),
+};
 static const struct runtime_export winmm_exports[] = {
     WIN_EXPORT(waveOutGetNumDevs), WIN_EXPORT(waveOutOpen),
     WIN_EXPORT(waveOutPrepareHeader), WIN_EXPORT(waveOutUnprepareHeader), WIN_EXPORT(waveOutWrite),
@@ -1262,6 +1266,7 @@ static const struct {
     MODULE("xaudio2_8.dll", xaudio28_exports),
     MODULE("xaudio2_9.dll", xaudio29_exports),
 #endif
+    MODULE("dinput8.dll", dinput8_exports),
 #undef MODULE
 };
 

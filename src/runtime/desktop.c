@@ -7,6 +7,7 @@
 #include "xinput_guest.h"
 #include "waveout_guest.h"
 #include "audio_endpoint.h"
+#include "directinput_guest.h"
 #ifdef NT_HAVE_FAUDIO
 #include "xaudio_guest.h"
 #endif
@@ -395,6 +396,7 @@ void nt_runtime_close_desktop(void)
     #endif
     nt_runtime_close_audio_endpoints();
     nt_runtime_close_waveout();
+    nt_runtime_close_dinput();
     nt_runtime_close_xinput();
     nt_runtime_close_clipboard();
     nt_runtime_close_raw_input();
@@ -1642,6 +1644,7 @@ static void translate_event(const SDL_Event *event)
                 SDL_StopTextInput();
             memset(keyboard, 0, sizeof(keyboard));
             memset(async_keys, 0, sizeof(async_keys));
+            nt_runtime_dinput_clear();
         } else if (event->window.event == SDL_WINDOWEVENT_LEAVE) {
             if ((window->mouse_track & 2) != 0)
                 enqueue(window, 0x2a3, 0, 0, 0, 0, 0); /* WM_MOUSELEAVE */
@@ -1657,6 +1660,7 @@ static void translate_event(const SDL_Event *event)
         window = window_from_id(event->key.windowID);
         if (window != NULL && window->enabled) {
             const bool down = event->type == SDL_KEYDOWN;
+            nt_runtime_dinput_key((unsigned)event->key.keysym.scancode,down);
             if (down && event->key.keysym.sym == SDLK_ESCAPE && window->popup_count != 0) {
                 const uintptr_t handle = window->handle;
                 close_popups(window, window->popup_count - 1);
@@ -1699,6 +1703,7 @@ static void translate_event(const SDL_Event *event)
                 delta = delta == INT_MIN ? INT_MAX : -delta;
             const int64_t step = (int64_t)delta * 120;
             const int16_t wheel = step < INT16_MIN ? INT16_MIN : step > INT16_MAX ? INT16_MAX : (int16_t)step;
+            nt_runtime_dinput_motion(0,0,wheel);
             /* Raw Input with RIDEV_NOLEGACY suppresses legacy WM_MOUSEWHEEL
              * delivery to the application, not the internal navigation of
              * a menu already opened by USER32. Always emit the registered
@@ -1737,6 +1742,7 @@ static void translate_event(const SDL_Event *event)
         if (window != NULL && window->enabled &&
             (capture != 0 || (y >= menu_height(window) && window->popup_count == 0))) {
             y -= menu_height(window);
+            nt_runtime_dinput_motion(event->motion.xrel,event->motion.yrel,0);
             if ((window->mouse_track & 1) != 0 && (x != window->hover_x || y != window->hover_y)) {
                 window->hover_x = x;
                 window->hover_y = y;
@@ -1751,6 +1757,7 @@ static void translate_event(const SDL_Event *event)
     case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
         int x = event->button.x, y = event->button.y;
         window = pointer_window(event->button.windowID, &x, &y);
+        if(window!=NULL && window->enabled)nt_runtime_dinput_button(event->button.button,event->type==SDL_MOUSEBUTTONDOWN);
         if (window != NULL && window->enabled && event->button.button >= SDL_BUTTON_LEFT &&
             event->button.button <= SDL_BUTTON_RIGHT) {
             const uint32_t base = event->button.button == SDL_BUTTON_LEFT ? NT_WM_LBUTTONDOWN :
@@ -2162,6 +2169,13 @@ int16_t NT_MS_ABI nt_GetKeyState(int32_t key)
     if (!desktop_thread || key < 0 || key >= (int32_t)sizeof(keyboard))
         return 0;
     return (int16_t)(((keyboard[key] & 0x80) != 0 ? 0x8000 : 0) | (keyboard[key] & 1));
+}
+
+void nt_runtime_dinput_pump(void)
+{
+    if(!desktop_thread)return;
+    SDL_Event event;
+    for(size_t i=0;i<MAX_MESSAGES && SDL_PollEvent(&event)!=0;i++)translate_event(&event);
 }
 
 int16_t NT_MS_ABI nt_GetAsyncKeyState(int32_t key)
