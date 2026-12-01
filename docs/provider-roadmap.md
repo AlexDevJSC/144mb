@@ -27,10 +27,10 @@ acotada de una API independiente.
 
 ## Estado de la revisión incremental
 [Matriz de implementación y criterios de cierre M5-01..10](provider-model5-implementation.md).
-M5-02: lock experimental PE-local, no sustitución de nativos ni certificado
-ABI. M5-04: siete API ANSI adicionales. M5-07/08: política de perfil y
-denegación del staging EXE incompatible. M5-10: pruebas ampliadas; aceptación
-integral pendiente. No se modifica la clasificación de las 24 tecnologías.
+Segunda fase: implementación parcial de FS4 capture, COM/OLE, identidad DXGI
+y Winsock UDP; ampliación de loader, registro, instaladores y diagnóstico
+de proveedores. La matriz enlazada distingue alcance real de objetivos.
+No se modifica la clasificación de las 24 tecnologías.
 
 ## Próxima contribución
 M5-02: definir y probar un conjunto proveedor de módulos experimental
