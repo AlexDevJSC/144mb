@@ -35,6 +35,7 @@ struct nt_external_module_backend {
     uintptr_t (*find)(void *, const char *);
     uintptr_t (*getproc)(void *, uintptr_t, const char *, uint16_t);
     bool (*release)(void *, uintptr_t);
+    bool (*acquire)(void *, uintptr_t, bool pin);
     uintptr_t (*at)(void *, uintptr_t);
     const char *(*filename)(void *, uintptr_t);
     void (*thread_event)(void *, uint32_t);
