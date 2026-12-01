@@ -13,6 +13,33 @@ static void *signal_worker(void *arg)
     while(nanosleep(&delay,&delay) && errno==EINTR) {}
     return nt_kernel_event_signal(arg)?NULL:arg;
 }
+static bool primitives(const struct nt_kernel_event *peer)
+{
+    struct nt_kernel_event manual={-1,-1},sem={-1,-1},mutex={-1,-1};
+    bool ok=nt_kernel_event_create(&manual,peer,true,true) &&
+        nt_kernel_semaphore_create(&sem,peer,1,2) && nt_kernel_mutex_create(&mutex,peer,0,0);
+    uint32_t previous=0,count=0,maximum=0,index=99;
+    const struct nt_kernel_event *pair[]={&manual,&sem};
+    const struct nt_kernel_event *one[]={&mutex};
+    if(ok) ok=nt_kernel_wait_objects(pair,2,true,0,101,&index)==NT_KERNEL_WAIT_READY && index==0 &&
+        nt_kernel_event_wait(&manual,0) && !nt_kernel_event_wait(&sem,0) &&
+        nt_kernel_semaphore_release(&sem,2,&previous) && previous==0 &&
+        !nt_kernel_semaphore_release(&sem,1,NULL) &&
+        nt_kernel_semaphore_query(&sem,&count,&maximum) && count==2 && maximum==2 &&
+        nt_kernel_event_reset(&manual,&previous) && previous==1 &&
+        nt_kernel_wait_objects(pair,2,true,0,101,&index)==NT_KERNEL_WAIT_TIMEOUT &&
+        nt_kernel_semaphore_query(&sem,&count,NULL) && count==2 &&
+        nt_kernel_wait_objects(one,1,false,0,101,&index)==NT_KERNEL_WAIT_READY &&
+        nt_kernel_wait_objects(one,1,false,0,101,&index)==NT_KERNEL_WAIT_READY &&
+        nt_kernel_wait_objects(one,1,false,0,202,&index)==NT_KERNEL_WAIT_TIMEOUT &&
+        !nt_kernel_mutex_unlock(&mutex,202,NULL) &&
+        nt_kernel_mutex_unlock(&mutex,101,&previous) && previous==2 &&
+        nt_kernel_mutex_abandon(&mutex,101) &&
+        nt_kernel_wait_objects(one,1,false,0,202,&index)==NT_KERNEL_WAIT_ABANDONED &&
+        index==0 && nt_kernel_mutex_unlock(&mutex,202,&previous) && previous==1;
+    nt_kernel_event_close(&mutex);nt_kernel_event_close(&sem);nt_kernel_event_close(&manual);
+    return ok;
+}
 int main(void)
 {
     struct nt_kernel_event a,b;
@@ -43,7 +70,8 @@ int main(void)
         ok=nt_kernel_event_wait(&b,1000);
         if(pthread_join(thread,&out) || out) ok=false;
     } else ok=false;
+    if(ok) ok=primitives(&b);
     nt_kernel_event_close(&b);
-    puts(ok?"PASS NTSYNC shared namespace, atomic WaitAll, auto-reset and peer lifetime":"FAIL NTSYNC event contract");
+    puts(ok?"PASS NTSYNC events, semaphore count/overflow, mutex recursion/abandonment and atomic WaitAll":"FAIL NTSYNC event contract");
     return !ok;
 }
