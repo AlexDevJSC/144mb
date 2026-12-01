@@ -1,15 +1,78 @@
 /* SPDX-License-Identifier: MIT */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "graphics_linux.h"
 #include "sync.h"
+#include "winfile.h"
+#include "nt_kernel_event.h"
+#include <pthread.h>
 #include "host_profile_policy.h"
 #include <stdlib.h>
 #include <stdio.h>
 
 #include <vkd3d_utils.h>
 
+/* Kernel events are private to the graphics host; the guest HANDLE table
+ * and its WaitAll/APC semantics remain unchanged. A tagged token never
+ * exposes a Linux fd to the guest. Four slots match DXGI chain admission. */
+#define GPU_EVENT_TAG UINT64_C(0x4e54475300000000)
+static struct {uintptr_t token;struct nt_kernel_event event;} gpu_events[4];
+static uint32_t gpu_event_generation;
+static pthread_mutex_t gpu_event_lock=PTHREAD_MUTEX_INITIALIZER;
+static bool gpu_event_token(uintptr_t event)
+{return (event&UINT64_C(0xffffffff00000000))==GPU_EVENT_TAG;}
+uintptr_t nt_graphics_fence_create(void)
+{
+    const char *mode=getenv("NT_HOST_GPU_SYNC");
+    if(!nt_host_gpu_sync_valid(mode)) return 0;
+    if(!mode || !strcmp(mode,"nt-event")) return nt_CreateEventW(NULL,0,0,NULL);
+    pthread_mutex_lock(&gpu_event_lock);
+    uintptr_t token=0;
+    for(size_t i=0;i<sizeof(gpu_events)/sizeof(*gpu_events);i++) if(!gpu_events[i].token) {
+        if(gpu_event_generation==UINT32_MAX || !nt_kernel_event_open(&gpu_events[i].event)) {
+            fprintf(stderr,"NT-Graphics explicit NTSYNC unavailable: %s\n",strerror(errno));break;
+        }
+        token=GPU_EVENT_TAG|++gpu_event_generation;
+        gpu_events[i].token=token;break;
+    }
+    pthread_mutex_unlock(&gpu_event_lock);
+    return token;
+}
+bool nt_graphics_fence_wait(uintptr_t event,uint32_t milliseconds)
+{
+    if(!gpu_event_token(event)) return nt_WaitForSingleObject(event,milliseconds)==0;
+    struct nt_kernel_event e={-1,-1};
+    pthread_mutex_lock(&gpu_event_lock);
+    for(size_t i=0;i<sizeof(gpu_events)/sizeof(*gpu_events);i++)
+        if(gpu_events[i].token==event) {e=gpu_events[i].event;break;}
+    pthread_mutex_unlock(&gpu_event_lock);
+    /* Chain owner retains the token across wait and callback; the final
+     * Release can close only after fence completion. */
+    return e.device>=0 && nt_kernel_event_wait(&e,milliseconds);
+}
+void nt_graphics_fence_close(uintptr_t event)
+{
+    if(!event) return;
+    if(!gpu_event_token(event)) {nt_CloseHandle(event);return;}
+    pthread_mutex_lock(&gpu_event_lock);
+    for(size_t i=0;i<sizeof(gpu_events)/sizeof(*gpu_events);i++)
+        if(gpu_events[i].token==event) {
+            nt_kernel_event_close(&gpu_events[i].event);
+            gpu_events[i].token=0;break;
+        }
+    pthread_mutex_unlock(&gpu_event_lock);
+}
 static HRESULT signal_guest_event(HANDLE event)
 {
-    return nt_SetEvent((uintptr_t)event) ? S_OK : E_INVALIDARG;
+    uintptr_t token=(uintptr_t)event;
+    if(!gpu_event_token(token)) return nt_SetEvent(token)?S_OK:E_INVALIDARG;
+    bool signaled=false;
+    pthread_mutex_lock(&gpu_event_lock);
+    for(size_t i=0;i<sizeof(gpu_events)/sizeof(*gpu_events);i++)
+        if(gpu_events[i].token==token) {signaled=nt_kernel_event_signal(&gpu_events[i].event);break;}
+    pthread_mutex_unlock(&gpu_event_lock);
+    return signaled?S_OK:E_INVALIDARG;
 }
 
 HRESULT nt_vulkan_adapters_open(struct nt_vulkan_adapters *adapters)
