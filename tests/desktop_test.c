@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "desktop.h"
+#include "windesktop.h"
 #include "raw_input.h"
 #include "menu_view.h"
 

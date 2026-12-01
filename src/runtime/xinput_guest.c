@@ -9,7 +9,7 @@ _Static_assert(sizeof(struct nt_xinput_pad)==12 && sizeof(struct nt_xinput_state
 enum { XI_OK=0,XI_BAD=87,XI_DISCONNECTED=1167,XI_UNSUPPORTED=50,XI_EMPTY=4306 };
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static bool started,enabled=true;
-enum { KEY_COUNT=26, KEY_QUEUE=64 };
+enum { KEY_COUNT=24, KEY_QUEUE=64 };
 static struct slot {
     SDL_GameController *controller;struct nt_xinput_state last;bool sampled;
     struct nt_xinput_vibration vibration;
@@ -78,8 +78,7 @@ static void sample(unsigned index)
     static const uint16_t vk[KEY_COUNT]={
         0x5800,0x5801,0x5802,0x5803,0x5804,0x5805,0x5806,0x5807,
         0x5810,0x5811,0x5812,0x5813,0x5814,0x5815,0x5816,0x5817,
-        0x5820,0x5821,0x5822,0x5823,0x5830,0x5831,0x5832,0x5833,
-        0x5824,0x5834};
+        0x5820,0x5821,0x5822,0x5823,0x5830,0x5831,0x5832,0x5833};
     const uint16_t bit[]={0x1000,0x2000,0x4000,0x8000,0x200,0x100,0,0,1,2,4,8,0x10,0x20,0x40,0x80};
     uint32_t keys=0;
     for(unsigned i=0;i<16;i++) if(bit[i] && (pad.buttons&bit[i])) keys|=1u<<i;

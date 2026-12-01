@@ -42,7 +42,7 @@ físicos. Prueba de mando virtual SDL y PE de imports estáticos/dinámicos.
 
 ## Validación
 `make check-nt-profiles check-desktop check-xinput check-pe-xinput check-pe-waveout`
-más regressiones existentes. En CI se usa SDL offscreen/dummy y mando
+más regresiones existentes. En CI se usa SDL offscreen/dummy y mando
 virtual; no se sustituye prueba real por simulaciones de retorno.
 No declarar funcionalidad completa de ningún dominio hasta probar
 las cargas objetivo, audio y mandos físicos y escritorio KDE/Wayland.
@@ -67,6 +67,6 @@ las cargas objetivo, audio y mandos físicos y escritorio KDE/Wayland.
 - Desktop: mensajes de foco SDL, consulta GetFocus de ventana principal,
   restauración y maximización. No equivale al modelo global de focus
   multi-thread de Windows, ni concede foco contra el compositor.
-Todos estos cambios permanecen en el mismo PR. Los tests previos de
+La primera revisión del PR #235 se fusionó mientras se ampliaba la rama. Esta continuación conserva el mismo Modelo 7.2 y no requiere revertir main. Los tests previos de
 XInput y WinMM pasaron en CI antes de esta ampliación; exigir nuevos
 resultados en el HEAD y pruebas físicas, no reutilizar un PASS viejo.

@@ -10,6 +10,8 @@ int main(void)
     int index=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,6,15,0);
     assert(index>=0 && SDL_IsGameController(index));
     SDL_Joystick *j=SDL_JoystickOpen(index);assert(j);
+    assert(SDL_JoystickSetVirtualAxis(j,SDL_CONTROLLER_AXIS_TRIGGERLEFT,INT16_MIN)==0);
+    assert(SDL_JoystickSetVirtualAxis(j,SDL_CONTROLLER_AXIS_TRIGGERRIGHT,INT16_MIN)==0);
     struct nt_xinput_state a,b;
     assert(nt_XInputGetState(4,&a)==87);
     assert(nt_XInputGetState(0,&a)==0);
