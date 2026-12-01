@@ -185,6 +185,102 @@ static int copy_buffer(ID3D12Device *device)
     return 0;
 }
 
+
+static LRESULT CALLBACK graphics_window(HWND window,UINT msg,WPARAM wp,LPARAM lp)
+{return DefWindowProcA(window,msg,wp,lp);}
+
+static int draw_present(ID3D12Device *device,ID3D12CommandQueue *queue,
+                        IDXGISwapChain3 *chain,HWND window,const float color[4],COLORREF expected)
+{
+    UINT index=IDXGISwapChain3_GetCurrentBackBufferIndex(chain);
+    ID3D12Resource *buffer=NULL;
+    ID3D12DescriptorHeap *heap=NULL;
+    ID3D12CommandAllocator *allocator=NULL;
+    ID3D12GraphicsCommandList *list=NULL;
+    const D3D12_DESCRIPTOR_HEAP_DESC desc={.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV,.NumDescriptors=1};
+    if(FAILED(IDXGISwapChain3_GetBuffer(chain,index,&IID_ID3D12Resource,(void**)&buffer)) ||
+       FAILED(ID3D12Device_CreateDescriptorHeap(device,&desc,&IID_ID3D12DescriptorHeap,(void**)&heap)) ||
+       FAILED(ID3D12Device_CreateCommandAllocator(device,D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                  &IID_ID3D12CommandAllocator,(void**)&allocator)) ||
+       FAILED(ID3D12Device_CreateCommandList(device,0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator,NULL,
+                                            &IID_ID3D12GraphicsCommandList,(void**)&list)))
+        return 70;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv=ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap);
+    ID3D12Device_CreateRenderTargetView(device,buffer,NULL,rtv);
+    D3D12_RESOURCE_BARRIER barrier={.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        .Transition={.pResource=buffer,.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+            .StateBefore=D3D12_RESOURCE_STATE_PRESENT,.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET}};
+    ID3D12GraphicsCommandList_ResourceBarrier(list,1,&barrier);
+    ID3D12GraphicsCommandList_ClearRenderTargetView(list,rtv,color,0,NULL);
+    barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_PRESENT;
+    ID3D12GraphicsCommandList_ResourceBarrier(list,1,&barrier);
+    if(FAILED(ID3D12GraphicsCommandList_Close(list))) return 71;
+    ID3D12CommandList *lists[]={(ID3D12CommandList*)list};
+    ID3D12CommandQueue_ExecuteCommandLists(queue,1,lists);
+    if(IDXGISwapChain3_Present(chain,0,0)!=S_OK ||
+       IDXGISwapChain3_GetCurrentBackBufferIndex(chain)==index) return 72;
+    HDC dc=GetDC(window);
+    if(!dc || GetPixel(dc,0,0)!=expected || !ReleaseDC(window,dc)) return 73;
+    ID3D12GraphicsCommandList_Release(list);
+    ID3D12CommandAllocator_Release(allocator);
+    ID3D12DescriptorHeap_Release(heap);
+    ID3D12Resource_Release(buffer);
+    return 0;
+}
+
+static int presentation(ID3D12Device *device)
+{
+    const WNDCLASSA wc={.lpfnWndProc=graphics_window,.hInstance=GetModuleHandleA(NULL),
+                        .lpszClassName="NTDXGIPresentation"};
+    if(!RegisterClassA(&wc)) return 60;
+    HWND window=CreateWindowExA(0,wc.lpszClassName,"DXGI real frame",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+                               0,0,96,64,NULL,NULL,wc.hInstance,NULL);
+    if(!window) return 61;
+    ID3D12CommandQueue *queue=NULL;
+    IDXGIFactory6 *factory=NULL;
+    IDXGISwapChain1 *one=NULL;
+    IDXGISwapChain3 *chain=NULL;
+    const D3D12_COMMAND_QUEUE_DESC q={.Type=D3D12_COMMAND_LIST_TYPE_DIRECT};
+    const DXGI_SWAP_CHAIN_DESC1 d={.Width=48,.Height=32,.Format=DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc={1,0},.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,.BufferCount=2,
+        .Scaling=DXGI_SCALING_STRETCH,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        .AlphaMode=DXGI_ALPHA_MODE_IGNORE};
+    if(FAILED(ID3D12Device_CreateCommandQueue(device,&q,&IID_ID3D12CommandQueue,(void**)&queue)) ||
+       FAILED(CreateDXGIFactory2(0,&IID_IDXGIFactory6,(void**)&factory)) ||
+       FAILED(IDXGIFactory6_CreateSwapChainForHwnd(factory,(IUnknown*)queue,window,&d,NULL,NULL,&one)) ||
+       FAILED(IDXGISwapChain1_QueryInterface(one,&IID_IDXGISwapChain3,(void**)&chain)))
+        return 62;
+    IDXGISwapChain1_Release(one);
+    DXGI_SWAP_CHAIN_DESC1 actual={0};
+    HWND hwnd=NULL;
+    if(IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=48 || actual.BufferCount!=2 ||
+       IDXGISwapChain3_GetHwnd(chain,&hwnd)!=S_OK || hwnd!=window ||
+       IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0 ||
+       IDXGISwapChain3_Present(chain,0,DXGI_PRESENT_TEST)!=S_OK ||
+       IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0) return 63;
+    const float red[]={1,0,0,1},green[]={0,1,0,1};
+    int status=draw_present(device,queue,chain,window,red,RGB(255,0,0));
+    if(status) return status;
+    ID3D12Resource *held=NULL;
+    if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&held)!=S_OK ||
+       IDXGISwapChain3_ResizeBuffers(chain,2,64,48,DXGI_FORMAT_UNKNOWN,0)!=DXGI_ERROR_INVALID_CALL)
+        return 64;
+    ID3D12Resource_Release(held);
+    if(IDXGISwapChain3_ResizeBuffers(chain,2,64,48,DXGI_FORMAT_UNKNOWN,0)!=S_OK ||
+       IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=64 || actual.Height!=48 ||
+       IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0) return 65;
+    status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
+    if(status) return status;
+    UINT presents=0;
+    if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK || presents!=2)
+        return 66;
+    IDXGISwapChain3_Release(chain);IDXGIFactory6_Release(factory);
+    ID3D12CommandQueue_Release(queue);
+    if(!DestroyWindow(window)) return 67;
+    return 0;
+}
+
 int import_fixture_entry(void)
 {
     IDXGIFactory6 *factory = NULL, *parent = NULL;
@@ -251,6 +347,8 @@ int import_fixture_entry(void)
         status = copy_buffer(device);
     if (!status)
         status = streamline(device);
+    if (!status)
+        status = presentation(device);
     ID3D12Device_Release(device);
     return status;
 }
