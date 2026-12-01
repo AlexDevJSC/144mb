@@ -1,6 +1,6 @@
 # Arquitectura
 
-**Decisión vigente:** [Modelo 6, NT Native Direct](model6-native-direct.md). Conserva el [contrato de proveedores del Modelo 5](provider-architecture.md). La [hoja de ruta histórica M5](provider-roadmap.md) sustituye el orden por tamaño; los contratos y diagramas históricos siguientes conservan su valor descriptivo, no constituyen una promesa de paridad.
+**Decisión vigente:** [Modelo 6, NT Native Direct](model6-native-direct.md), con [Modelo 7 Modular Direct](model7-modular-direct.md) como extensión incremental de reutilización. Conserva el [contrato de proveedores del Modelo 5](provider-architecture.md). La [hoja de ruta histórica M5](provider-roadmap.md) sustituye el orden por tamaño; los contratos y diagramas históricos siguientes conservan su valor descriptivo, no constituyen una promesa de paridad.
 
 ## Límites
 

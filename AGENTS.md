@@ -52,3 +52,14 @@ obligación de agotar las 24 tecnologías por tamaño. Conserva una única
 autoridad de estado por subsistema y un propietario por módulo PE. El
 código de proveedores candidatos no se considera integrado hasta que
 exista adaptación funcional, licencia registrada, pruebas y revisión.
+
+## Modelo 7 Modular Direct (propuesta incremental)
+
+Consulta [la decisión M7](docs/model7-modular-direct.md) antes de añadir
+una nueva implementación Windows. Busca primero una familia upstream
+o biblioteca Linux utilizable; registra el motivo concreto de no
+reutilizarla si se decide desarrollar código propio. La integración
+debe ejecutar un contrato real desde PE, no solo preparar fuentes o
+resolver imports. No introducir intermediarios por modularidad,
+duplicar autoridades ni habilitar fallback externo. Se conservan
+los invariantes M5/M6 y las puertas de pruebas de cada dominio.
