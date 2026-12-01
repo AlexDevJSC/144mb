@@ -20,6 +20,7 @@
 #include <fuse3/fuse.h>
 #include <dirent.h>
 #include <errno.h>
+#include <sys/file.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <inttypes.h>
@@ -2225,7 +2226,11 @@ int main(int argc, char **argv)
     const char *backing = !strcmp(argv[1], "--selftest") || metadata_selftest ||
                           managed_acl_selftest ? argv[2] : argv[1];
     lower_root = open(backing, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (lower_root < 0 || !nt_runtime_set_file_root(backing)) {
+    const int snapshot_lease = lower_root < 0 ? -1 :
+        openat(lower_root, ".", O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    /* Held for the daemon lifetime, not merely during individual requests. */
+    if (snapshot_lease < 0 || flock(snapshot_lease,LOCK_SH|LOCK_NB)!=0 ||
+        !nt_runtime_set_file_root(backing)) {
         perror("nt-dos83-fuse: backing");
         return 2;
     }
