@@ -109,6 +109,7 @@ def installer_environment(cfg,base):
     if 'dll_native_only' in cfg: result['NT_HOST_DLL_NATIVE_ONLY']=','.join(cfg['dll_native_only'])
     if 'dll_external_allow' in cfg: result['NT_HOST_DLL_EXTERNAL_ALLOW']=','.join(cfg['dll_external_allow'])
     if 'gpu_preference' in cfg: result['NT_HOST_GPU_PREFERENCE']=cfg['gpu_preference']
+    if 'present_mode' in cfg: result['NT_HOST_PRESENT_MODE']=cfg['present_mode']
     return result
 
 
