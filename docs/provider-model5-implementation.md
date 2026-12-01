@@ -192,3 +192,81 @@ invocador Python que calcula el hash y pasa argumentos directamente.
 La fase nueva no está compilada íntegramente en el contenedor (DNS GitHub
 bloqueado, sin checkout completo). Los resultados de la CI de commits
 anteriores no certifican el head nuevo; conservar PR en borrador.
+
+
+## Tercera fase — implementación hacia cierre integral (2026-12-01)
+
+Objetivo: todos M5 integrales. La tabla describe alcance nuevo, no
+certificación. Se conserva la separación entre pruebas sintéticas,
+ejecución PE, validación diferencial Windows y Fedora físico.
+
+| Hito | Incremento de tercera fase | Bloqueos de integralidad |
+| --- | --- | --- |
+| M5-01 | GetModuleHandleExW incrementa referencia o fija módulo externo por backend; inicialización de forwarders tardíos; cuarentena de dependencias fallidas | CI de revisión final; TLS dinámico, rollback total y ciclos |
+| M5-02 | Misma autoridad de referencias y propietario en imports/LoadLibrary/GetModuleHandleEx | Sustitución solo fixture; falta catálogo firmado, familias ABI reales y proveedores upstream |
+| M5-03 | Verificador estricto de archivo de captura, manifiesto, hashes y hardlinks; restauración a directorio nuevo solo de datos no gestionados | Remapear IDs, ADS, ACL NT, WAL, reparse points, crash/servicio y dos identidades |
+| M5-04 | MULTI_SZ UTF-16LE canónico, NONE con bytes vacíos, DWORD big-endian y RegFlushKey; formatos A/W y aprovisionamiento sincronizados | Cambio de tipo y transacciones multi-valor, eliminación/seguridad de claves, WOW64 y FS4 remoto |
+| M5-05 | 15 APIs SAFEARRAY de escalares/BSTR unidimensionales, descriptor AMD64, bounds, lock/access, copia profunda VARIANT y BSTR | Dimensiones múltiples, SAFEARRAY de interfaces/VARIANT, activación externa, marshalling/RPC |
+| M5-06 | Datos privados DXGI por GUID en fábrica/adaptador, tamaño, reemplazo y destrucción | Swapchain/present/resize, DXVK, VKD3D-Proton, D3D11, objetos de interfaz y AMD físico |
+| M5-07 | Instalar EXE sobre copia descartable y publicar C: nuevo solo con exit 0 y postcondiciones SHA256; mantener política DLL/GPU | MSI, actualización in-place con rollback, acciones, fuentes/redistribuibles y datos gestionados FS4 |
+| M5-08 | Diagnóstico CLI/KDE de plan, import audit, estado de sesión e integridad de proveedores con estados separados | Integración real de catálogos externos, firma, entorno FS4 y pruebas KDE físicas |
+| M5-09 | getaddrinfo/freeaddrinfo nativos, traducción explícita de ADDRINFOA/IPv4/IPv6, flags y WSA errores | DNS Unicode, async IOCP, audio/FAudio, SCM, entrada |
+| M5-10 | Gates de CI tempranos, captura de revisión, hashes de logs y cobertura explícita de QA | CI final, pruebas Windows y Fedora físico; ningún NOT_RUN o SKIP es PASS |
+
+### Uso de las nuevas herramientas
+
+Captura previa de FS4 por propietario dedicado (sin root, servicio
+parado y todos los escritores cooperantes cerrados). Verificar:
+
+    python3 scripts/fs4_archive.py verify /ruta/privada/capture.tar
+
+Restaurar solo datos no gestionados, a un directorio que no existe:
+
+    python3 scripts/fs4_archive.py restore-plain /ruta/privada/capture.tar \
+        --destination /ruta/privada/new-tree --offline-confirm
+
+No usar esta salida como restauración de namespace NT gestionado.
+El verificador admite xattrs y metadatos crudos del archivo; la
+restauración rechaza xattrs NT/ACL, nombres internos, enlaces simbólicos,
+modos inseguros, propietarios distintos y colisiones por casefold. El
+etiquetado SELinux lo asigna la política del destino. No copiar
+security.selinux de la fuente. El archivo no está firmado. No se
+sobrescriben datos existentes. Se usa renameat2(RENAME_NOREPLACE).
+Un error fsync posterior a publicación puede dejar destino publicado;
+verificar antes de reintentar. No es rollback WAL ni remapeo de identidad.
+
+Instalador EXE opcional a una nueva identidad de datos (no crea catálogo):
+
+    ntnative-provision install-exe demo --offline-confirm \
+        --file /ruta/setup.exe --sha256 HASH_EXE \
+        --new-app demo-installed --expect-file 'Program Files/Demo/app.exe=HASH_APP'
+
+Usar hashes SHA256 completos y reales. El original se copia con el
+escáner conservador de ntnative-environment, sin datos gestionados,
+hardlinks, ACL ni reparse points; un instalador que genere metadatos
+no soportados será rechazado en vez de publicarse. El lock de sesión
+solo cubre participantes cooperantes; cerrar lanzamientos directos.
+Los archivos de la instalación se validan en una copia privada antes
+de publicar. No cubre cambios fuera de C:, MSI o un rollback en sitio.
+Sin ejecución de Wine o Proton como fallback.
+
+    ntnative-library diagnose demo
+    python3 scripts/model5-qa.py --report ./m5-qa-phase3
+
+Un audit de imports con no resueltos no prueba ejecución; el informe
+mantiene compatibility_verified=false. La herramienta QA no ejecuta
+Mines, Squadron, WoW Forever ni instaladores desconocidos por su cuenta.
+Los hashes de los logs permiten verificar integridad, no autenticidad.
+
+### Validación y estado de la fase
+
+El head anterior abcc721490674e259b22a74e9aa99fa59adaa252 obtuvo
+fedora-rpm, filesystem4-linux, windows-native-scheduler, FileSystem4
+ACL fast gate y Experimental thread supervisor exitosos. El job linux
+falló al enlazar native-services.exe: el fichero ws2_32.def de prueba
+no incluía las ocho nuevas funciones. En esta fase se corrigió el
+archivo con ordinales y se añadieron nombres DNS. La nueva CI debe
+validar el código nuevo; los resultados del head anterior no lo
+certifican. El checkout local sigue bloqueado por DNS y no hay MinGW.
+Ninguna familia upstream se declara integrada ni ningún hito integral
+hasta cerrar sus bloqueos y completar las pruebas correspondientes.
