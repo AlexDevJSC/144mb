@@ -5,6 +5,7 @@
 #include "windesktop.h"
 #include "raw_input.h"
 #include "xinput_guest.h"
+#include "waveout_guest.h"
 #include "winbase.h"
 #include "desktop_resources.h"
 #include "dialogs.h"
@@ -384,6 +385,7 @@ void nt_runtime_close_desktop(void)
 {
     if (!desktop_thread)
         return;
+    nt_runtime_close_waveout();
     nt_runtime_close_xinput();
     nt_runtime_close_clipboard();
     nt_runtime_close_raw_input();
