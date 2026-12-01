@@ -103,3 +103,8 @@ All payloads are staged before execution; failure of any step prevents
 publication. No external downloads, shell, Wine prefix or arbitrary
 Winetricks execution. Multi-step PE success and failure tests extend
 the existing real isolated lifecycle. MSI engine remains separate.
+
+Desktop focus now reuses the control manager for GetFocus and bounded
+SetFocus on the existing desktop owner thread; compositor refusals
+remain errors. Clearing focus is tested against SDL notifications.
+This is not a Windows multi-thread input-queue implementation.

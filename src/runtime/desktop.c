@@ -2009,7 +2009,45 @@ uintptr_t NT_MS_ABI nt_GetFocus(void)
 {
     if(!desktop_thread) return 0;
     const struct window *w=find_window(keyboard_focus);
-    return w && w->enabled && w->visible ? w->handle : 0;
+    if(!w || !w->enabled || !w->visible)return 0;
+    uintptr_t child=nt_runtime_control_focus(w->handle);
+    return child?child:w->handle;
+}
+uintptr_t NT_MS_ABI nt_SetFocus(uintptr_t handle)
+{
+    if(!desktop_thread){nt_SetLastError(NT_ERROR_INVALID_HANDLE);return 0;}
+    uintptr_t previous=nt_GetFocus();
+    if(!handle) {
+        if(keyboard_focus)nt_runtime_clear_control_focus(keyboard_focus);
+        struct window *old=find_window(keyboard_focus);
+        keyboard_focus=0;
+        if(old)enqueue(old,8,0,0,0,0,0);
+        return previous;
+    }
+    const uintptr_t parent=nt_runtime_control_parent(handle);
+    struct window *target=require_window(parent?parent:handle);
+    if(!target)return 0;
+    if(!target->visible || !target->enabled || target->destroying) {
+        nt_SetLastError(NT_ERROR_ACCESS_DENIED);return 0;
+    }
+    /* A Win32 focus request is constrained by the real SDL compositor.
+     * Do not fabricate foreground ownership when Wayland refuses it. */
+    if(SDL_GetKeyboardFocus()!=target->native && SDL_SetWindowInputFocus(target->native)!=0) {
+        nt_SetLastError(NT_ERROR_ACCESS_DENIED);return 0;
+    }
+    if(keyboard_focus!=target->handle) {
+        struct window *old=find_window(keyboard_focus);
+        if(old)enqueue(old,8,target->handle,0,0,0,0);
+        uintptr_t old_focus=keyboard_focus;
+        keyboard_focus=target->handle;
+        enqueue(target,7,old_focus,0,0,0,0);
+    }
+    if(parent) {
+        if(!nt_runtime_focus_control(parent,handle,false)) {
+            nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return 0;
+        }
+    } else nt_runtime_clear_control_focus(target->handle);
+    return previous;
 }
 uintptr_t NT_MS_ABI nt_GetCapture(void) { return desktop_thread ? capture : 0; }
 

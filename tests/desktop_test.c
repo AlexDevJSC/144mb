@@ -445,6 +445,11 @@ int main(void)
     event.window.event=SDL_WINDOWEVENT_FOCUS_GAINED;
     CHECK(SDL_PushEvent(&event)==1);
     CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
+    CHECK(nt_runtime_resolve("user32.dll","SetFocus")!=NULL);
+    CHECK(nt_SetFocus(0)==window && nt_GetFocus()==0);
+    while(nt_PeekMessageW(&message,window,7,8,1)) {}
+    CHECK(SDL_PushEvent(&event)==1);
+    CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
     event.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
     CHECK(SDL_PushEvent(&event)==1);
     CHECK(nt_PeekMessageW(&message,window,8,8,1) && nt_GetFocus()==0);

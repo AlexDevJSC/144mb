@@ -36,6 +36,7 @@ int32_t NT_MS_ABI nt_UpdateWindow(uintptr_t window);
 uintptr_t NT_MS_ABI nt_GetActiveWindow(void);
 uintptr_t NT_MS_ABI nt_GetForegroundWindow(void);
 uintptr_t NT_MS_ABI nt_GetFocus(void);
+uintptr_t NT_MS_ABI nt_SetFocus(uintptr_t window);
 uintptr_t NT_MS_ABI nt_GetCapture(void);
 uint32_t NT_MS_ABI nt_GetWindowThreadProcessId(uintptr_t window, uint32_t *process);
 int32_t NT_MS_ABI nt_ClientToScreen(uintptr_t window, struct nt_point *point);
