@@ -1,6 +1,38 @@
 /* SPDX-License-Identifier: MIT */
 #include <windows.h>
-#include <x3daudio.h>
+/* Public Win64 X3DAudio layout; older MinGW SDKs omit the header.
+ * Only the fields and constants used by this fixture are declared.
+ * Independent of the native FAudio headers. */
+typedef struct { float x,y,z; } fixture_vec;
+typedef struct {
+    fixture_vec OrientFront,OrientTop,Position,Velocity;
+    void *pCone;
+} X3DAUDIO_LISTENER;
+typedef struct {
+    void *pCone;
+    fixture_vec OrientFront,OrientTop,Position,Velocity;
+    float InnerRadius,InnerRadiusAngle;
+    UINT32 ChannelCount;
+    float ChannelRadius;
+    float *pChannelAzimuths;
+    void *pVolumeCurve,*pLFECurve,*pLPFDirectCurve,*pLPFReverbCurve,*pReverbCurve;
+    float CurveDistanceScaler,DopplerScaler;
+} X3DAUDIO_EMITTER;
+typedef struct {
+    float *pMatrixCoefficients,*pDelayTimes;
+    UINT32 SrcChannelCount,DstChannelCount;
+    float LPFDirectCoefficient,LPFReverbCoefficient,ReverbLevel,DopplerFactor;
+    float EmitterToListenerAngle,EmitterToListenerDistance;
+    float EmitterVelocityComponent,ListenerVelocityComponent;
+} X3DAUDIO_DSP_SETTINGS;
+typedef BYTE X3DAUDIO_HANDLE[20];
+#ifndef SPEAKER_STEREO
+#define SPEAKER_STEREO 3u
+#endif
+#define X3DAUDIO_CALCULATE_MATRIX 1u
+#define X3DAUDIO_CALCULATE_DOPPLER 32u
+__declspec(dllimport) void X3DAudioCalculate(const BYTE *,const X3DAUDIO_LISTENER *,
+    const X3DAUDIO_EMITTER *,UINT32,X3DAUDIO_DSP_SETTINGS *);
 #include <stddef.h>
 
 _Static_assert(sizeof(X3DAUDIO_LISTENER) == 56 &&
