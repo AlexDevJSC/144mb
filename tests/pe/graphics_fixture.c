@@ -220,8 +220,14 @@ static int draw_present(ID3D12Device *device,ID3D12CommandQueue *queue,
     ID3D12CommandQueue_ExecuteCommandLists(queue,1,lists);
     if(IDXGISwapChain3_Present(chain,0,0)!=S_OK ||
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)==index) return 72;
+#ifdef NT_EXPECT_DIRECT_WSI
+    /* GDI is deliberately not the displayed framebuffer. Actual WSI
+     * submission is checked by Present and host telemetry. */
+    (void)window;(void)expected;
+#else
     HDC dc=GetDC(window);
     if(!dc || GetPixel(dc,0,0)!=expected || !ReleaseDC(window,dc)) return 73;
+#endif
     ID3D12GraphicsCommandList_Release(list);
     ID3D12CommandAllocator_Release(allocator);
     ID3D12DescriptorHeap_Release(heap);
@@ -246,8 +252,8 @@ static int presentation(ID3D12Device *device)
         .SampleDesc={1,0},.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,.BufferCount=2,
         .Scaling=DXGI_SCALING_STRETCH,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD,
         .AlphaMode=DXGI_ALPHA_MODE_IGNORE};
-    if(FAILED(ID3D12Device_CreateCommandQueue(device,&q,&IID_ID3D12CommandQueue,(void**)&queue)) ||
-       FAILED(CreateDXGIFactory2(0,&IID_IDXGIFactory6,(void**)&factory))) return 62;
+    if(FAILED(ID3D12Device_CreateCommandQueue(device,&q,&IID_ID3D12CommandQueue,(void**)&queue))) return 76;
+    if(FAILED(CreateDXGIFactory2(0,&IID_IDXGIFactory6,(void**)&factory))) return 77;
     HRESULT created=IDXGIFactory6_CreateSwapChainForHwnd(factory,(IUnknown*)queue,window,&d,NULL,NULL,&one);
 #ifdef NT_EXPECT_DIRECT_REFUSAL
     if(created!=DXGI_ERROR_UNSUPPORTED || one) return 68;
@@ -255,8 +261,11 @@ static int presentation(ID3D12Device *device)
     ID3D12CommandQueue_Release(queue);
     return DestroyWindow(window)?0:69;
 #endif
-    if(FAILED(created) || !one || FAILED(IDXGISwapChain1_QueryInterface(one,&IID_IDXGISwapChain3,(void**)&chain)))
-        return 62;
+    if(FAILED(created) || !one) return 62;
+    if(FAILED(IDXGISwapChain1_QueryInterface(one,&IID_IDXGISwapChain3,(void**)&chain))) return 74;
+    IDXGISwapChain1 *duplicate=NULL;
+    if(IDXGIFactory6_CreateSwapChainForHwnd(factory,(IUnknown*)queue,window,&d,NULL,NULL,&duplicate)!=DXGI_ERROR_INVALID_CALL ||
+       duplicate) return 75;
     IDXGISwapChain1_Release(one);
     DXGI_SWAP_CHAIN_DESC1 actual={0};
     HWND hwnd=NULL;
@@ -268,6 +277,9 @@ static int presentation(ID3D12Device *device)
     const float red[]={1,0,0,1},green[]={0,1,0,1};
     int status=draw_present(device,queue,chain,window,red,RGB(255,0,0));
     if(status) return status;
+#ifdef NT_EXPECT_DIRECT_WSI
+    Sleep(200);
+#endif
     ID3D12Resource *held=NULL;
     if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&held)!=S_OK ||
        IDXGISwapChain3_ResizeBuffers(chain,2,64,48,DXGI_FORMAT_UNKNOWN,0)!=DXGI_ERROR_INVALID_CALL)
@@ -278,9 +290,21 @@ static int presentation(ID3D12Device *device)
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0) return 65;
     status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
     if(status) return status;
+#ifdef NT_EXPECT_DIRECT_WSI
+    /* Multiple wraps of the logical index exercise semaphore reuse. */
+    for(unsigned i=0;i<8;i++) {
+        status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
+        if(status) return status;
+    }
+#endif
     UINT presents=0;
-    if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK || presents!=2)
-        return 66;
+    if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK ||
+#ifdef NT_EXPECT_DIRECT_WSI
+       presents!=10
+#else
+       presents!=2
+#endif
+       ) return 66;
     IDXGISwapChain3_Release(chain);IDXGIFactory6_Release(factory);
     ID3D12CommandQueue_Release(queue);
     if(!DestroyWindow(window)) return 67;
