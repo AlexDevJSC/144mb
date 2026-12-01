@@ -199,7 +199,7 @@ static ULONG NT_MS_ABI chain_release(IUnknown *object)
         if(c->wsi && !wsi_destroy(c)) {c->broken=true;return 0;}
         chain_remove(c);
         private_clear(&c->private);
-        if(c->event) nt_CloseHandle(c->event);
+        if(c->event) nt_graphics_fence_close(c->event);
         if(c->fence) ID3D12Fence_Release(c->fence);
         if(c->list) ID3D12GraphicsCommandList_Release(c->list);
         if(c->allocator) ID3D12CommandAllocator_Release(c->allocator);
@@ -231,7 +231,7 @@ static HRESULT chain_wait(struct readback_chain *c)
     UINT64 value=++c->sequence;
     HRESULT hr=ID3D12Fence_SetEventOnCompletion(c->fence,value,(HANDLE)c->event);
     if(SUCCEEDED(hr)) hr=ID3D12CommandQueue_Signal(c->queue,c->fence,value);
-    if(SUCCEEDED(hr) && nt_WaitForSingleObject(c->event,10000)==0 &&
+    if(SUCCEEDED(hr) && nt_graphics_fence_wait(c->event,10000) &&
        ID3D12Fence_GetCompletedValue(c->fence)==value) return S_OK;
     c->broken=true;
     return FAILED(hr)?hr:CHAIN_REMOVED;
@@ -477,7 +477,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     if(c->direct) {
         hr=ID3D12Device_CreateFence(c->device,0,D3D12_FENCE_FLAG_NONE,&chain_fence_iid,(void**)&c->fence);
         if(FAILED(hr)) goto fail;
-        c->event=nt_CreateEventW(NULL,0,0,NULL);
+        c->event=nt_graphics_fence_create();
         if(!c->event) {hr=E_OUTOFMEMORY;goto fail;}
         hr=wsi_create(c,&d);
         if(FAILED(hr)) goto fail;
@@ -496,7 +496,7 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
     if(FAILED(hr)) goto fail;
     hr=ID3D12Device_CreateFence(c->device,0,D3D12_FENCE_FLAG_NONE,&chain_fence_iid,(void**)&c->fence);
     if(FAILED(hr)) goto fail;
-    c->event=nt_CreateEventW(NULL,0,0,NULL);
+    c->event=nt_graphics_fence_create();
     if(!c->event) {hr=E_OUTOFMEMORY;goto fail;}
     c->factory=(void*)factory;factory_ref(factory);
     *out=c;return S_OK;
