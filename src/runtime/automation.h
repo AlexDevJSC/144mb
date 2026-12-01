@@ -18,4 +18,30 @@ int32_t NT_MS_ABI nt_SysReAllocStringLen(uint16_t **text,const uint16_t *source,
 void NT_MS_ABI nt_VariantInit(struct nt_variant *value);
 int32_t NT_MS_ABI nt_VariantClear(struct nt_variant *value);
 int32_t NT_MS_ABI nt_VariantCopy(struct nt_variant *destination,const struct nt_variant *source);
+
+struct nt_safe_bound { uint32_t elements; int32_t lower; };
+struct nt_safe_array {
+    uint16_t dimensions,features;
+    uint32_t element_bytes,locks;
+    void *data;
+    struct nt_safe_bound bounds[];
+};
+_Static_assert(offsetof(struct nt_safe_array,data)==16,"SAFEARRAY AMD64 data");
+_Static_assert(offsetof(struct nt_safe_array,bounds)==24,"SAFEARRAY AMD64 bounds");
+struct nt_safe_array *NT_MS_ABI nt_SafeArrayCreate(uint16_t type,uint32_t dimensions,const struct nt_safe_bound *bounds);
+struct nt_safe_array *NT_MS_ABI nt_SafeArrayCreateVector(uint16_t type,int32_t lower,uint32_t elements);
+int32_t NT_MS_ABI nt_SafeArrayDestroy(struct nt_safe_array *array);
+int32_t NT_MS_ABI nt_SafeArrayCopy(struct nt_safe_array *array,struct nt_safe_array **out);
+uint32_t NT_MS_ABI nt_SafeArrayGetDim(struct nt_safe_array *array);
+uint32_t NT_MS_ABI nt_SafeArrayGetElemsize(struct nt_safe_array *array);
+int32_t NT_MS_ABI nt_SafeArrayGetVartype(struct nt_safe_array *array,uint16_t *type);
+int32_t NT_MS_ABI nt_SafeArrayGetLBound(struct nt_safe_array *array,uint32_t dimension,int32_t *out);
+int32_t NT_MS_ABI nt_SafeArrayGetUBound(struct nt_safe_array *array,uint32_t dimension,int32_t *out);
+int32_t NT_MS_ABI nt_SafeArrayLock(struct nt_safe_array *array);
+int32_t NT_MS_ABI nt_SafeArrayUnlock(struct nt_safe_array *array);
+int32_t NT_MS_ABI nt_SafeArrayAccessData(struct nt_safe_array *array,void **out);
+int32_t NT_MS_ABI nt_SafeArrayUnaccessData(struct nt_safe_array *array);
+int32_t NT_MS_ABI nt_SafeArrayGetElement(struct nt_safe_array *array,const int32_t *indices,void *out);
+int32_t NT_MS_ABI nt_SafeArrayPutElement(struct nt_safe_array *array,const int32_t *indices,void *value);
+
 #endif
