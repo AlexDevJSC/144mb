@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MIT */
+#define _GNU_SOURCE
 #include "graphics_linux.h"
 #include "desktop.h"
 
 #include <stdatomic.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
 
