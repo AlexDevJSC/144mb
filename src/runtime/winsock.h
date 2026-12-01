@@ -40,4 +40,13 @@ int NT_MS_ABI nt_sendto(uintptr_t handle,const char *buffer,int length,int flags
 int NT_MS_ABI nt_recvfrom(uintptr_t handle,char *buffer,int length,int flags,void *address,int *address_length);
 int NT_MS_ABI nt_getsockopt(uintptr_t handle,int level,int option,void *value,int *length);
 
+struct nt_addrinfo {
+    int flags,family,socktype,protocol;
+    size_t addrlen;
+    char *canonname;
+    void *addr;
+    struct nt_addrinfo *next;
+};
+int NT_MS_ABI nt_getaddrinfo(const char *node,const char *service,const struct nt_addrinfo *hints,struct nt_addrinfo **out);
+void NT_MS_ABI nt_freeaddrinfo(struct nt_addrinfo *list);
 #endif
