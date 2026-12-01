@@ -406,3 +406,147 @@ int32_t NT_MS_ABI nt_RegFlushKey(uintptr_t handle)
     close(guard);
     return rc==0?0:NT_ERROR_GEN_FAILURE;
 }
+
+/* M7.3 value-level convenience contracts over the existing W/A hive.
+ * No second value store; typed reads use a single guarded snapshot. */
+static int32_t expand_registry_string(const uint16_t *src,uint16_t **out,uint32_t *bytes)
+{
+    const size_t limit=MAX_VALUE+1u;
+    uint16_t *expanded=malloc(limit*2),*name=malloc(limit*2);
+    if(!expanded||!name){free(expanded);free(name);return NT_ERROR_NOT_ENOUGH_MEMORY;}
+    size_t i=0,n=0;
+    int32_t status=0;
+    while(src[i]){
+        if(src[i]=='%'){
+            size_t end=i+1;
+            while(src[end]&&src[end]!='%')++end;
+            if(src[end]=='%'&&end>i+1){
+                size_t len=end-i-1;
+                if(len>=limit){status=NT_ERROR_NOT_SUPPORTED;break;}
+                memcpy(name,src+i+1,len*2);name[len]=0;
+                nt_SetLastError(0);
+                uint32_t got=nt_GetEnvironmentVariableW(name,expanded+n,(uint32_t)(limit-n));
+                if(got>=limit-n){status=NT_ERROR_NOT_SUPPORTED;break;}
+                if(got||nt_GetLastError()==0){
+                    n+=got;i=end+1;continue;
+                }
+                if(nt_GetLastError()!=NT_ERROR_ENVVAR_NOT_FOUND){status=(int32_t)nt_GetLastError();break;}
+                /* Missing variables survive unchanged, not host getenv. */
+                size_t literal=end-i+1;
+                if(literal>=limit-n){status=NT_ERROR_NOT_SUPPORTED;break;}
+                memcpy(expanded+n,src+i,literal*2);n+=literal;i=end+1;continue;
+            }
+        }
+        if(n+1>=limit){status=NT_ERROR_NOT_SUPPORTED;break;}
+        expanded[n++]=src[i++];
+    }
+    free(name);
+    if(status){free(expanded);return status;}
+    expanded[n]=0;*out=expanded;*bytes=(uint32_t)((n+1)*2);return 0;
+}
+static uint32_t type_mask(uint32_t type)
+{
+    switch(type){
+        case REG_NONE:return 1;case REG_SZ:return 2;case REG_EXPAND_SZ:return 4;
+        case REG_BINARY:return 8;case REG_DWORD:return 16;
+        case REG_MULTI_SZ:return 32;case REG_QWORD:return 64;
+        default:return 0;
+    }
+}
+static int32_t get_value(uintptr_t base,const uint16_t *subkey,const uint16_t *name,
+    uint32_t flags,uint32_t *type,void *data,uint32_t *size,bool ansi)
+{
+    const uint32_t capacity=data&&size?*size:0;
+    const uint32_t mask=flags&0xffffu;
+    int32_t status=0;
+    if(data&&!size)return NT_ERROR_INVALID_PARAMETER;
+    if((flags&~0x3003ffffu)||(flags&0x30000u)==0x30000u||
+       ((mask&4u)&&mask!=0xffffu&&!(flags&0x10000000u)))status=NT_ERROR_INVALID_PARAMETER;
+    /* Existing hive has one view; do not pretend WOW64 separation. */
+    if(!status&&(flags&0x30000u))status=NT_ERROR_NOT_SUPPORTED;
+    uintptr_t key=base;bool opened=false;
+    if(!status&&subkey&&*subkey){
+        status=nt_RegOpenKeyExW(base,subkey,0,1,&key);opened=!status;
+    }
+    unsigned char *value=NULL;uint32_t length=2u*(MAX_VALUE+1u),kind=0;
+    if(!status){
+        value=malloc(length);
+        if(!value)status=NT_ERROR_NOT_ENOUGH_MEMORY;
+        else status=nt_RegQueryValueExW(key,name,NULL,&kind,value,&length);
+    }
+    if(opened)(void)nt_RegCloseKey(key);
+    if(!status&&kind==REG_EXPAND_SZ&&!(flags&0x10000000u)){
+        uint16_t *expanded=NULL;
+        status=expand_registry_string((const uint16_t *)value,&expanded,&length);
+        if(!status){free(value);value=(unsigned char *)expanded;kind=REG_SZ;}
+    }
+    if(!status&&ansi&&(kind==REG_SZ||kind==REG_EXPAND_SZ||kind==REG_MULTI_SZ)){
+        int32_t n=nt_WideCharToMultiByte(0,0,(const uint16_t *)value,(int32_t)(length/2),NULL,0,NULL,NULL);
+        if(n<=0)status=13;
+        else{
+            unsigned char *converted=malloc((size_t)n);
+            if(!converted)status=NT_ERROR_NOT_ENOUGH_MEMORY;
+            else if(nt_WideCharToMultiByte(0,0,(const uint16_t *)value,(int32_t)(length/2),(char *)converted,n,NULL,NULL)!=n){
+                free(converted);status=13;
+            }else{free(value);value=converted;length=(uint32_t)n;}
+        }
+    }
+    if(!status){
+        if(type)*type=kind;
+        if(size)*size=length;
+        if(!(mask&type_mask(kind)))status=1630; /* ERROR_UNSUPPORTED_TYPE */
+        else if(kind==REG_BINARY&&((mask==24&&length!=4)||(mask==72&&length!=8)))status=1629;
+        else if(data&&capacity<length)status=234;
+        else if(data&&length)memcpy(data,value,length);
+    }
+    if(status&&data&&(flags&0x20000000u)&&capacity)memset(data,0,capacity);
+    free(value);return status;
+}
+int32_t NT_MS_ABI nt_RegGetValueW(uintptr_t key,const uint16_t *subkey,const uint16_t *name,
+    uint32_t flags,uint32_t *type,void *data,uint32_t *size)
+{return get_value(key,subkey,name,flags,type,data,size,false);}
+int32_t NT_MS_ABI nt_RegGetValueA(uintptr_t key,const char *subkey,const char *name,
+    uint32_t flags,uint32_t *type,void *data,uint32_t *size)
+{
+    uint16_t sub[PATH_MAX],wide[512];
+    if(!registry_ansi_name(subkey,sub,PATH_MAX)||!registry_ansi_name(name,wide,512)){
+        if(data&&size&&(flags&0x20000000u))memset(data,0,*size);
+        return NT_ERROR_INVALID_NAME;
+    }
+    return get_value(key,subkey?sub:NULL,name?wide:NULL,flags,type,data,size,true);
+}
+int32_t NT_MS_ABI nt_RegSetKeyValueW(uintptr_t base,const uint16_t *subkey,const uint16_t *name,
+    uint32_t type,const void *data,uint32_t size)
+{
+    uintptr_t key=base;bool opened=subkey&&*subkey;
+    int32_t status=opened?nt_RegCreateKeyExW(base,subkey,0,NULL,0,2,NULL,&key,NULL):0;
+    if(status)return status;
+    status=nt_RegSetValueExW(key,name,0,type,data,size);
+    if(opened)(void)nt_RegCloseKey(key);
+    return status;
+}
+int32_t NT_MS_ABI nt_RegSetKeyValueA(uintptr_t base,const char *subkey,const char *name,
+    uint32_t type,const void *data,uint32_t size)
+{
+    uintptr_t key=base;bool opened=subkey&&*subkey;
+    int32_t status=opened?nt_RegCreateKeyExA(base,subkey,0,NULL,0,2,NULL,&key,NULL):0;
+    if(status)return status;
+    status=nt_RegSetValueExA(key,name,0,type,data,size);
+    if(opened)(void)nt_RegCloseKey(key);
+    return status;
+}
+int32_t NT_MS_ABI nt_RegDeleteKeyValueW(uintptr_t base,const uint16_t *subkey,const uint16_t *name)
+{
+    uintptr_t key=base;bool opened=subkey&&*subkey;
+    int32_t status=opened?nt_RegOpenKeyExW(base,subkey,0,2,&key):0;
+    if(status)return status;
+    status=nt_RegDeleteValueW(key,name);
+    if(opened)(void)nt_RegCloseKey(key);
+    return status;
+}
+int32_t NT_MS_ABI nt_RegDeleteKeyValueA(uintptr_t base,const char *subkey,const char *name)
+{
+    uint16_t sub[PATH_MAX],wide[512];
+    if(!registry_ansi_name(subkey,sub,PATH_MAX)||!registry_ansi_name(name,wide,512))return NT_ERROR_INVALID_NAME;
+    return nt_RegDeleteKeyValueW(base,subkey?sub:NULL,name?wide:NULL);
+}

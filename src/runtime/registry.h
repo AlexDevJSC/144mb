@@ -31,4 +31,10 @@ int32_t NT_MS_ABI nt_RegEnumKeyExA(uintptr_t handle,uint32_t index,char *name,ui
 int32_t NT_MS_ABI nt_RegEnumValueA(uintptr_t handle,uint32_t index,char *name,uint32_t *name_size,
     uint32_t *reserved,uint32_t *type,unsigned char *data,uint32_t *size);
 int32_t NT_MS_ABI nt_RegFlushKey(uintptr_t handle);
+int32_t NT_MS_ABI nt_RegGetValueW(uintptr_t,const uint16_t *,const uint16_t *,uint32_t,uint32_t *,void *,uint32_t *);
+int32_t NT_MS_ABI nt_RegGetValueA(uintptr_t,const char *,const char *,uint32_t,uint32_t *,void *,uint32_t *);
+int32_t NT_MS_ABI nt_RegSetKeyValueW(uintptr_t,const uint16_t *,const uint16_t *,uint32_t,const void *,uint32_t);
+int32_t NT_MS_ABI nt_RegSetKeyValueA(uintptr_t,const char *,const char *,uint32_t,const void *,uint32_t);
+int32_t NT_MS_ABI nt_RegDeleteKeyValueW(uintptr_t,const uint16_t *,const uint16_t *);
+int32_t NT_MS_ABI nt_RegDeleteKeyValueA(uintptr_t,const char *,const char *);
 #endif

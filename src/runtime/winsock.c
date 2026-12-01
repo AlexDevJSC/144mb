@@ -712,3 +712,133 @@ int NT_MS_ABI nt_getaddrinfo(const char *node,const char *service,
     *out=head;
     return 0;
 }
+
+/* M7.3: synchronous Winsock2 scatter/gather and readiness. One Linux
+ * sendmsg/recvmsg per operation, including UDP packet boundaries. No
+ * shadow socket table, copying payloads or fabricated async completion. */
+_Static_assert(sizeof(struct nt_wsa_buf)==16 && offsetof(struct nt_wsa_buf,data)==8,"WSABUF AMD64");
+_Static_assert(sizeof(struct nt_wsa_pollfd)==16 && offsetof(struct nt_wsa_pollfd,events)==8,"WSAPOLLFD AMD64");
+enum { NT_WSA_MAX_IOV=64, NT_WSA_MAX_POLL=256 };
+uintptr_t NT_MS_ABI nt_WSASocketW(int af,int type,int protocol,const void *info,uint32_t group,uint32_t flags)
+{
+    /* Overlapped sockets are usable synchronously; async operations are
+     * rejected below. Linux FDs always remain close-on-exec. */
+    if(info||group||(flags&~1u)){fail(WSAEOPNOTSUPP);return UINTPTR_MAX;}
+    return nt_socket(af,type,protocol);
+}
+uintptr_t NT_MS_ABI nt_WSASocketA(int af,int type,int protocol,const void *info,uint32_t group,uint32_t flags)
+{return nt_WSASocketW(af,type,protocol,info,group,flags);}
+int NT_MS_ABI nt_WSAConnect(uintptr_t s,const void *addr,int len,const void *caller,
+    void *callee,const void *sqos,const void *gqos)
+{
+    if(caller||callee||sqos||gqos)return fail(WSAEOPNOTSUPP);
+    return nt_connect(s,addr,len);
+}
+static int vector_transfer(uintptr_t s,const struct nt_wsa_buf *buffers,uint32_t count,
+    uint32_t *done,uint32_t *received_flags,uint32_t send_flags,
+    const void *to,int tolen,void *from,int *fromlen,bool sending,
+    const void *overlapped,const void *callback)
+{
+    if(overlapped||callback)return fail(WSAEOPNOTSUPP);
+    if(!done||!buffers||!count||(!sending&&!received_flags)||
+       (!sending&&from&&!fromlen)|| (sending&&!to&&tolen))return fail(WSAEFAULT);
+    if(count>NT_WSA_MAX_IOV)return fail(WSAEINVAL);
+    uint32_t flags=sending?send_flags:*received_flags;
+    if(flags&~(sending?5u:11u))return fail(WSAEOPNOTSUPP);
+    struct iovec vec[NT_WSA_MAX_IOV];
+    uint64_t bytes=0;
+    for(uint32_t i=0;i<count;i++){
+        if(buffers[i].length&&!buffers[i].data)return fail(WSAEFAULT);
+        bytes+=buffers[i].length;
+        if(bytes>INT_MAX)return fail(WSAEINVAL);
+        vec[i]=(struct iovec){buffers[i].data,buffers[i].length};
+    }
+    struct sockaddr_storage addr={0};
+    int addrsize=to?decode_address(to,tolen,&addr):0;
+    if(addrsize<0)return -1;
+    int fd=borrow_socket(s);
+    if(fd<0)return -1;
+    if(from){
+        socklen_t local=sizeof(addr);
+        if(getsockname(fd,(struct sockaddr *)&addr,&local)!=0)return finish(fd,-1);
+        if(*fromlen<0||(uint32_t)*fromlen<local){close(fd);return fail(WSAEFAULT);}
+    }
+    struct msghdr msg={.msg_iov=vec,.msg_iovlen=count};
+    if(to||from){msg.msg_name=&addr;msg.msg_namelen=to?(socklen_t)addrsize:sizeof(addr);}
+    int native=(flags&1u?MSG_OOB:0)|(flags&2u?MSG_PEEK:0)|
+               (flags&4u?MSG_DONTROUTE:0)|(flags&8u?MSG_WAITALL:0);
+    ssize_t n=sending?sendmsg(fd,&msg,native|MSG_NOSIGNAL):recvmsg(fd,&msg,native);
+    if(n<0)return finish(fd,-1);
+    close(fd);
+    if(from&&msg.msg_namelen&&!encode_address(from,fromlen,&addr,msg.msg_namelen))return -1;
+    *done=(uint32_t)n;
+    if(!sending){
+        *received_flags=(msg.msg_flags&MSG_OOB)?1u:0u;
+        if(msg.msg_flags&MSG_TRUNC)return fail(10040);
+    }
+    return 0;
+}
+int NT_MS_ABI nt_WSASend(uintptr_t s,const struct nt_wsa_buf *b,uint32_t n,uint32_t *done,uint32_t flags,const void *ov,const void *cb)
+{return vector_transfer(s,b,n,done,NULL,flags,NULL,0,NULL,NULL,true,ov,cb);}
+int NT_MS_ABI nt_WSARecv(uintptr_t s,const struct nt_wsa_buf *b,uint32_t n,uint32_t *done,uint32_t *flags,const void *ov,const void *cb)
+{return vector_transfer(s,b,n,done,flags,0,NULL,0,NULL,NULL,false,ov,cb);}
+int NT_MS_ABI nt_WSASendTo(uintptr_t s,const struct nt_wsa_buf *b,uint32_t n,uint32_t *done,uint32_t flags,const void *to,int len,const void *ov,const void *cb)
+{return vector_transfer(s,b,n,done,NULL,flags,to,len,NULL,NULL,true,ov,cb);}
+int NT_MS_ABI nt_WSARecvFrom(uintptr_t s,const struct nt_wsa_buf *b,uint32_t n,uint32_t *done,uint32_t *flags,void *from,int *len,const void *ov,const void *cb)
+{return vector_transfer(s,b,n,done,flags,0,NULL,0,from,len,false,ov,cb);}
+int NT_MS_ABI nt_WSAPoll(struct nt_wsa_pollfd *items,uint32_t count,int timeout)
+{
+    if(!count||count>NT_WSA_MAX_POLL)return fail(WSAEINVAL);
+    if(!items)return fail(WSAEFAULT);
+    pthread_mutex_lock(&socket_lock);
+    bool ready=startup_count!=0;
+    pthread_mutex_unlock(&socket_lock);
+    if(!ready)return fail(WSANOTINITIALISED);
+    struct pollfd fds[NT_WSA_MAX_POLL];
+    unsigned valid=0;bool bad_flags=false;
+    for(uint32_t i=0;i<count;i++){
+        short events=items[i].events;
+        int fd=borrow_socket(items[i].socket);
+        fds[i]=(struct pollfd){.fd=fd,.events=(short)((events&0x100?POLLIN:0)|
+                 (events&0x200?POLLPRI:0)|(events&0x10?POLLOUT:0))};
+        if(fd<0){
+            if(last_socket_error!=WSAENOTSOCK){
+                for(uint32_t j=0;j<i;j++)if(fds[j].fd>=0)close(fds[j].fd);
+                return -1;
+            }
+        }else ++valid;
+        if(items[i].socket!=UINTPTR_MAX && (events&~0x310u))bad_flags=true;
+    }
+    /* Wine's Windows differential tests: invalid entries carry POLLNVAL
+     * but are not counted as ready; all-invalid fails WSAENOTSOCK. */
+    if(!valid||bad_flags){
+        for(uint32_t i=0;i<count;i++){
+            if(fds[i].fd>=0)close(fds[i].fd);
+            items[i].revents=fds[i].fd<0?4:0;
+        }
+        return fail(valid?WSAEINVAL:WSAENOTSOCK);
+    }
+    int result=poll(fds,count,timeout<0?-1:timeout),err=errno;
+    int total=0;
+    for(uint32_t i=0;i<count;i++){
+        short flags=0,native=fds[i].revents;
+        if(fds[i].fd<0)flags=4;
+        else{
+            close(fds[i].fd);
+            if(native&POLLIN)flags|=items[i].events&0x100;
+            if(native&POLLPRI)flags|=items[i].events&0x200;
+            if(native&POLLOUT)flags|=items[i].events&0x10;
+            if(native&POLLERR)flags|=1;
+            if(native&POLLHUP)flags|=2;
+            if(native&POLLNVAL)flags|=4;
+            pthread_mutex_lock(&socket_lock);
+            bool live=find_socket(items[i].socket)!=NULL;
+            pthread_mutex_unlock(&socket_lock);
+            if(!live)flags=4;
+            if(flags)++total;
+        }
+        if(result>=0)items[i].revents=flags;
+    }
+    if(result<0)return fail(socket_error(err));
+    last_socket_error=0;return total;
+}

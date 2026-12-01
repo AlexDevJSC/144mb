@@ -883,7 +883,10 @@ static const struct runtime_export advapi32_exports[] = {
     WIN_EXPORT(RegQueryValueExA),
     WIN_EXPORT(RegDeleteValueA),
     WIN_EXPORT(RegEnumKeyExA),
-    WIN_EXPORT(RegEnumValueA)
+    WIN_EXPORT(RegEnumValueA),
+    WIN_EXPORT(RegGetValueA), WIN_EXPORT(RegGetValueW),
+    WIN_EXPORT(RegSetKeyValueA), WIN_EXPORT(RegSetKeyValueW),
+    WIN_EXPORT(RegDeleteKeyValueA), WIN_EXPORT(RegDeleteKeyValueW)
 };
 
 static const struct runtime_export bcrypt_exports[] = {
@@ -924,6 +927,8 @@ static const struct runtime_export ws2_32_exports[] = {
     {"WSACleanup", (nt_guest_proc)nt_WSACleanup, 116},
     WIN_EXPORT(getaddrinfo),
     WIN_EXPORT(freeaddrinfo),
+    WIN_EXPORT(WSASocketA), WIN_EXPORT(WSASocketW), WIN_EXPORT(WSAConnect),
+    WIN_EXPORT(WSASend), WIN_EXPORT(WSARecv), WIN_EXPORT(WSASendTo), WIN_EXPORT(WSARecvFrom), WIN_EXPORT(WSAPoll),
 };
 
 static const struct runtime_export fluid_exports[] = {

@@ -49,4 +49,14 @@ struct nt_addrinfo {
 };
 int NT_MS_ABI nt_getaddrinfo(const char *node,const char *service,const struct nt_addrinfo *hints,struct nt_addrinfo **out);
 void NT_MS_ABI nt_freeaddrinfo(struct nt_addrinfo *list);
+struct nt_wsa_buf {uint32_t length;char *data;};
+struct nt_wsa_pollfd {uintptr_t socket;int16_t events,revents;};
+uintptr_t NT_MS_ABI nt_WSASocketW(int,int,int,const void *,uint32_t,uint32_t);
+uintptr_t NT_MS_ABI nt_WSASocketA(int,int,int,const void *,uint32_t,uint32_t);
+int NT_MS_ABI nt_WSAConnect(uintptr_t,const void *,int,const void *,void *,const void *,const void *);
+int NT_MS_ABI nt_WSASend(uintptr_t,const struct nt_wsa_buf *,uint32_t,uint32_t *,uint32_t,const void *,const void *);
+int NT_MS_ABI nt_WSARecv(uintptr_t,const struct nt_wsa_buf *,uint32_t,uint32_t *,uint32_t *,const void *,const void *);
+int NT_MS_ABI nt_WSASendTo(uintptr_t,const struct nt_wsa_buf *,uint32_t,uint32_t *,uint32_t,const void *,int,const void *,const void *);
+int NT_MS_ABI nt_WSARecvFrom(uintptr_t,const struct nt_wsa_buf *,uint32_t,uint32_t *,uint32_t *,void *,int *,const void *,const void *);
+int NT_MS_ABI nt_WSAPoll(struct nt_wsa_pollfd *,uint32_t,int);
 #endif
