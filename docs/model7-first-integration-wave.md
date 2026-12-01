@@ -1,0 +1,48 @@
+# M7.2 — Primera tanda de integración
+Prioridad acordada: Application, Audio, Desktop e Input. Mantener el
+runtime directo, el aislamiento y una autoridad por recurso. No crear
+un motor alternativo ni ejecutar Wine/Proton externo.
+
+Base: M7.1 fusionado (7420a61289f70ca4c68c9cabdb77f6800b68572e).
+Sus tres workflows finalizaron con éxito; el job Linux llegó a ejecutar
+el paso de instalación/rollback/restore PE aislado.
+
+## Application
+`ntnative-profile import-lutris ID recipe.json --game-dir /ruta --deps reviewed.toml`
+migra el bloque game de un documento Lutris en JSON, con argumentos
+literales y una ruta confinada a un directorio elegido por el usuario.
+Reutiliza el catálogo, perfiles, launcher y validador de manifiestos
+de dependencias (estilo Winetricks). No ejecuta acciones de instalador,
+descargas, prefijos, runner, scripts o variables de entorno Lutris.
+El formato YAML completo, traducción de acciones Winetricks y MSI
+completo siguen pendientes. Prueba de catálogo y rechazo de acciones.
+
+## Audio
+Se conserva X3DAudio vía FAudio. WinMM waveOut ahora reproduce PCM
+S16LE mono/estéreo en SDL, usando el dispositivo de audio real elegido
+por SDL (dummy en CI). Soporta abrir/consultar, preparar, encolar,
+pausar, reanudar, posición, reset y cerrar, con WHDR_DONE cuando SDL
+consume el buffer. No es una medición de reproducción acústica; no
+implementa CALLBACK_FUNCTION/WINDOW/EVENT, bucles, waveIn, XAudio2,
+WASAPI o todo winmm.dll. El invitado conserva buffer/cabecera hasta DONE.
+No se ejecuta código invitado desde el hilo SDL de audio. La salida
+se cierra antes de desmontar el escritorio. Prueba PE con PCM real,
+estado de cola, consumo y error de cierre prematuro.
+
+## Desktop / Input
+Rueda vertical y horizontal se convierten en WM_MOUSEWHEEL y
+WM_MOUSEHWHEEL, con delta y coordenadas; se conserva Raw Input NOLEGACY
+y la navegación interna de menús. XInput 9.1.0 y 1.1–1.4 resuelven
+GetState, SetState y GetCapabilities, con Enable en 1.x. SDL gestiona
+mapeo HID, hotplug y vibración si el dispositivo la soporta.
+Cuatro slots, packet number solo cambia con nuevo estado; sin mando
+se retorna desconectado. No se declaran audio endpoints de mando,
+batería, keystroke, DirectInput/HID general, ni garantía de mandos
+físicos. Prueba de mando virtual SDL y PE de imports estáticos/dinámicos.
+
+## Validación
+`make check-nt-profiles check-desktop check-xinput check-pe-xinput check-pe-waveout`
+más regressiones existentes. En CI se usa SDL offscreen/dummy y mando
+virtual; no se sustituye prueba real por simulaciones de retorno.
+No declarar funcionalidad completa de ningún dominio hasta probar
+las cargas objetivo, audio y mandos físicos y escritorio KDE/Wayland.

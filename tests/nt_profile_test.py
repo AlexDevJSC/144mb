@@ -55,6 +55,24 @@ class Profiles(unittest.TestCase):
         self.run_tool('restore','demo',new); self.assertIn('café',self.run_tool('export','demo'))
         self.run_tool('import','fresh',cfg); self.assertEqual(tomllib.loads(self.run_tool('export','fresh'))['nt']['app_id'],'fresh')
 
+    def test_lutris_data_only_import(self):
+        recipe=self.root/'lutris.json'
+        recipe.write_text(json.dumps({'runner':'wine','script':{'game':{'exe':'$GAMEDIR/a b.exe','args':'--mode "a b" "$(touch nope)"'}}}))
+        self.run_tool('import-lutris','lutris-game',recipe,'--game-dir',self.root)
+        cfg=tomllib.loads(self.run_tool('export','lutris-game'))['nt']
+        self.assertEqual(cfg['exe'],str(self.exe))
+        self.assertEqual(cfg['args'],['--mode','a b','$(touch nope)'])
+        self.assertEqual(cfg['store'],'lutris')
+        for script in ({'game':{'exe':'$GAMEDIR/../outside.exe'}},
+                       {'game':{'exe':'$GAMEDIR/a b.exe','prefix':'/tmp/wine'}},
+                       {'game':{'exe':'$GAMEDIR/a b.exe'},'installer':[{'execute':'evil'}]},
+                       {'game':{'exe':'$GAMEDIR/a b.exe'},'files':[{'download':'https://example.invalid'}]},
+                       {'game':{'exe':'$GAMEDIR/a b.exe'},'wine':{'version':'external'}}):
+            recipe.write_text(json.dumps({'runner':'wine','script':script}))
+            self.run_tool('import-lutris','bad',recipe,'--game-dir',self.root,expected=2)
+        self.assertEqual(self.run_tool('list'),'lutris-game')
+        self.assertFalse((self.root/'nope').exists())
+
     def test_invalid_and_corrupt(self):
         old=self.create(); self.run_tool('create','demo',self.exe,expected=2); self.run_tool('create','../escape',self.exe,expected=2)
         cfg=self.root/'bad.toml'; cfg.write_text('[nt]\napp_id="demo"\nexe="a b.exe"\nshare="/"\n'); self.run_tool('update','demo',cfg,expected=2)
