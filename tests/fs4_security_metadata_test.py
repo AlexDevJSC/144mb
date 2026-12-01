@@ -87,51 +87,33 @@ class SecurityMetadataIPC(unittest.TestCase):
         # Linux POSIX ACL xattr v2: owner, named user, group, mask, other.
         # The runtime's three-mode-bit ACE projection must explicitly
         # refuse this richer ACL, rather than claim full NT ACL parity.
-        tags = ((1, 6, 0xFFFFFFFF), (2, 4, 65534),
+        # Prefer the historical distinct UID when mapped; a single-UID
+        # user namespace can still store a real named ACL entry for its
+        # effective UID. Fedora lab diagnosis: unmapped UID gives EINVAL.
+        ranges = [(int(fields[0]), int(fields[2]))
+                  for fields in (line.split() for line in
+                                 Path("/proc/self/uid_map").read_text().splitlines())]
+        uid = 65534 if any(start <= 65534 < start + count
+                           for start, count in ranges) else os.geteuid()
+        self.assertTrue(any(start <= uid < start + count
+                            for start, count in ranges))
+        tags = ((1, 6, 0xFFFFFFFF), (2, 4, uid),
                 (4, 4, 0xFFFFFFFF), (16, 4, 0xFFFFFFFF),
                 (32, 0, 0xFFFFFFFF))
         encoded = struct.pack("<I", 2) + b"".join(
             struct.pack("<HHI", tag, perm, ident)
             for tag, perm, ident in tags)
-        # Diagnostic only: retain the original failure and assertions.
-        # Never log the host-side column of uid_map.
-        try:
-            ranges = [(int(fields[0]), int(fields[2]))
-                      for fields in (line.split() for line in
-                                     Path("/proc/self/uid_map").read_text().splitlines())]
-            mapped = any(start <= 65534 < start + count
-                         for start, count in ranges)
-            euid_mapped = any(start <= os.geteuid() < start + count
-                              for start, count in ranges)
-            print(f"FS4-ACL-01: internal ranges={ranges}; "
-                  f"uid65534_mapped={mapped}; euid_mapped={euid_mapped}",
-                  file=sys.stderr, flush=True)
-        except (OSError, ValueError, IndexError):
-            print("FS4-ACL-01: uid_map unavailable", file=sys.stderr, flush=True)
-        # Compare the fixed UID with the effective UID on separate private
-        # files. Do not change the original fixture or report host IDs.
-        for label, uid in (("fixed", 65534), ("effective", os.geteuid())):
-            with tempfile.NamedTemporaryFile(dir=self.temporary.name) as probe:
-                payload = struct.pack("<I", 2) + b"".join(
-                    struct.pack("<HHI", tag, perm, uid if tag == 2 else ident)
-                    for tag, perm, ident in tags)
-                try:
-                    os.setxattr(probe.name, "system.posix_acl_access", payload)
-                    stored = os.getxattr(probe.name, "system.posix_acl_access")
-                    retained = (len(stored) == len(payload) and
-                                struct.unpack_from("<HHI", stored, 12) ==
-                                (2, 4, uid))
-                    print(f"FS4-ACL-01: {label} stored; named_entry={retained}",
-                          file=sys.stderr, flush=True)
-                except OSError as exc:
-                    print(f"FS4-ACL-01: {label} errno={exc.errno}",
-                          file=sys.stderr, flush=True)
         try:
             os.setxattr(self.target, "system.posix_acl_access", encoded)
         except OSError as exc:
             if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM):
                 self.skipTest("backing filesystem disallows POSIX ACL xattrs")
             raise
+        # Do not accept a mode-only ACL or a silently discarded named entry.
+        # Read back the actual kernel representation before testing rejection.
+        stored = os.getxattr(self.target, "system.posix_acl_access")
+        self.assertEqual(stored, encoded)
+        self.assertEqual(struct.unpack_from("<HHI", stored, 12), (2, 4, uid))
         self.assertEqual(self.worker.call(
             SECURITY_PATH, PATH, access=7, disposition=128)[0],
             NOT_SUPPORTED)
