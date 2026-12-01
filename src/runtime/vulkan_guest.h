@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef NT_VULKAN_GUEST_H
+#define NT_VULKAN_GUEST_H
+#include "ntnative/runtime.h"
+#include <vulkan/vulkan.h>
+/* Deliberately bounded experimental Vulkan 1.0 subset. All entrypoints use
+ * Win64 calling convention; the system Vulkan loader is called in ELF ABI. */
+nt_guest_proc NT_MS_ABI nt_vkGetInstanceProcAddr(VkInstance instance,const char *name);
+nt_guest_proc NT_MS_ABI nt_vkGetDeviceProcAddr(VkDevice device,const char *name);
+VkResult NT_MS_ABI nt_vkEnumerateInstanceVersion(uint32_t *version);
+VkResult NT_MS_ABI nt_vkEnumerateInstanceExtensionProperties(const char *layer,uint32_t *count,VkExtensionProperties *props);
+VkResult NT_MS_ABI nt_vkEnumerateInstanceLayerProperties(uint32_t *count,VkLayerProperties *props);
+VkResult NT_MS_ABI nt_vkCreateInstance(const VkInstanceCreateInfo *info,const VkAllocationCallbacks *allocator,VkInstance *out);
+void NT_MS_ABI nt_vkDestroyInstance(VkInstance instance,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkEnumeratePhysicalDevices(VkInstance instance,uint32_t *count,VkPhysicalDevice *devices);
+void NT_MS_ABI nt_vkGetPhysicalDeviceProperties(VkPhysicalDevice device,VkPhysicalDeviceProperties *out);
+void NT_MS_ABI nt_vkGetPhysicalDeviceFeatures(VkPhysicalDevice device,VkPhysicalDeviceFeatures *out);
+void NT_MS_ABI nt_vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice device,VkPhysicalDeviceMemoryProperties *out);
+void NT_MS_ABI nt_vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice device,uint32_t *count,VkQueueFamilyProperties *out);
+VkResult NT_MS_ABI nt_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice device,const char *layer,uint32_t *count,VkExtensionProperties *out);
+VkResult NT_MS_ABI nt_vkCreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo *info,const VkAllocationCallbacks *allocator,VkDevice *out);
+void NT_MS_ABI nt_vkDestroyDevice(VkDevice device,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkGetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue *out);
+VkResult NT_MS_ABI nt_vkQueueWaitIdle(VkQueue queue);
+VkResult NT_MS_ABI nt_vkDeviceWaitIdle(VkDevice device);
+#endif
