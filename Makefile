@@ -1698,3 +1698,8 @@ check-nt-kernel-event: $(BUILD_DIR)/nt-kernel-event-test
 check-nt-kernel-event-required: $(BUILD_DIR)/nt-kernel-event-test
 	timeout 10s "$(BUILD_DIR)/nt-kernel-event-test"
 check: check-nt-kernel-event
+
+.PHONY: check-m6-benchmark-parser
+check-m6-benchmark-parser:
+	python3 tests/model6_present_benchmark_test.py
+check: check-m6-benchmark-parser
