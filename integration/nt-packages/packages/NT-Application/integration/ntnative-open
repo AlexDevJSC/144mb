@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Trusted host entrypoint, independent of Steam. No code from UMU is copied."""
 import argparse
+import hashlib
+import struct
 import json
 import os
 from pathlib import Path
@@ -235,6 +237,38 @@ def validate_provider_lock(raw):
         names.add(name)
 
 
+def verify_provider_files(exe, raw):
+    """Read-only diagnostic; the native loader remains the admission authority."""
+    validate_provider_lock(raw)
+    _, ident, rev, modules = raw.split(":", 3)
+    result=[]
+    root=os.open(Path(exe).parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        for entry in modules.split(","):
+            name,digest=entry.split("=")
+            matches=[n for n in os.listdir(root) if n.lower()==name]
+            if len(matches)!=1: fail("missing or ambiguous provider file: "+name)
+            with os.fdopen(os.open(matches[0],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=root),"rb") as f:
+                info=os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 64<=info.st_size<=128*1024*1024: fail("invalid provider file: "+name)
+                dos=f.read(64)
+                off=struct.unpack_from("<I",dos,60)[0]
+                if dos[:2]!=b"MZ" or not 64<=off<=info.st_size-26: fail("invalid PE header: "+name)
+                f.seek(off); coff=f.read(26)
+                machine,sections=struct.unpack_from("<HH",coff,4)
+                opt,flags=struct.unpack_from("<HH",coff,20)
+                if coff[:4]!=b"PE\0\0" or machine!=0x8664 or not 0<sections<=96 or opt<112 or off+24+opt+40*sections>info.st_size or flags&0x2002!=0x2002 or struct.unpack_from("<H",coff,24)[0]!=0x20b: fail("expected AMD64 PE32+ DLL: "+name)
+                f.seek(0); h=hashlib.sha256(); total=0
+                while chunk:=f.read(1024*1024):
+                    total+=len(chunk)
+                    if total>128*1024*1024: fail("provider too large")
+                    h.update(chunk)
+                if total!=info.st_size or h.hexdigest()!=digest: fail("provider digest mismatch: "+name)
+            result.append({"module":name,"sha256":digest,"bytes":total})
+    finally: os.close(root)
+    return {"id":ident,"revision":rev,"files":result,"scope":"digest-and-PE-header-only"}
+
+
 def build_plan(cfg, env, create, grants=()):
     exe = Path(cfg["exe"]).resolve(strict=True)
     if not exe.is_file():
@@ -321,6 +355,7 @@ def main(argv=None):
     p.add_argument("--runtime", type=revision)
     p.add_argument("--deps", type=Path, help="verify an explicit dependency manifest before launch")
     p.add_argument("--plan", action="store_true", help="resolve offline; do not create profiles or execute")
+    p.add_argument("--verify-providers", action="store_true", help="verify pinned DLL files without launching")
     p.add_argument("--list-runtimes", action="store_true")
     for flag in ("share", "drive", "unc"):
         p.add_argument("--" + flag, action="append", default=[], metavar="MAPPING",
@@ -333,7 +368,7 @@ def main(argv=None):
                   for mapping in getattr(a, flag) for v in ("--" + flag, string(mapping, "mapping"))]
         selectors = sum(bool(x) for x in (a.config, a.profile, a.store or a.store_id))
         if a.list_runtimes or a.list_profiles:
-            if selectors or a.exe or a.app_id or a.runtime or a.deps or a.plan or grants or (a.list_runtimes and a.list_profiles):
+            if selectors or a.exe or a.app_id or a.runtime or a.deps or a.plan or a.verify_providers or grants or (a.list_runtimes and a.list_profiles):
                 fail("listing commands are standalone")
             (list_versions if a.list_runtimes else list_profiles)()
             return 0
@@ -358,6 +393,13 @@ def main(argv=None):
                 cfg["runtime"] = a.runtime
             if a.deps:
                 cfg["dependencies"] = a.deps.absolute()
+        if a.verify_providers:
+            if grants: fail("provider verification accepts no host grants")
+            cmd, env = build_plan(cfg, os.environ, False)
+            raw=env.get("NT_HOST_PROVIDER_LOCK")
+            if raw is None: fail("profile has no provider lock")
+            print(json.dumps(verify_provider_files(Path(cfg['exe']).resolve(strict=True),raw)))
+            return 0
         dependencies = dependency_gate(cfg, a.plan)
         registry = registry_gate(cfg, a.plan)
         cmd, env = build_plan(cfg, os.environ, not a.plan, grants)
