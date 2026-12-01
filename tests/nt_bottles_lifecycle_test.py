@@ -41,6 +41,11 @@ class Lifecycle(unittest.TestCase):
         self.call('library','analyze',self.exe,code=2)
         h=bytearray(512); h[:2]=b'MZ'; struct.pack_into('<I',h,60,64); h[64:68]=b'PE\0\0'; struct.pack_into('<HH',h,68,0x8664,1); struct.pack_into('<HHH',h,84,240,2,0x20b); self.exe.write_bytes(h)
         a=json.loads(self.call('library','analyze',self.exe)); self.assertTrue(a['native_amd64_candidate']); self.assertEqual(a['audit_exit'],1)
+        report=json.loads(self.call('library','diagnose','demo'))
+        self.assertFalse(report['compatibility_verified'])
+        self.assertEqual(report['checks']['launch_plan']['status'],'pass')
+        self.assertEqual(report['checks']['import_audit']['status'],'incompatible_or_unresolved')
+        self.assertEqual(report['checks']['provider_integrity']['status'],'not_configured')
         self.call('session','run','demo',code=2,env=dict(self.env,NT_FS_SUPERVISED='1'))
     def test_interrupted_recovery(self):
         self.runner.write_text('#!/bin/sh\nexec /bin/sleep 2\n'); p=self.start(); self.wait_active(); p.kill(); p.wait(); self.call('session','run','demo',code=2); time.sleep(2.1)
