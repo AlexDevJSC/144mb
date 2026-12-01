@@ -1067,6 +1067,8 @@ static const struct runtime_export vulkan_guest_exports[] = {
     WIN_EXPORT(vkResetFences),
     WIN_EXPORT(vkWaitForFences),
     WIN_EXPORT(vkQueueSubmit),
+    WIN_EXPORT(vkCreateSemaphore),
+    WIN_EXPORT(vkDestroySemaphore),
 };
 static const struct runtime_export d3d12_exports[] = {
     EXPORT("D3D12CreateDevice", nt_D3D12CreateDevice),
