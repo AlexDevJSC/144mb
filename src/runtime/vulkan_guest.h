@@ -77,4 +77,17 @@ void NT_MS_ABI nt_vkCmdPipelineBarrier(VkCommandBuffer command,VkPipelineStageFl
 void NT_MS_ABI nt_vkCmdClearColorImage(VkCommandBuffer command,VkImage image,VkImageLayout layout,
     const VkClearColorValue *color,uint32_t count,const VkImageSubresourceRange *ranges);
 VkResult NT_MS_ABI nt_vkQueuePresentKHR(VkQueue queue,const VkPresentInfoKHR *info);
+void NT_MS_ABI nt_vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice physical,VkFormat format,VkFormatProperties *out);
+VkResult NT_MS_ABI nt_vkGetPhysicalDeviceImageFormatProperties(VkPhysicalDevice physical,VkFormat format,
+    VkImageType type,VkImageTiling tiling,VkImageUsageFlags usage,VkImageCreateFlags flags,VkImageFormatProperties *out);
+VkResult NT_MS_ABI nt_vkCreateImage(VkDevice device,const VkImageCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkImage *out);
+void NT_MS_ABI nt_vkDestroyImage(VkDevice device,VkImage image,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkGetImageMemoryRequirements(VkDevice device,VkImage image,VkMemoryRequirements *out);
+VkResult NT_MS_ABI nt_vkBindImageMemory(VkDevice device,VkImage image,VkDeviceMemory memory,VkDeviceSize offset);
+VkResult NT_MS_ABI nt_vkCreateImageView(VkDevice device,const VkImageViewCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkImageView *out);
+void NT_MS_ABI nt_vkDestroyImageView(VkDevice device,VkImageView view,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkCmdCopyImageToBuffer(VkCommandBuffer command,VkImage image,VkImageLayout layout,
+    VkBuffer buffer,uint32_t count,const VkBufferImageCopy *regions);
 #endif

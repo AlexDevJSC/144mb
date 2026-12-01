@@ -77,14 +77,23 @@ static bool guest_wsi_submit_validate(struct device_record *d,VkQueue queue,stru
     if(!c->wsi_image) return true;
     struct guest_swap *s=NULL;
     struct guest_swap_image *im=guest_swap_image_find(d->handle,c->wsi_image,&s);
-    return im && im->acquired && !s->stale && s->queue==queue &&
+    if(!im) {
+        struct guest_image *regular=transfer_image(&transfer[d-devices],c->wsi_image);
+        return regular && regular->memory && (!regular->queue || regular->queue==queue) &&
+            (c->first_layout==VK_IMAGE_LAYOUT_UNDEFINED || c->first_layout==regular->layout);
+    }
+    return im->acquired && !s->stale && s->queue==queue &&
         (c->first_layout==VK_IMAGE_LAYOUT_UNDEFINED || c->first_layout==im->layout);
 }
-static void guest_wsi_submit_apply(struct device_record *d,struct guest_command *c)
+static void guest_wsi_submit_apply(struct device_record *d,VkQueue queue,struct guest_command *c)
 {
     if(c->wsi_image) {
         struct guest_swap_image *im=guest_swap_image_find(d->handle,c->wsi_image,NULL);
         if(im) im->layout=c->layout;
+        else {
+            struct guest_image *regular=transfer_image(&transfer[d-devices],c->wsi_image);
+            if(regular) {regular->layout=c->layout;regular->queue=queue;}
+        }
     }
 }
 VkResult NT_MS_ABI nt_vkCreateSwapchainKHR(VkDevice device,const VkSwapchainCreateInfoKHR *info,
@@ -254,18 +263,24 @@ void NT_MS_ABI nt_vkCmdPipelineBarrier(VkCommandBuffer command,VkPipelineStageFl
     struct guest_swap *s=NULL;
     struct guest_swap_image *im=guest_swap_image_find(devices[t-transfer].handle,bar->image,&s);
     const VkImageSubresourceRange *range=&bar->subresourceRange;
-    if(!im || !im->acquired || s->stale || s->family!=c->family ||
+    struct guest_image *regular=transfer_image(t,bar->image);
+    if((!im && (!regular || !regular->memory)) ||
+       (im && (!im->acquired || s->stale || s->family!=c->family)) ||
        bar->sType!=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER || bar->pNext ||
        bar->srcQueueFamilyIndex!=VK_QUEUE_FAMILY_IGNORED || bar->dstQueueFamilyIndex!=VK_QUEUE_FAMILY_IGNORED ||
        ((bar->srcAccessMask|bar->dstAccessMask)&~accesses) ||
        range->aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT || range->baseMipLevel || range->levelCount!=1 ||
        range->baseArrayLayer || range->layerCount!=1 ||
-       (bar->newLayout!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && bar->newLayout!=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR))
+       (bar->newLayout!=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+        (!im || bar->newLayout!=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) &&
+        (!regular || bar->newLayout!=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)) ||
+       (regular && bar->newLayout==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && !(regular->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT)) ||
+       (regular && bar->newLayout==VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL && !(regular->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)))
         goto poison;
     if(c->wsi_image) {
         if(c->wsi_image!=bar->image || c->layout!=bar->oldLayout) goto poison;
     } else {
-        if(bar->oldLayout!=VK_IMAGE_LAYOUT_UNDEFINED && bar->oldLayout!=im->layout) goto poison;
+        if(bar->oldLayout!=VK_IMAGE_LAYOUT_UNDEFINED && bar->oldLayout!=(im?im->layout:regular->layout)) goto poison;
         c->wsi_image=bar->image;c->first_layout=bar->oldLayout;
     }
     c->layout=bar->newLayout;

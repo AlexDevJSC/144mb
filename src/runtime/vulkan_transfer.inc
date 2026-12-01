@@ -4,7 +4,7 @@
  * callbacks or arbitrary handles. Bounded asynchronous queue submission,
  * conservative binary-semaphore dependency graph and fence-owned lifetime. */
 enum { TRANSFER_BUFFERS=32,TRANSFER_MEMORY=32,TRANSFER_POOLS=4,TRANSFER_COMMANDS=16,TRANSFER_FENCES=16,
-       TRANSFER_REGIONS=32,TRANSFER_PENDING=16,TRANSFER_SEMAPHORES=16 };
+       TRANSFER_REGIONS=32,TRANSFER_PENDING=16,TRANSFER_SEMAPHORES=16,TRANSFER_IMAGES=16,TRANSFER_VIEWS=32 };
 #define TRANSFER_LIMIT (UINT64_C(256)*1024*1024)
 #define TRANSFER_WAIT UINT64_C(10000000000)
 struct guest_buffer {VkBuffer handle; VkDeviceSize size; VkBufferUsageFlags usage; VkDeviceMemory memory;};
@@ -13,12 +13,19 @@ struct guest_pool {VkCommandPool handle; uint32_t family; VkCommandPoolCreateFla
 enum guest_cmd_state {CMD_FREE,CMD_INITIAL,CMD_RECORDING,CMD_EXECUTABLE,CMD_PENDING,CMD_POISONED};
 struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state; VkCommandBufferUsageFlags usage;VkImage wsi_image;VkImageLayout first_layout,layout;};
 static bool guest_wsi_submit_validate(struct device_record *d,VkQueue queue,struct guest_command *c);
-static void guest_wsi_submit_apply(struct device_record *d,struct guest_command *c);
+static void guest_wsi_submit_apply(struct device_record *d,VkQueue queue,struct guest_command *c);
 enum semaphore_state {SEM_IDLE,SEM_SIGNAL_SUBMITTED,SEM_WAIT_SUBMITTED};
 struct guest_semaphore {VkSemaphore handle; enum semaphore_state state;};
 struct guest_submission {VkFence fence; bool temporary; uint32_t commands,waits,signals;};
+struct guest_image {
+    VkImage handle;VkExtent3D extent;VkFormat format;VkImageUsageFlags usage;
+    VkDeviceMemory memory;VkImageLayout layout;VkQueue queue;
+};
+struct guest_view {VkImageView handle;VkImage image;};
 struct transfer_state {
     struct guest_buffer buffers[TRANSFER_BUFFERS];
+    struct guest_image images[TRANSFER_IMAGES];
+    struct guest_view views[TRANSFER_VIEWS];
     struct guest_memory memory[TRANSFER_MEMORY];
     struct guest_pool pools[TRANSFER_POOLS];
     struct guest_command commands[TRANSFER_COMMANDS];
@@ -113,11 +120,19 @@ static bool transfer_has_commands(struct transfer_state *s) {
 static bool transfer_range(VkDeviceSize limit,VkDeviceSize offset,VkDeviceSize size) {
     return offset<=limit && size<=limit-offset && size;
 }
+static bool transfer_memory_bound(struct transfer_state *s,VkDeviceMemory memory)
+{
+    for(size_t i=0;i<TRANSFER_BUFFERS;i++) if(s->buffers[i].memory==memory) return true;
+    for(size_t i=0;i<TRANSFER_IMAGES;i++) if(s->images[i].memory==memory) return true;
+    return false;
+}
 static void transfer_cleanup(struct device_record *d)
 {
     struct transfer_state *s=&transfer[d-devices];
     for(size_t i=0;i<TRANSFER_POOLS;i++) if(s->pools[i].handle) vkDestroyCommandPool(d->handle,s->pools[i].handle,NULL);
     for(size_t i=0;i<TRANSFER_BUFFERS;i++) if(s->buffers[i].handle) vkDestroyBuffer(d->handle,s->buffers[i].handle,NULL);
+    for(size_t i=0;i<TRANSFER_VIEWS;i++) if(s->views[i].handle) vkDestroyImageView(d->handle,s->views[i].handle,NULL);
+    for(size_t i=0;i<TRANSFER_IMAGES;i++) if(s->images[i].handle) vkDestroyImage(d->handle,s->images[i].handle,NULL);
     for(size_t i=0;i<TRANSFER_MEMORY;i++) if(s->memory[i].handle) {
         if(s->memory[i].mapped) vkUnmapMemory(d->handle,s->memory[i].handle);
         vkFreeMemory(d->handle,s->memory[i].handle,NULL);
@@ -201,8 +216,7 @@ void NT_MS_ABI nt_vkFreeMemory(VkDevice device,VkDeviceMemory memory,const VkAll
     struct transfer_state *s=transfer_find(device,NULL);
     struct guest_memory *m=transfer_memory(s,memory);
     if(m && !m->mapped) {
-        bool bound=false;
-        for(size_t i=0;i<TRANSFER_BUFFERS;i++) if(s->buffers[i].memory==memory) bound=true;
+        bool bound=transfer_memory_bound(s,memory);
         if(!bound) {vkFreeMemory(device,memory,NULL);s->bytes-=m->size;*m=(struct guest_memory){0};}
     }
     pthread_mutex_unlock(&lock);
@@ -215,8 +229,7 @@ VkResult NT_MS_ABI nt_vkBindBufferMemory(VkDevice device,VkBuffer buffer,VkDevic
     struct guest_memory *m=transfer_memory(s,memory);
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
     if(b && m && !b->memory && !transfer_has_commands(s)) {
-        bool bound=false;
-        for(size_t i=0;i<TRANSFER_BUFFERS;i++) if(s->buffers[i].memory==memory) bound=true;
+        bool bound=transfer_memory_bound(s,memory);
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device,buffer,&req);
         if(!bound && req.alignment && offset%req.alignment==0 && (req.memoryTypeBits&(1u<<m->type)) &&
@@ -584,7 +597,7 @@ VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitI
     if(r==VK_SUCCESS) {
         *slot=(struct guest_submission){fence,temporary,commands,waits,signals};
         for(size_t i=0;i<TRANSFER_COMMANDS;i++) if(commands&(1u<<i)) {
-            guest_wsi_submit_apply(d,&s->commands[i]);s->commands[i].state=CMD_PENDING;
+            guest_wsi_submit_apply(d,queue,&s->commands[i]);s->commands[i].state=CMD_PENDING;
         }
         for(size_t i=0;i<TRANSFER_SEMAPHORES;i++) {
             if(waits&(1u<<i)) s->semaphores[i].state=SEM_WAIT_SUBMITTED;

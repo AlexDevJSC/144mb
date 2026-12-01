@@ -31,6 +31,7 @@ static struct device_record *device_find(VkDevice h) {
     return NULL;
 }
 #include "vulkan_transfer.inc"
+#include "vulkan_image_guest.inc"
 #include "vulkan_wsi_guest.inc"
 #include "vulkan_swap_guest.inc"
 
@@ -235,11 +236,11 @@ VkResult NT_MS_ABI nt_vkDeviceWaitIdle(VkDevice device) {
     pthread_mutex_unlock(&lock); return result;
 }
 static const char *const global_names[]={"vkGetInstanceProcAddr","vkCreateInstance","vkEnumerateInstanceVersion","vkEnumerateInstanceExtensionProperties","vkEnumerateInstanceLayerProperties",NULL};
-static const char *const instance_names[]={"vkDestroyInstance","vkEnumeratePhysicalDevices","vkGetPhysicalDeviceProperties","vkGetPhysicalDeviceFeatures","vkGetPhysicalDeviceMemoryProperties","vkGetPhysicalDeviceQueueFamilyProperties","vkEnumerateDeviceExtensionProperties","vkCreateDevice",NULL};
+static const char *const instance_names[]={"vkDestroyInstance","vkEnumeratePhysicalDevices","vkGetPhysicalDeviceProperties","vkGetPhysicalDeviceFeatures","vkGetPhysicalDeviceMemoryProperties","vkGetPhysicalDeviceQueueFamilyProperties","vkEnumerateDeviceExtensionProperties","vkCreateDevice","vkGetPhysicalDeviceFormatProperties","vkGetPhysicalDeviceImageFormatProperties",NULL};
 static const char *const surface_names[]={"vkDestroySurfaceKHR","vkGetPhysicalDeviceSurfaceSupportKHR","vkGetPhysicalDeviceSurfaceCapabilitiesKHR","vkGetPhysicalDeviceSurfaceFormatsKHR","vkGetPhysicalDeviceSurfacePresentModesKHR",NULL};
 static const char *const win32_names[]={"vkCreateWin32SurfaceKHR","vkGetPhysicalDeviceWin32PresentationSupportKHR",NULL};
 static const char *const swap_names[]={"vkCreateSwapchainKHR","vkDestroySwapchainKHR","vkGetSwapchainImagesKHR","vkAcquireNextImageKHR","vkQueuePresentKHR",NULL};
-static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle","vkCreateBuffer","vkDestroyBuffer","vkGetBufferMemoryRequirements","vkAllocateMemory","vkFreeMemory","vkBindBufferMemory","vkMapMemory","vkUnmapMemory","vkCreateCommandPool","vkDestroyCommandPool","vkAllocateCommandBuffers","vkFreeCommandBuffers","vkBeginCommandBuffer","vkEndCommandBuffer","vkResetCommandBuffer","vkCmdFillBuffer","vkCmdCopyBuffer","vkCreateFence","vkDestroyFence","vkGetFenceStatus","vkResetFences","vkWaitForFences","vkQueueSubmit","vkCreateSemaphore","vkDestroySemaphore","vkCmdPipelineBarrier","vkCmdClearColorImage",NULL};
+static const char *const device_names[]={"vkGetDeviceProcAddr","vkDestroyDevice","vkGetDeviceQueue","vkQueueWaitIdle","vkDeviceWaitIdle","vkCreateBuffer","vkDestroyBuffer","vkGetBufferMemoryRequirements","vkAllocateMemory","vkFreeMemory","vkBindBufferMemory","vkMapMemory","vkUnmapMemory","vkCreateCommandPool","vkDestroyCommandPool","vkAllocateCommandBuffers","vkFreeCommandBuffers","vkBeginCommandBuffer","vkEndCommandBuffer","vkResetCommandBuffer","vkCmdFillBuffer","vkCmdCopyBuffer","vkCreateFence","vkDestroyFence","vkGetFenceStatus","vkResetFences","vkWaitForFences","vkQueueSubmit","vkCreateSemaphore","vkDestroySemaphore","vkCmdPipelineBarrier","vkCmdClearColorImage","vkCreateImage","vkDestroyImage","vkGetImageMemoryRequirements","vkBindImageMemory","vkCreateImageView","vkDestroyImageView","vkCmdCopyImageToBuffer",NULL};
 static bool named(const char *name,const char *const *list) {
     if(!name) return false;
     for(;*list;list++) if(!strcmp(name,*list)) return true;
