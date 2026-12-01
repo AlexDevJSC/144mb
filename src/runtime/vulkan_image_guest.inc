@@ -182,3 +182,30 @@ void NT_MS_ABI nt_vkCmdCopyImageToBuffer(VkCommandBuffer command,VkImage image,V
     }
     pthread_mutex_unlock(&lock);
 }
+
+/* Upload a tightly packed full image from a bound transfer-source buffer.
+ * Shares the existing explicit image layout and queue ownership contract. */
+void NT_MS_ABI nt_vkCmdCopyBufferToImage(VkCommandBuffer command,VkBuffer buffer,VkImage image,
+    VkImageLayout layout,uint32_t count,const VkBufferImageCopy *regions)
+{
+    pthread_mutex_lock(&lock);
+    struct transfer_state *s=NULL;
+    struct guest_command *c=transfer_command(command,&s);
+    struct guest_image *im=transfer_image(s,image);
+    struct guest_buffer *b=transfer_buffer(s,buffer);
+    if(c && c->state==CMD_RECORDING) {
+        if(im && im->memory && (im->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+           b && b->memory && (b->usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT) &&
+           c->wsi_image==image && c->layout==layout && layout==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+           count==1 && regions && !(regions->bufferOffset&3) && !regions->bufferRowLength && !regions->bufferImageHeight &&
+           regions->imageSubresource.aspectMask==VK_IMAGE_ASPECT_COLOR_BIT && !regions->imageSubresource.mipLevel &&
+           !regions->imageSubresource.baseArrayLayer && regions->imageSubresource.layerCount==1 &&
+           !regions->imageOffset.x && !regions->imageOffset.y && !regions->imageOffset.z &&
+           regions->imageExtent.width==im->extent.width && regions->imageExtent.height==im->extent.height &&
+           regions->imageExtent.depth==1 && transfer_range(b->size,regions->bufferOffset,
+               (uint64_t)im->extent.width*im->extent.height*4))
+            vkCmdCopyBufferToImage(command,buffer,image,layout,count,regions);
+        else c->state=CMD_POISONED;
+    }
+    pthread_mutex_unlock(&lock);
+}

@@ -389,3 +389,25 @@ recorte, oldSwapchain guest y benchmark CI se incorporaron después:
 requieren su propia validación. No acreditar HEAD nuevo con CI anterior.
 Contenedor local: GCC 14.2, kernel 6.18.64, sin SDK Vulkan/SDL/vkd3d,
 MinGW, DNS GitHub ni /dev/ntsync. Sin mediciones físicas.
+
+## Modelo 6.2.1 — subida de imágenes y auditoría de familia
+
+Continuación de #231 fusionado en b2beff1. Dos exports Vulkan nuevos:
+vkCmdCopyBufferToImage copia realmente un buffer transfer-source a una
+imagen 2D RGBA/BGRA8 completa, con memoria vinculada, layout explícito,
+región única y límites validados; vkResetCommandPool recicla buffers
+retirados y elimina referencias registradas sin sustituir sus handles.
+No se amplía la versión Vulkan anunciada, ni el acceso al kernel.
+El fixture PE existente verifica clear, subida de 256 bytes no uniformes,
+readback exacto, rechazo de offset fuera de rango y reutilización del pool.
+No se añade readback a la ruta de presentación.
+
+La auditoría PE añade --all-imports y --exports (sin mapear/ejecutar DLL).
+El manifest schema 2 clasifica aristas por símbolo exacto, ordinal, módulo
+hermano, forwarder, coincidencia nativa o ausencia. Una DLL hermana tiene
+precedencia en la hipótesis de familia upstream, aunque exista un export
+nativo homónimo. Los forwarders permanecen sin resolver; el manifest no
+prueba ABI, imports dinámicos, delay-load, inicialización ni licencias
+transitivas y no concede admisión. Pruebas sintéticas de tablas PE y
+clasificación incluidas. El PR nuevo requiere CI propia; no acredita
+hardware real ni ejecución de DXVK/VKD3D-Proton.

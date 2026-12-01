@@ -36,6 +36,7 @@ VkResult NT_MS_ABI nt_vkMapMemory(VkDevice device,VkDeviceMemory memory,VkDevice
 void NT_MS_ABI nt_vkUnmapMemory(VkDevice device,VkDeviceMemory memory);
 VkResult NT_MS_ABI nt_vkCreateCommandPool(VkDevice device,const VkCommandPoolCreateInfo *info,
     const VkAllocationCallbacks *allocator,VkCommandPool *out);
+VkResult NT_MS_ABI nt_vkResetCommandPool(VkDevice device,VkCommandPool pool,VkCommandPoolResetFlags flags);
 void NT_MS_ABI nt_vkDestroyCommandPool(VkDevice device,VkCommandPool pool,const VkAllocationCallbacks *allocator);
 VkResult NT_MS_ABI nt_vkAllocateCommandBuffers(VkDevice device,const VkCommandBufferAllocateInfo *info,VkCommandBuffer *out);
 void NT_MS_ABI nt_vkFreeCommandBuffers(VkDevice device,VkCommandPool pool,uint32_t count,const VkCommandBuffer *commands);
@@ -88,6 +89,8 @@ VkResult NT_MS_ABI nt_vkBindImageMemory(VkDevice device,VkImage image,VkDeviceMe
 VkResult NT_MS_ABI nt_vkCreateImageView(VkDevice device,const VkImageViewCreateInfo *info,
     const VkAllocationCallbacks *allocator,VkImageView *out);
 void NT_MS_ABI nt_vkDestroyImageView(VkDevice device,VkImageView view,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkCmdCopyBufferToImage(VkCommandBuffer command,VkBuffer buffer,VkImage image,VkImageLayout layout,
+    uint32_t count,const VkBufferImageCopy *regions);
 void NT_MS_ABI nt_vkCmdCopyImageToBuffer(VkCommandBuffer command,VkImage image,VkImageLayout layout,
     VkBuffer buffer,uint32_t count,const VkBufferImageCopy *regions);
 VkResult NT_MS_ABI nt_vkCreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo *info,

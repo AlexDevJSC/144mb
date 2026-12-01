@@ -11,13 +11,13 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
 #define GET(name) PFN_##name name=(PFN_##name)gdpa(device,#name); if(!name) return 20
     GET(vkCreateBuffer);GET(vkDestroyBuffer);GET(vkGetBufferMemoryRequirements);
     GET(vkAllocateMemory);GET(vkFreeMemory);GET(vkBindBufferMemory);GET(vkMapMemory);GET(vkUnmapMemory);
-    GET(vkCreateCommandPool);GET(vkDestroyCommandPool);GET(vkAllocateCommandBuffers);GET(vkFreeCommandBuffers);
+    GET(vkCreateCommandPool);GET(vkDestroyCommandPool);GET(vkResetCommandPool);GET(vkAllocateCommandBuffers);GET(vkFreeCommandBuffers);
     GET(vkBeginCommandBuffer);GET(vkEndCommandBuffer);GET(vkResetCommandBuffer);
     GET(vkCmdFillBuffer);GET(vkCmdCopyBuffer);GET(vkCreateFence);GET(vkDestroyFence);
     GET(vkGetFenceStatus);GET(vkResetFences);GET(vkWaitForFences);GET(vkQueueSubmit);
     GET(vkCreateSemaphore);GET(vkDestroySemaphore);
     GET(vkCreateImage);GET(vkDestroyImage);GET(vkGetImageMemoryRequirements);GET(vkBindImageMemory);
-    GET(vkCreateImageView);GET(vkDestroyImageView);GET(vkCmdPipelineBarrier);GET(vkCmdClearColorImage);GET(vkCmdCopyImageToBuffer);
+    GET(vkCreateImageView);GET(vkDestroyImageView);GET(vkCmdPipelineBarrier);GET(vkCmdClearColorImage);GET(vkCmdCopyImageToBuffer);GET(vkCmdCopyBufferToImage);
 #undef GET
     PFN_vkGetPhysicalDeviceMemoryProperties get_memory=(PFN_vkGetPhysicalDeviceMemoryProperties)
         vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceMemoryProperties");
@@ -145,7 +145,35 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
     words=pixels;
     for(uint32_t i=0;i<64;i++) if(words[i]!=UINT32_C(0xff0000ff)) return 50;
     vkUnmapMemory(device,memory[1]);
-    if(vkResetCommandBuffer(command,0)!=VK_SUCCESS) return 51;
+    /* Reuse the pool, upload the original nonuniform buffer, then verify
+     * every GPU image byte through the diagnostic readback. */
+    if(vkResetCommandPool(device,pool,0)!=VK_SUCCESS ||
+       vkResetFences(device,1,&fence)!=VK_SUCCESS ||
+       vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 51;
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&barrier);
+    vkCmdCopyBufferToImage(command,buffers[0],image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&barrier);
+    vkCmdCopyImageToBuffer(command,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffers[1],1,&region);
+    if(vkEndCommandBuffer(command)!=VK_SUCCESS || vkQueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS ||
+       vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_C(10000000000))!=VK_SUCCESS) return 52;
+    if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 53;
+    words=pixels;
+    for(uint32_t i=0;i<64;i++) if(words[i]!=(i^UINT32_C(0xa5a51234))) return 54;
+    vkUnmapMemory(device,memory[1]);
+    if(vkResetCommandPool(device,pool,0)!=VK_SUCCESS ||
+       vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 55;
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&barrier);
+    VkBufferImageCopy invalid_region=region;
+    invalid_region.bufferOffset=4; /* 256 bytes do not fit from offset four */
+    vkCmdCopyBufferToImage(command,buffers[0],image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&invalid_region);
+    if(vkEndCommandBuffer(command)==VK_SUCCESS || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE)==VK_SUCCESS ||
+       vkResetCommandPool(device,pool,0)!=VK_SUCCESS) return 56;
     vkDestroyImageView(device,view,NULL);vkDestroyImage(device,image,NULL);vkFreeMemory(device,im_memory,NULL);
     if(vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 37;
     vkCmdFillBuffer(command,buffers[1],256,4,0); /* out of range: poison, never submit */
