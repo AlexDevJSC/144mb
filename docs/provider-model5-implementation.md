@@ -270,3 +270,63 @@ validar el código nuevo; los resultados del head anterior no lo
 certifican. El checkout local sigue bloqueado por DNS y no hay MinGW.
 Ninguna familia upstream se declara integrada ni ningún hito integral
 hasta cerrar sus bloqueos y completar las pruebas correspondientes.
+
+
+## Cuarta fase — proveedores, registro, MSI y presentación (2026-12-01)
+
+Base comprobada: a0d733c6b18d1606e4e6a957a7b3a795027f0605.
+Los tres workflows de la tercera fase terminaron correctamente. La
+cuarta fase necesita resultados propios.
+
+| Hito | Incremento implementado | Pendiente |
+| --- | --- | --- |
+| M5-02 | msitools/libmsi del sistema para leer MSI; libarchive para CAB; puente Win64 a Vulkan nativo con 18 exports, instancias, dispositivos, colas, resolución controlada y ciclo de vida | Catálogo firmado, Vulkan 1.3, extensiones, comandos/recursos, WSI, DXVK y VKD3D-Proton reales |
+| M5-04 | Transacción offline del árbol Registry completo, validación de reglas y readback antes de renameat2(EXCHANGE); primera creación con NOREPLACE; conversión de tipo explícita | KTM y transacciones desde PE, ACL, WOW64, FS4, escritores no cooperantes, recuperación automática tras caída |
+| M5-06 | Swapchain HWND D3D12 con 2–4 imágenes RGBA8, copy-to-readback, fence, presentación SDL y ResizeBuffers; GetPixel; fixture PE de colores y redimensionado | WSI directo, D3D11, sincronización avanzada, formatos HDR, tearing, pantalla completa, GPU AMD física y proveedores DXVK/VKD3D-Proton |
+| M5-07 | Inspección real de File/Media y despliegue de CAB interno con hashes por archivo y publicación de perfil nuevo; fixture MSI construido con msibuild | Motor de secuencias, Directory/Feature/Component, acciones, registro de producto, actualización/reparación/desinstalación y FS4 gestionado |
+
+El puente Vulkan solo expone un subconjunto experimental de Vulkan 1.0.
+No es una implementación Vulkan conforme, ni admite las extensiones
+que requieren DXVK o VKD3D-Proton. Los punteros que devuelve GIPA/GDPA
+pasan por el resolver de exports NT, no son punteros ELF entregados al
+PE. No hay fallback a DLL externas para vulkan-1.dll. La implementación
+usa los handles nativos bajo una tabla acotada y un lock; no constituye
+una barrera de seguridad frente a PE malicioso dentro del proceso.
+
+La presentación copia píxeles de la GPU por CPU hacia el GDI/SDL
+existente; es síncrona, no zero-copy, no ofrece sincronización vertical
+ni acredita rendimiento de juegos. No se mezcla la ABI COM de
+proveedores gráficos extranjeros. El fixture comprueba los píxeles de
+dos frames y el rechazo de resize con referencia externa viva.
+
+La transacción del registro solo se admite con el perfil inactivo y
+sin metadatos gestionados que el escáner no pueda copiar. El intercambio
+de directorios es atómico para la publicación, pero no es un WAL de
+recuperación: un fallo después del intercambio puede haber publicado
+el árbol nuevo y dejado la copia anterior. No reintentar a ciegas.
+La exclusión depende del lease cooperante; detener lanzamientos directos.
+
+Ejemplo de uso MSI (hashes completos y de origen confiable):
+
+    ntnative-provision inspect-msi demo --file package.msi --sha256 HASH_MSI
+    ntnative-provision install-msi-payload demo --file package.msi --sha256 HASH_MSI --offline-confirm --new-app demo-installed --msi-file 'Payload=Program Files/Demo/payload.bin=HASH_FILE'
+
+Instalar msitools desde la distribución si no está disponible. Solo
+paquetes de confianza: msiinfo es un parser nativo del host, ejecutado
+como usuario con límites de recursos, no aislado como un PE. La
+integridad SHA256 no demuestra autenticidad. Se rechazan CAB externos,
+tablas no admitidas y destinos existentes. El despliegue exige mapa
+explícito para todos los File rows; no interpreta ni ejecuta secuencias
+MSI y no registra el producto como instalado.
+
+Pruebas dirigidas:
+    
+    make check-nt-registry-mutation check-nt-environment
+    make check-nt-msi-payload-required
+    make check-pe-graphics
+
+El último target también ejecuta el fixture Vulkan PE. CI instala
+msitools y selecciona Lavapipe para el gate gráfico. Ninguna prueba de
+esta revisión se declara exitosa sin resultado de CI. No se fusiona el
+PR hasta revisar resultados. Continúan pendientes las pruebas físicas
+y diferenciales.
