@@ -58,6 +58,24 @@ class Environment(unittest.TestCase):
         self.call('open','--profile','demo',code=2)
         self.call('provision','plan','demo'); self.call('provision','apply','demo','--offline-confirm',code=2)
         self.call('provision','apply','demo','--offline-confirm','--replace-registry'); self.reg('verify')
+    def test_atomic_registry_transaction(self):
+        self.reg('apply','demo','--offline-confirm')
+        drive=self.drive('demo')
+        text_file=drive/'Registry/HKCU/Software/Demo/Text.sz'
+        number_file=drive/'Registry/HKLM/Software/Number.dword'
+        original=self.rules.read_text()
+        # A conflicting value in a later rule must not publish the first.
+        self.rules.write_text(original.replace('hola','new').replace('type="dword"\nvalue=4294967295','type="sz"\nvalue="converted"'))
+        self.reg('apply','demo','--offline-confirm','--replace',code=2)
+        self.assertEqual(text_file.read_bytes(),b'hola')
+        self.assertEqual(number_file.read_bytes(),b'4294967295')
+        self.reg('apply','demo','--offline-confirm','--replace','--replace-type')
+        self.assertEqual(text_file.read_bytes(),b'new')
+        self.assertFalse(number_file.exists())
+        self.assertEqual(number_file.with_suffix('.sz').read_bytes(),b'converted')
+        self.reg('verify')
+        self.assertFalse(list(drive.parent.glob('.registry-txn-*')))
+
     def test_installer_publish_new_only(self):
         self.reg('apply','demo','--offline-confirm')
         source=self.drive('demo')
