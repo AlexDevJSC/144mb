@@ -22,7 +22,7 @@ typedef int32_t hr;
 enum { ENGINE_MAX=4,VOICE_MAX=32,MASTER=1,SOURCE=2,SUBMIX=3 };
 struct engine {const nt_guest_proc *vt;FAudio *native;unsigned refs,version;};
 struct voice {const nt_guest_proc *vt;FAudioVoice *native;struct engine *owner;
-    unsigned kind,channels,frame,rate;float max_ratio;};
+    unsigned kind,channels,frame,rate;float max_ratio;uint32_t flags;};
 struct guest_buffer {uint32_t flags,bytes;const uint8_t *data;
     uint32_t play_begin,play_length,loop_begin,loop_length,loop_count;void *context;};
 struct guest_state {void *context;uint32_t queued;uint64_t samples;};
@@ -114,7 +114,7 @@ static hr NT_MS_ABI master_create(void *self,void **out,uint32_t channels,uint32
         result=(hr)FAudio_CreateMasteringVoice8(e->native,&native,channels,rate,0,NULL,NULL,(FAudioStreamCategory)category);
         if(!result && native) {
             FAudioVoiceDetails d;FAudioVoice_GetVoiceDetails(native,&d);
-            *v=(struct voice){master_vt,native,e,MASTER,d.InputChannels,0,d.InputSampleRate,0};*out=v;
+            *v=(struct voice){master_vt,native,e,MASTER,d.InputChannels,0,d.InputSampleRate,0,0};*out=v;
         } else if(!result)result=INVALID;
     }
     pthread_mutex_unlock(&lock);return result;
@@ -124,7 +124,7 @@ static hr NT_MS_ABI source_create(void *self,void **out,const void *format,uint3
 {
     if(!out || !format)return BAD;
     *out=NULL;
-    if(flags || callback || sends || effects)return UNSUPPORTED;
+    if((flags&~8u) || callback || sends || effects)return UNSUPPORTED;
     FAudioWaveFormatEx fmt={0};memcpy(&fmt,format,16); /* PCM fields, no read beyond PCMWAVEFORMAT */
     if((fmt.wFormatTag!=1 && fmt.wFormatTag!=3) ||
        (fmt.wFormatTag==3 && fmt.wBitsPerSample!=32) ||
@@ -136,9 +136,9 @@ static hr NT_MS_ABI source_create(void *self,void **out,const void *format,uint3
     pthread_mutex_lock(&lock);struct engine *e=engine_find(self);struct voice *v=voice_free();hr result=INVALID;
     if(e && master_find(e) && v) {
         FAudioSourceVoice *native=NULL;
-        result=(hr)FAudio_CreateSourceVoice(e->native,&native,&fmt,0,ratio,NULL,NULL,NULL);
+        result=(hr)FAudio_CreateSourceVoice(e->native,&native,&fmt,flags,ratio,NULL,NULL,NULL);
         if(!result && native) {
-            *v=(struct voice){source_vt,native,e,SOURCE,fmt.nChannels,fmt.nBlockAlign,fmt.nSamplesPerSec,ratio};*out=v;
+            *v=(struct voice){source_vt,native,e,SOURCE,fmt.nChannels,fmt.nBlockAlign,fmt.nSamplesPerSec,ratio,flags};*out=v;
         } else if(!result)result=INVALID;
     }
     pthread_mutex_unlock(&lock);return result;
@@ -148,12 +148,12 @@ static hr NT_MS_ABI submix_create(void *self,void **out,uint32_t channels,uint32
 {
     if(!out)return BAD;
     *out=NULL;
-    if(flags || sends || effects || !channels || channels>8 || rate<8000 || rate>192000)return UNSUPPORTED;
+    if((flags&~8u) || sends || effects || !channels || channels>8 || rate<8000 || rate>192000)return UNSUPPORTED;
     pthread_mutex_lock(&lock);struct engine *e=engine_find(self);struct voice *v=voice_free();hr result=INVALID;
     if(e && master_find(e) && v) {
         FAudioSubmixVoice *native=NULL;
-        result=(hr)FAudio_CreateSubmixVoice(e->native,&native,channels,rate,0,stage,NULL,NULL);
-        if(!result && native){*v=(struct voice){submix_vt,native,e,SUBMIX,channels,0,rate,0};*out=v;}
+        result=(hr)FAudio_CreateSubmixVoice(e->native,&native,channels,rate,flags,stage,NULL,NULL);
+        if(!result && native){*v=(struct voice){submix_vt,native,e,SUBMIX,channels,0,rate,0,flags};*out=v;}
         else if(!result)result=INVALID;
     }
     pthread_mutex_unlock(&lock);return result;
@@ -174,8 +174,8 @@ static hr NT_MS_ABI outputs(void *self,const void *sends)
 {pthread_mutex_lock(&lock);struct voice *v=voice_find(self);hr r=v && v->kind!=MASTER && !sends?(hr)FAudioVoice_SetOutputVoices(v->native,NULL):UNSUPPORTED;pthread_mutex_unlock(&lock);return r;}
 static hr NT_MS_ABI effects(void *self,const void *chain)
 {pthread_mutex_lock(&lock);struct voice *v=voice_find(self);hr r=v && !chain?(hr)FAudioVoice_SetEffectChain(v->native,NULL):UNSUPPORTED;pthread_mutex_unlock(&lock);return r;}
-/* No effects/filters are admitted in this revision. Typed refusals keep
- * every vtable slot intact without returning a successful fake operation. */
+/* XAPO effects require an additional COM bridge. Filters are native
+ * FAudio operations on voices created with USEFILTER. */
 static hr NT_MS_ABI effect_switch(void *s,uint32_t i,uint32_t o){(void)s;(void)i;(void)o;return UNSUPPORTED;}
 static void NT_MS_ABI effect_state(void *s,uint32_t i,int32_t *out){(void)s;(void)i;if(out)*out=0;}
 static hr NT_MS_ABI effect_set(void *s,uint32_t i,const void *p,uint32_t n,uint32_t o)
@@ -183,12 +183,25 @@ static hr NT_MS_ABI effect_set(void *s,uint32_t i,const void *p,uint32_t n,uint3
 static hr NT_MS_ABI effect_get(void *s,uint32_t i,void *p,uint32_t n)
 {(void)s;(void)i;(void)p;(void)n;return UNSUPPORTED;}
 static hr NT_MS_ABI filter_set(void *s,const void *p,uint32_t o)
-{(void)s;(void)p;(void)o;return UNSUPPORTED;}
+{
+    if(!p || o==UINT32_MAX)return BAD;
+    FAudioFilterParameters d;memcpy(&d,p,sizeof(d));
+    if((unsigned)d.Type>3 || !isfinite(d.Frequency) || d.Frequency<0 || d.Frequency>1 ||
+       !isfinite(d.OneOverQ) || d.OneOverQ<=0 || d.OneOverQ>1.5f)return BAD;
+    pthread_mutex_lock(&lock);struct voice *v=voice_find(s);
+    hr result=v && (v->flags&8u)?(hr)FAudioVoice_SetFilterParameters(v->native,&d,o):INVALID;
+    pthread_mutex_unlock(&lock);return result;
+}
 static void NT_MS_ABI filter_get(void *s,void *p)
-{(void)s;if(p){const FAudioFilterParameters d={0,1.0f,1.0f};memcpy(p,&d,sizeof(d));}}
+{
+    if(!p)return;
+    pthread_mutex_lock(&lock);struct voice *v=voice_find(s);
+    if(v && (v->flags&8u)){FAudioFilterParameters d;FAudioVoice_GetFilterParameters(v->native,&d);memcpy(p,&d,sizeof(d));}
+    pthread_mutex_unlock(&lock);
+}
 static hr NT_MS_ABI output_filter_set(void *s,void *d,const void *p,uint32_t o)
-{(void)d;return filter_set(s,p,o);}
-static void NT_MS_ABI output_filter_get(void *s,void *d,void *p){(void)d;filter_get(s,p);}
+{(void)s;(void)d;(void)p;(void)o;return UNSUPPORTED;}
+static void NT_MS_ABI output_filter_get(void *s,void *d,void *p){(void)s;(void)d;(void)p;}
 static hr NT_MS_ABI volume_set(void *self,float value,uint32_t op)
 {
     if(!isfinite(value) || fabsf(value)>16777216.0f || op==UINT32_MAX)return BAD;

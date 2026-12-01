@@ -37,7 +37,7 @@ static int run(const char *dll)
     if(make_master(engine,&master,2,48000,0,NULL,NULL,6) || !master)return 4;
     struct {uint16_t tag,channels;uint32_t rate,bytes;uint16_t align,bits,extra;} format={1,1,8000,16000,2,16,0};
     if(make_source(engine,&source,&format,0,2.0f,(void *)(uintptr_t)1,NULL,NULL)==0 || source)return 5;
-    if(make_source(engine,&source,&format,0,2.0f,NULL,NULL,NULL) || !source)return 6;
+    if(make_source(engine,&source,&format,8,2.0f,NULL,NULL,NULL) || !source)return 6;
     METHOD(source,12,volume_set_fn,set_volume);
     METHOD(source,13,volume_get_fn,get_volume);
     METHOD(source,19,start_fn,start);
@@ -45,17 +45,32 @@ static int run(const char *dll)
     METHOD(source,25,state_fn,get_state);
     METHOD(source,18,destroy_fn,destroy_source);
     METHOD(master,18,destroy_fn,destroy_master);
+    typedef HRESULT (WINAPI *filter_set_fn)(iface *,const void *,UINT32);
+    typedef void (WINAPI *filter_get_fn)(iface *,void *);
+    METHOD(source,8,filter_set_fn,set_filter);
+    METHOD(source,9,filter_get_fn,get_filter);
+    struct {uint32_t type;float frequency,q;} filter={0,0.5f,1.0f},actual={0};
+    if(set_filter(source,&filter,0))return 16;
+    get_filter(source,&actual);
+    if(actual.type!=filter.type || actual.frequency!=filter.frequency || actual.q!=filter.q)return 17;
     float volume=0;
     if(set_volume(source,0.5f,0))return 7;
     get_volume(source,&volume);if(volume!=0.5f)return 8;
     for(unsigned i=0;i<800;i++)pcm[i]=(int16_t)((i%40)*100-2000);
-    struct buffer b={.flags=0x40,.bytes=sizeof(pcm),.data=(const uint8_t *)pcm,.context=(void *)(uintptr_t)123};
+    struct buffer b={.flags=0,.bytes=sizeof(pcm),.data=(const uint8_t *)pcm,.context=(void *)(uintptr_t)123};
     if(submit(source,&b,NULL))return 9;
     struct state s={0};
     get_state(source,&s,0);if(s.queued!=1)return 10;
     if(start_engine(engine) || start(source,0,0))return 11;
     for(unsigned i=0;i<400;i++){get_state(source,&s,0);if(!s.queued)break;Sleep(10);}
     if(s.queued || s.samples<800)return 12;
+    /* EOS resets SamplesPlayed in FAudio; do not require a cumulative
+     * count across stream boundaries. Verify a separate EOS buffer. */
+    b.flags=0x40;
+    if(submit(source,&b,NULL))return 14;
+    get_state(source,&s,0);
+    for(unsigned i=0;i<400 && s.queued;i++){Sleep(10);get_state(source,&s,0);}
+    if(s.queued || s.samples!=0)return 15;
     destroy_source(source);destroy_master(master);
     if(release(engine)!=0 || !FreeLibrary(module))return 13;
     return 0;

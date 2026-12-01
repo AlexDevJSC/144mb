@@ -87,3 +87,11 @@ factory ABIs and verifies real queued PCM consumption in FAudio dummy
 output. Physical audio and CI of this head are required.
 References: Wine 11.0 include/xaudio2.idl and dlls/xaudio2_8,9 specs;
 FAudio include/FAudio.h (eef1236252441060be18eb4a801c3f4d288c300c).
+
+### Acceptance correction
+CI 46646832872 compiled the FAudio bridge, passed XInput and WinMM,
+and failed XAudio2 fixture code 12. Upstream FAudio resets totalSamples
+at EOS (src/FAudio_internal.c); test now checks non-EOS consumption and
+EOS reset independently. Native USEFILTER source/submix filters are
+also implemented via FAudio, with a PE round-trip check. This does not
+close XAPO or guest mixer callbacks.
