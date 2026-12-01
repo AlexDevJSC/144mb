@@ -52,7 +52,7 @@ dependencies=(git gcc binutils make pkgconf-pkg-config bubblewrap dejavu-sans-fo
               /usr/bin/flock /usr/bin/curl /usr/bin/sha256sum
               'pkgconfig(sdl2)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)'
               'pkgconfig(libcrypto)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' 'pkgconfig(FAudio)'
-              fluidsynth-libs libstdc++ mesa-vulkan-drivers fuse3 'pkgconfig(fuse3)' python3 libarchive openssl)
+              fluidsynth-libs libstdc++ mesa-vulkan-drivers fuse3 'pkgconfig(fuse3)' python3 python3-pyyaml libarchive openssl)
 missing=()
 for dependency in "${dependencies[@]}"; do
     if ! rpm -q --whatprovides "$dependency" >/dev/null 2>&1; then

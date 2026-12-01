@@ -186,9 +186,8 @@ def store(api, fd, root, ident, cfg, update=False):
     return key
 
 
-def lutris_profile(recipe, game_dir, ident, api, dependencies=None):
-    """Import the game block from a reviewed Lutris recipe in JSON form.
-    Never execute its installer, scripts, Wine prefix, environment or runner."""
+def read_lutris_recipe(recipe):
+    """Parse bounded data only, no YAML tags, aliases or duplicate keys."""
     fd=os.open(recipe,FILE)
     with os.fdopen(fd,"rb") as stream:
         info=os.fstat(stream.fileno())
@@ -201,7 +200,37 @@ def lutris_profile(recipe, game_dir, ident, api, dependencies=None):
             need(key not in result,"duplicate recipe key")
             result[key]=value
         return result
-    doc=json.loads(data.decode("utf-8"),object_pairs_hook=unique)
+    source=data.decode("utf-8")
+    if recipe.suffix.casefold() in (".yaml",".yml"):
+        try:
+            import yaml
+        except ImportError as e:
+            raise ValueError("YAML recipes require the distribution PyYAML package") from e
+        class Loader(yaml.SafeLoader):
+            pass
+        def mapping(loader,node):
+            return unique([(loader.construct_object(k,deep=True),loader.construct_object(v,deep=True))
+                           for k,v in node.value])
+        Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,mapping)
+        try:
+            depth=0
+            for index,event in enumerate(yaml.parse(source,Loader=Loader)):
+                need(index<4096,"YAML event bound exceeded")
+                need(not isinstance(event,yaml.AliasEvent) and
+                     not getattr(event,"anchor",None) and not getattr(event,"tag",None),
+                     "YAML anchors, aliases and explicit tags forbidden")
+                if isinstance(event,(yaml.MappingStartEvent,yaml.SequenceStartEvent)):
+                    depth+=1;need(depth<=16,"YAML nesting bound exceeded")
+                elif isinstance(event,(yaml.MappingEndEvent,yaml.SequenceEndEvent)):
+                    depth-=1
+            doc=yaml.load(source,Loader=Loader)
+        except (yaml.YAMLError,TypeError,RecursionError) as e:
+            raise ValueError("invalid bounded YAML recipe") from e
+    else:
+        try:
+            doc=json.loads(source,object_pairs_hook=unique)
+        except RecursionError as e:
+            raise ValueError("JSON nesting bound exceeded") from e
     need(type(doc) is dict,"Lutris recipe must be an object")
     # Lutris API exports may wrap the installer document in 'script'.
     need(doc.get("runner","wine")=="wine","only Windows Lutris profiles supported")
@@ -209,9 +238,26 @@ def lutris_profile(recipe, game_dir, ident, api, dependencies=None):
     need(type(body) is dict,"invalid Lutris script object")
     need(set(body)<= {"game","runner","name","version","slug","game_slug","description","notes","installer","files"},
          "unsupported Lutris keys; review before migration")
+    need(body.get("runner","wine")=="wine","unsupported runner")
+    return body
+
+
+def lutris_arguments(args):
+    if type(args) is str:
+        # Treat argument text as tokens, never execute a shell.
+        args=shlex.split(args,posix=True)
+    need(type(args) is list and len(args)<=256 and
+         all(type(x) is str and "\0" not in x and len(x)<=32767 and
+             "$GAMEDIR" not in x and "$WINEPREFIX" not in x for x in args),
+         "invalid arguments or unresolved Lutris variable")
+    return args
+
+
+def lutris_profile(recipe, game_dir, ident, api, dependencies=None):
+    """Migrate configuration only. Installer tasks use provision's separate gate."""
+    body=read_lutris_recipe(recipe)
     need(not body.get("installer") and not body.get("files"),
          "installer actions/files require a separately reviewed native dependency manifest")
-    need(body.get("runner","wine")=="wine","unsupported runner")
     game=body.get("game")
     need(type(game) is dict and "exe" in game and set(game)<= {"exe","args"},
          "only executable and arguments can be migrated; no prefix or environment")
@@ -224,12 +270,7 @@ def lutris_profile(recipe, game_dir, ident, api, dependencies=None):
     exe=(base/rel).resolve(strict=True)
     need(base.is_dir() and exe.is_relative_to(base) and exe.is_file() and exe.suffix.casefold()==".exe",
          "executable outside reviewed game directory")
-    args=game.get("args",[])
-    if type(args) is str:
-        # Lutris uses command line text; no shell expansion is performed.
-        args=shlex.split(args,posix=True)
-    need(type(args) is list and all(type(x) is str and "$GAMEDIR" not in x and "$WINEPREFIX" not in x for x in args),
-         "unresolved Lutris variable in arguments")
+    args=lutris_arguments(game.get("args",[]))
     cfg={"app_id":ident,"exe":str(exe),"args":args,"store":"lutris",
          "performance":True,"inhibit_idle":True,"io_priority":2}
     if dependencies:

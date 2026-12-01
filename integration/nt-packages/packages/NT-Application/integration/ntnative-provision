@@ -136,7 +136,7 @@ def check_postconditions(manifest,expected):
         if files.get(name)!=digest: raise ValueError('installer postcondition failed: '+name)
 
 
-def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected):
+def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected,*,steps=None):
     """Run on a disposable copy, publish a new app only after successful
     exit and explicit file hashes. Managed FS4 metadata is not copied.
     Never mutate the original or replace an existing destination."""
@@ -175,10 +175,13 @@ def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected):
             child_env['XDG_CONFIG_HOME']=str(config)
             # No external drive or UNC grants. Standard launcher isolation
             # still applies; this transaction covers only its C: data tree.
-            cmd=installer_command(env['tool']('ntnative-open'),cfg,target,arguments)
-            proc=subprocess.run(cmd,env=child_env,timeout=3600)
-            if proc.returncode:
-                return proc.returncode if proc.returncode>=0 else 128-proc.returncode
+            # Every reviewed step executes inside the SAME disposable
+            # profile. Publish only after all exits and final postconditions.
+            for executable,args in steps if steps is not None else [(target,arguments)]:
+                cmd=installer_command(env['tool']('ntnative-open'),cfg,executable,args)
+                proc=subprocess.run(cmd,env=child_env,timeout=3600)
+                if proc.returncode:
+                    return proc.returncode if proc.returncode>=0 else 128-proc.returncode
             fd=os.open(c,dir_flags)
             try:
                 result=env['scan'](fd)
@@ -290,7 +293,8 @@ def msi_metadata(package,reader=msiinfo):
             raise ValueError('unsupported file record')
         total+=size
         if total>MSI_MAX: raise ValueError('MSI payload exceeds byte limit')
-        sequences.add(sequence);files[file_id]={'name':name,'size':size,'sequence':sequence}
+        sequences.add(sequence);files[file_id]={'name':name,'size':size,'sequence':sequence,
+                                                'component':row.get('Component_','')}
     return {'tables':tables,'cabinet':cabinet[1:],'files':files,'bytes':total,
             'unsupported_tables':sorted(set(tables)-MSI_SAFE_TABLES),
             'standard_actions_executed':False,'custom_actions_executed':False}
@@ -315,6 +319,130 @@ def msi_file_map(items,metadata):
     if set(result)!=set(metadata['files']):
         raise ValueError('explicit path and SHA256 required for every MSI File row')
     return result
+
+
+def msi_standard_plan(package,metadata,reader=msiinfo):
+    """Compile the supported declarative MSI install sequence using libmsi.
+    No custom actions, conditions, external sources or arbitrary properties.
+    Fail closed on any unsupported required action rather than skip it."""
+    required={'Directory','Component','Feature','FeatureComponents','InstallExecuteSequence'}
+    if metadata['unsupported_tables'] or not required<=set(metadata['tables']):
+        raise ValueError('unsupported or missing MSI standard tables')
+    def indexed(table,key):
+        result={}
+        for row in msi_table(reader,package,table):
+            ident=row.get(key,'')
+            if not MSI_ID.fullmatch(ident) or ident in result:
+                raise ValueError('invalid MSI identity: '+table)
+            result[ident]=row
+        return result
+    dirs=indexed('Directory','Directory')
+    components=indexed('Component','Component')
+    features=indexed('Feature','Feature')
+    if not dirs or not components or not features:
+        raise ValueError('empty MSI directory/component/feature graph')
+    # Only unconditional, always-selected local features. No advertised,
+    # disabled, optional or source feature state to silently disregard.
+    for ident,row in features.items():
+        if row.get('Level')!='1' or row.get('Attributes','0') not in ('','0'):
+            raise ValueError('unsupported MSI feature selection: '+ident)
+        parent=row.get('Feature_Parent','')
+        seen={ident}
+        while parent:
+            if parent in seen or parent not in features: raise ValueError('invalid MSI feature graph')
+            seen.add(parent);parent=features[parent].get('Feature_Parent','')
+    included=set()
+    for row in msi_table(reader,package,'FeatureComponents'):
+        feature,component=row.get('Feature_',''),row.get('Component_','')
+        if feature not in features or component not in components:
+            raise ValueError('invalid MSI feature-component link')
+        included.add(component)
+    if included!=set(components): raise ValueError('unselected MSI components')
+    # Only file keypaths, unconditional components. No registry keypaths,
+    # transitive components, shared refcounts or permanent components.
+    for ident,row in components.items():
+        if row.get('Condition') or row.get('Attributes','0') not in ('','0','256'):
+            raise ValueError('unsupported MSI component condition/attributes')
+        key=row.get('KeyPath','')
+        if key and (key not in metadata['files'] or metadata['files'][key]['component']!=ident):
+            raise ValueError('unsupported MSI component keypath')
+    roots={'ProgramFilesFolder':'Program Files (x86)',
+           'ProgramFiles64Folder':'Program Files','CommonAppDataFolder':'ProgramData'}
+    resolved={}
+    def directory(ident,stack=()):
+        if ident in resolved:return resolved[ident]
+        if ident in stack or len(stack)>=32 or ident not in dirs:raise ValueError('invalid MSI directory graph')
+        row=dirs[ident];parent=row.get('Directory_Parent','')
+        if ident=='TARGETDIR':
+            if parent or row.get('DefaultDir')!='SourceDir':raise ValueError('invalid TARGETDIR')
+            value=''
+        elif ident in roots:
+            if parent!='TARGETDIR':raise ValueError('unsupported MSI standard directory parent')
+            value=roots[ident]
+        else:
+            if not parent:raise ValueError('unexpected MSI directory root')
+            base=directory(parent,stack+(ident,))
+            name=row.get('DefaultDir','')
+            if ':' in name:raise ValueError('separate MSI source directory unsupported')
+            name=name.split('|')[-1]
+            if name=='.':value=base
+            else:
+                if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_. -]{0,119}',name,re.ASCII) or name.endswith(('.', ' ')) or '..' in name:
+                    raise ValueError('invalid MSI directory name')
+                value=base+'/'+name if base else name
+        resolved[ident]=value;return value
+    for ident in dirs:directory(ident)
+    # This gate executes the bounded InstallFiles subset, not arbitrary
+    # standard actions. Explicit order and presence are mandatory.
+    allowed={'CostInitialize','FileCost','CostFinalize','InstallValidate',
+             'InstallInitialize','ProcessComponents','InstallFiles','InstallFinalize'}
+    actions=[];used=set();seqs=set()
+    for row in msi_table(reader,package,'InstallExecuteSequence'):
+        action=row.get('Action','')
+        if action not in allowed or action in used or row.get('Condition'):
+            raise ValueError('unsupported MSI execute action or condition: '+action)
+        try: seq=int(row.get('Sequence',''))
+        except ValueError as e:raise ValueError('invalid MSI sequence number') from e
+        if seq<=0 or seq in seqs:raise ValueError('invalid MSI sequence order')
+        used.add(action);seqs.add(seq);actions.append((seq,action))
+    order=[a for _,a in sorted(actions)]
+    expected=['CostInitialize','FileCost','CostFinalize','InstallValidate',
+              'InstallInitialize','InstallFiles','InstallFinalize']
+    if [a for a in order if a!='ProcessComponents']!=expected:
+        raise ValueError('incomplete or misordered MSI standard sequence')
+    if 'ProcessComponents' in order and not order.index('InstallInitialize')<order.index('ProcessComponents')<order.index('InstallFiles'):
+        raise ValueError('misordered ProcessComponents')
+    # UI/admin/advertise sequences are not silently ignored.
+    for table in ('InstallUISequence','AdminExecuteSequence','AdminUISequence','AdvtExecuteSequence'):
+        if table in metadata['tables'] and msi_table(reader,package,table):
+            raise ValueError('unsupported MSI alternate sequence: '+table)
+    # Do not silently ignore property-defined overrides or MSI transforms.
+    if 'Property' in metadata['tables']:
+        allowed_props={'ProductCode','ProductName','ProductVersion','Manufacturer','ProductLanguage','UpgradeCode'}
+        if any(row.get('Property') not in allowed_props for row in msi_table(reader,package,'Property')):
+            raise ValueError('unsupported MSI property override')
+    mapping={}
+    for file_id,record in metadata['files'].items():
+        component=components.get(record['component'])
+        if component is None:raise ValueError('unknown MSI file component')
+        base=directory(component.get('Directory_',''))
+        if not base:raise ValueError('file outside application directories')
+        mapping[file_id]=base+'/'+record['name']
+    # Reuse the existing Windows path, collision and reserved-name gate.
+    msi_file_map([ident+'='+path+'='+'0'*64 for ident,path in mapping.items()],metadata)
+    return {'paths':mapping,'sequence':order,'feature_count':len(features),
+            'component_count':len(components),'scope':'unconditional-local-installfiles'}
+
+
+def msi_standard_map(items,metadata,plan):
+    hashes={}
+    for item in items:
+        ident,sep,digest=item.partition('=')
+        if not sep or ident in hashes or not re.fullmatch(r'[0-9a-f]{64}',digest):
+            raise ValueError('expected unique MSI FILE_ID=SHA256')
+        hashes[ident]=digest
+    if set(hashes)!=set(plan['paths']):raise ValueError('explicit SHA256 required for every MSI file')
+    return msi_file_map([ident+'='+path+'='+hashes[ident] for ident,path in plan['paths'].items()],metadata)
 
 
 def install_msi_payload(env,deps,ident,new_id,package,metadata,mapping):
@@ -367,15 +495,103 @@ def install_msi_payload(env,deps,ident,new_id,package,metadata,mapping):
             'standard_actions_executed':False,'custom_actions_executed':False}
 
 
+def reviewed_lutris_plan(body,parse_args):
+    """Bounded local-only subset of the upstream installer task schema.
+    Never interpret arbitrary shell commands or Wine prefix settings."""
+    if type(body) is not dict:
+        raise ValueError('invalid Lutris recipe')
+    files=body.get('files')
+    tasks=body.get('installer')
+    if type(files) is not list or not 1<=len(files)<=8:
+        raise ValueError('1 to 8 reviewed local installer files required')
+    names=set()
+    for spec in files:
+        if type(spec) is not dict or len(spec)!=1:
+            raise ValueError('invalid Lutris file definition')
+        name,entry=next(iter(spec.items()))
+        if type(name) is not str or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}',name) or name in names:
+            raise ValueError('invalid or duplicate Lutris installer file ID')
+        if type(entry) is not str or not (entry.startswith('N/A:') or entry=='N/A'):
+            raise ValueError('only local-file Lutris installer selection supported')
+        names.add(name)
+    if type(tasks) is not list or not 1<=len(tasks)<=16:
+        raise ValueError('1 to 16 reviewed native wineexec tasks required')
+    plan=[]
+    for item in tasks:
+        if type(item) is not dict or set(item)!={'task'}:
+            raise ValueError('unsupported Lutris action')
+        task=item['task']
+        if (type(task) is not dict or set(task)-{'name','executable','args','description'} or
+            task.get('name')!='wineexec' or type(task.get('executable')) is not str or
+            task['executable'] not in names):
+            raise ValueError('unsupported Lutris task or executable')
+        plan.append((task['executable'],parse_args(task.get('args',[]))))
+    if {name for name,_ in plan}!=names:
+        raise ValueError('unused local installer file')
+    return plan
+
+
+def reviewed_lutris_install(body,source,parse_args):
+    plan=reviewed_lutris_plan(body,parse_args)
+    if len({name for name,_ in plan})!=1 or source.suffix.casefold()!='.exe':
+        raise ValueError('single local EXE required; use --local-file for multiple files')
+    if len(plan)!=1:
+        raise ValueError('single-task compatibility helper')
+    return plan[0][1]
+
+
+def local_lutris_files(items,plan):
+    result={}
+    for item in items:
+        ident,sep,value=item.partition('=')
+        path,sep2,digest=value.rpartition('=')
+        if not sep or not sep2 or ident in result or not path or not re.fullmatch(r'[0-9a-f]{64}',digest):
+            raise ValueError('expected unique ID=LOCAL_EXE=SHA256')
+        result[ident]=(Path(path),digest)
+    if set(result)!={name for name,_ in plan}:
+        raise ValueError('local file IDs must exactly match reviewed recipe')
+    return result
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe','inspect-msi','install-msi-payload')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); p.add_argument('--msi-file',action='append',default=[],metavar='FILE_ID=C_RELATIVE_PATH=SHA256'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe','install-lutris','inspect-msi','install-msi-payload','plan-msi-standard','install-msi-standard')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--recipe',type=Path); p.add_argument('--local-file',action='append',default=[],metavar='ID=LOCAL_EXE=SHA256'); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); p.add_argument('--msi-file',action='append',default=[],metavar='FILE_ID=C_RELATIVE_PATH=SHA256'); p.add_argument('--msi-hash',action='append',default=[],metavar='FILE_ID=SHA256'); a=p.parse_args()
     try:
         helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
         env=runpy.run_path(str(helper))
         tool=env['tool']; deps=runpy.run_path(str(tool('ntnative-deps'))); env['offline'](deps)
         launch=runpy.run_path(str(tool('ntnative-open'))); cfg=launch['catalog_profile'](a.profile)
-        if a.action in ('inspect-msi','install-msi-payload'):
+        if a.action=='install-lutris':
+            if not (a.recipe and a.offline_confirm and a.new_app) or a.argument or a.online or a.replace_registry or a.msi_file:
+                raise ValueError('install-lutris requires recipe, offline confirmation, new app and verified local EXE files')
+            installer_policy(cfg)
+            profile_api=runpy.run_path(str(tool('ntnative-profile')))
+            body=profile_api['read_lutris_recipe'](a.recipe)
+            plan=reviewed_lutris_plan(body,profile_api['lutris_arguments'])
+            names={name for name,_ in plan}
+            if a.local_file:
+                if a.file or a.sha256 or a.sidecar:
+                    raise ValueError('multi-file recipe cannot combine legacy file or sidecar options')
+                files=local_lutris_files(a.local_file,plan)
+            else:
+                if len(names)!=1 or not a.file or not a.sha256:
+                    raise ValueError('single file and SHA256 required, or --local-file for every ID')
+                files={next(iter(names)):(a.file,a.sha256)}
+            # Verify all sources before the first PE runs; keep all staging
+            # contexts alive through commit/rollback. Bound aggregate bytes.
+            if sum(path.stat().st_size for path,_ in files.values())>MAX_INSTALLER:
+                raise ValueError('aggregate installer budget exceeded')
+            with ExitStack() as stack:
+                staged={name:stack.enter_context(verified_installer(path,digest,a.sidecar))
+                        for name,(path,digest) in files.items()}
+                if sum(path.stat().st_size for path in staged.values())>MAX_INSTALLER:
+                    raise ValueError('aggregate staged budget exceeded')
+                steps=[(staged[name],args) for name,args in plan]
+                return install_new_profile(env,deps,launch,cfg,steps[0][0],steps[0][1],
+                                           deps['ident'](a.new_app),expected_files(a.expect_file),steps=steps)
+        if a.recipe or a.local_file: raise ValueError('--recipe/--local-file require install-lutris')
+        if a.msi_hash and a.action!='install-msi-standard':raise ValueError('--msi-hash requires install-msi-standard')
+        if a.action in ('inspect-msi','install-msi-payload','plan-msi-standard','install-msi-standard'):
             if not a.file or not a.sha256 or a.online or a.replace_registry or a.argument or a.sidecar or a.expect_file:
                 raise ValueError('MSI requires --file and --sha256, no EXE or online options')
             with verified_msi(a.file,a.sha256) as package:
@@ -384,11 +600,21 @@ def main():
                     if a.new_app or a.msi_file or a.offline_confirm:
                         raise ValueError('MSI inspection does not accept installation options')
                     print(json.dumps(metadata));return 0
+                if a.action=='plan-msi-standard':
+                    if a.new_app or a.msi_file or a.offline_confirm:raise ValueError('MSI plan is read-only')
+                    print(json.dumps(msi_standard_plan(package,metadata)));return 0
                 if not a.offline_confirm or not a.new_app:
                     raise ValueError('MSI payload install requires explicit offline confirmation and new app')
                 installer_policy(cfg)
-                mapping=msi_file_map(a.msi_file,metadata)
-                print(json.dumps(install_msi_payload(env,deps,cfg['app_id'],deps['ident'](a.new_app),package,metadata,mapping)))
+                plan=None
+                if a.action=='install-msi-standard':
+                    if a.msi_file:raise ValueError('standard plan computes destination paths')
+                    plan=msi_standard_plan(package,metadata)
+                    mapping=msi_standard_map(a.msi_hash,metadata,plan)
+                else:mapping=msi_file_map(a.msi_file,metadata)
+                result=install_msi_payload(env,deps,cfg['app_id'],deps['ident'](a.new_app),package,metadata,mapping)
+                if plan:result['standard_installfiles_committed']=True;result['plan']=plan
+                print(json.dumps(result))
                 return 0
         if a.msi_file: raise ValueError('--msi-file requires install-msi-payload')
         if a.action=='install-exe':

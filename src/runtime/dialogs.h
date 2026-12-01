@@ -30,6 +30,9 @@ intptr_t nt_runtime_control_message(uintptr_t handle, uint32_t message,
 bool nt_runtime_draw_controls(struct SDL_Surface *surface, uintptr_t parent, int offset);
 bool nt_runtime_dialog_input(uintptr_t parent, const struct nt_message *message, bool dialog);
 bool nt_runtime_focus_control(uintptr_t parent, uintptr_t control, bool previous);
+uintptr_t nt_runtime_control_focus(uintptr_t parent);
+uintptr_t nt_runtime_control_parent(uintptr_t handle);
+void nt_runtime_clear_control_focus(uintptr_t parent);
 uintptr_t nt_runtime_initial_dialog_focus(uintptr_t parent);
 uintptr_t nt_runtime_dialog_item(uintptr_t parent, int32_t id);
 uint16_t nt_runtime_dialog_default_id(uintptr_t parent);

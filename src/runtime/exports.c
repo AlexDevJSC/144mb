@@ -27,6 +27,7 @@
 #include "raw_input.h"
 #include "xinput_guest.h"
 #include "waveout_guest.h"
+#include "directinput_guest.h"
 #include "task_dialog.h"
 #include "windesktop.h"
 #ifdef NT_HAVE_WIC
@@ -41,6 +42,7 @@
 #include "display_config.h"
 #ifdef NT_HAVE_FAUDIO
 #include "x3daudio.h"
+#include "xaudio_guest.h"
 #endif
 
 #include <math.h>
@@ -635,6 +637,10 @@ static const struct runtime_export user32_exports[] = {
     WIN_EXPORT(DefWindowProcW),
     WIN_EXPORT(DispatchMessageW),
     WIN_EXPORT(GetActiveWindow),
+    WIN_EXPORT(GetFocus),
+    WIN_EXPORT(GetGUIThreadInfo),
+    WIN_EXPORT(AttachThreadInput),
+    WIN_EXPORT(SetFocus),
     WIN_EXPORT(GetAsyncKeyState),
     WIN_EXPORT(GetCapture),
     WIN_EXPORT(GetClipboardData),
@@ -661,6 +667,10 @@ static const struct runtime_export user32_exports[] = {
     WIN_EXPORT(RegisterClassExW),
     WIN_EXPORT(RegisterRawInputDevices),
     WIN_EXPORT(GetRawInputData),
+    WIN_EXPORT(GetRawInputDeviceList),
+    WIN_EXPORT(GetRegisteredRawInputDevices),
+    WIN_EXPORT(GetRawInputDeviceInfoA),
+    WIN_EXPORT(GetRawInputDeviceInfoW),
     WIN_EXPORT(ScreenToClient),
     WIN_EXPORT(SetCursor),
     WIN_EXPORT(SetCursorPos),
@@ -928,6 +938,19 @@ static const struct runtime_export fluid_exports[] = {
 #ifdef NT_HAVE_FAUDIO
 /* All legacy AMD64 X3DAudio DLLs expose the same two functions.
  * Resolve once to the FAudio-backed guest entry points. */
+/* Modern XAudio2 factory family, with native FAudio COM-shaped voices.
+ * Only implemented exports are published; effects and legacy COM are not. */
+static const struct runtime_export xaudio28_exports[] = {
+    {"XAudio2Create",(nt_guest_proc)nt_XAudio28Create,1},
+    {"CreateAudioReverb",(nt_guest_proc)nt_CreateAudioReverb,2},
+    {"CreateAudioVolumeMeter",(nt_guest_proc)nt_CreateAudioVolumeMeter,3},
+    {"XAudio2CreateWithVersionInfo",(nt_guest_proc)nt_XAudio28CreateWithVersionInfo,7},
+};
+static const struct runtime_export xaudio29_exports[] = {
+    {"XAudio2Create",(nt_guest_proc)nt_XAudio29Create,1},
+    {"CreateAudioVolumeMeter",(nt_guest_proc)nt_CreateAudioVolumeMeter,3},
+    {"XAudio2CreateWithVersionInfo",(nt_guest_proc)nt_XAudio29CreateWithVersionInfo,7},
+};
 static const struct runtime_export x3daudio_exports[] = {
     WIN_EXPORT(X3DAudioInitialize),
     WIN_EXPORT(X3DAudioCalculate),
@@ -942,6 +965,20 @@ static const struct runtime_export xinput_exports[] = {
     WIN_EXPORT(XInputEnable),
 };
 
+/* Wine 11.0 xinput1_3 and xinput1_4 specs: public ordinals 2–5,7,8.
+ * GetStateEx is ordinal-only on Windows; use an empty internal name. */
+static const struct runtime_export xinput_modern_exports[] = {
+    {"XInputGetState",(nt_guest_proc)nt_XInputGetState,2},
+    {"XInputSetState",(nt_guest_proc)nt_XInputSetState,3},
+    {"XInputGetCapabilities",(nt_guest_proc)nt_XInputGetCapabilities,4},
+    {"XInputEnable",(nt_guest_proc)nt_XInputEnable,5},
+    {"XInputGetBatteryInformation",(nt_guest_proc)nt_XInputGetBatteryInformation,7},
+    {"XInputGetKeystroke",(nt_guest_proc)nt_XInputGetKeystroke,8},
+    {"",(nt_guest_proc)nt_XInputGetStateEx,100},
+};
+static const struct runtime_export dinput8_exports[] = {
+    WIN_EXPORT(DirectInput8Create),
+};
 static const struct runtime_export winmm_exports[] = {
     WIN_EXPORT(waveOutGetNumDevs), WIN_EXPORT(waveOutOpen),
     WIN_EXPORT(waveOutPrepareHeader), WIN_EXPORT(waveOutUnprepareHeader), WIN_EXPORT(waveOutWrite),
@@ -1231,9 +1268,14 @@ static const struct {
     MODULE("xinput9_1_0.dll", xinput_legacy_exports),
     MODULE("xinput1_1.dll", xinput_exports),
     MODULE("xinput1_2.dll", xinput_exports),
-    MODULE("xinput1_3.dll", xinput_exports),
-    MODULE("xinput1_4.dll", xinput_exports),
+    MODULE("xinput1_3.dll", xinput_modern_exports),
+    MODULE("xinput1_4.dll", xinput_modern_exports),
     MODULE("winmm.dll", winmm_exports),
+#ifdef NT_HAVE_FAUDIO
+    MODULE("xaudio2_8.dll", xaudio28_exports),
+    MODULE("xaudio2_9.dll", xaudio29_exports),
+#endif
+    MODULE("dinput8.dll", dinput8_exports),
 #undef MODULE
 };
 
@@ -1315,7 +1357,7 @@ static nt_guest_proc find_export(size_t module, const char *name)
 {
     if (module < MODULE_COUNT) {
         for (size_t i = 0; i < modules[module].count; ++i) {
-            if (strcmp(name, modules[module].exports[i].name) == 0)
+            if (modules[module].exports[i].name[0] && strcmp(name, modules[module].exports[i].name) == 0)
                 return nt_guest_boundary_wrap_import(modules[module].exports[i].target);
         }
     }

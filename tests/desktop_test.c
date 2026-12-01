@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-#include "desktop.h"
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "windesktop.h"
 #include "raw_input.h"
 #include "menu_view.h"
 
@@ -7,6 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <unistd.h>
 
 #define CHECK(test) do { \
     if (!(test)) { \
@@ -275,12 +281,41 @@ static void check_menu_lifetime(void)
     puts("PASS menu initialization tolerates destruction of the owner and menu tree");
 }
 
+struct focus_case {uintptr_t window;uint32_t owner;atomic_bool done;};
+static void *focus_worker(void *arg)
+{
+    struct focus_case *c=arg;struct nt_message msg;
+    (void)nt_PeekMessageW(&msg,0,0,0,0);
+    CHECK(nt_GetFocus()==0);
+    CHECK(nt_GetWindowThreadProcessId(c->window,NULL)==c->owner);
+    struct nt_gui_thread_info info={.size=sizeof(info)};
+    CHECK(nt_GetGUIThreadInfo(c->owner,&info)&&info.focus==c->window);
+    CHECK(nt_AttachThreadInput((uint32_t)gettid(),c->owner,1));
+    CHECK(nt_GetFocus()==c->window);
+    CHECK(nt_SetFocus(0)==c->window);
+    CHECK(nt_GetFocus()==0);
+    CHECK(nt_AttachThreadInput((uint32_t)gettid(),c->owner,0));
+    atomic_store(&c->done,true);return NULL;
+}
+
 static void check_raw_mouse(uintptr_t window)
 {
     BOUND(RegisterRawInputDevices);
     BOUND(GetRawInputData);
     const struct nt_raw_input_device device = {1, 2, 0, window};
     CHECK(nt_RegisterRawInputDevices(&device, 1, sizeof(device)));
+    uint32_t count=0;
+    CHECK(nt_GetRawInputDeviceList(NULL,&count,16)==0 && count==2);
+    struct {uintptr_t handle;uint32_t type;} list[2];
+    CHECK(nt_GetRawInputDeviceList(list,&count,16)==2 && list[0].type==0 && list[1].type==1);
+    uint32_t bytes=0;
+    CHECK(nt_GetRawInputDeviceInfoW(list[0].handle,0x20000007,NULL,&bytes)==0 && bytes>1);
+    uint16_t name[64];
+    CHECK(bytes<64 && nt_GetRawInputDeviceInfoW(list[0].handle,0x20000007,name,&bytes)!=UINT32_MAX && name[0]=='N');
+    uint32_t info[8]={32};bytes=sizeof(info);
+    CHECK(nt_GetRawInputDeviceInfoA(list[1].handle,0x2000000b,info,&bytes)==32 && info[1]==1);
+    struct nt_raw_input_device registered[2];count=2;
+    CHECK(nt_GetRegisteredRawInputDevices(registered,&count,sizeof(registered[0]))==1 && registered[0].window==window);
     SDL_Event event = {.type = SDL_MOUSEMOTION};
     event.motion.windowID = nt_runtime_window_id(window);
     event.motion.x = 32;
@@ -437,6 +472,28 @@ int main(void)
           message.wparam == 1 && message.lparam == 0);
     CHECK(nt_runtime_window_pixel(window, 7, 8, &color) && color == BLUE);
 
+    /* Focus events delivered from SDL through the existing guest queue. */
+    event=(SDL_Event){.type=SDL_WINDOWEVENT};
+    event.window.windowID=native_id;event.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
+    CHECK(SDL_PushEvent(&event)==1);
+    while(nt_PeekMessageW(&message,window,7,8,1)) {}
+    event.window.event=SDL_WINDOWEVENT_FOCUS_GAINED;
+    CHECK(SDL_PushEvent(&event)==1);
+    CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
+    CHECK(nt_runtime_resolve("user32.dll","SetFocus")!=NULL);
+    struct focus_case focus={.window=window,.owner=(uint32_t)gettid()};
+    pthread_t worker;CHECK(pthread_create(&worker,NULL,focus_worker,&focus)==0);
+    for(unsigned i=0;i<300&&!atomic_load(&focus.done);i++){
+        struct nt_message unused;(void)nt_PeekMessageW(&unused,window,0,0,0);SDL_Delay(10);
+    }
+    CHECK(atomic_load(&focus.done));CHECK(pthread_join(worker,NULL)==0);
+    CHECK(nt_GetFocus()==0);
+    while(nt_PeekMessageW(&message,window,7,8,1)) {}
+    CHECK(SDL_PushEvent(&event)==1);
+    CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
+    event.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
+    CHECK(SDL_PushEvent(&event)==1);
+    CHECK(nt_PeekMessageW(&message,window,8,8,1) && nt_GetFocus()==0);
     const uintptr_t menu = check_menu_navigation(window, native_id, check_menu(window, native_id));
     check_menu_lifetime();
 

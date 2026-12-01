@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "wic.h"
+#include "audio_endpoint.h"
 #include "user_folders.h"
 #include "winbase.h"
 
@@ -374,6 +375,8 @@ int32_t NT_MS_ABI nt_CoCreateInstance(const void *class_id, void *outer, uint32_
         return H(0x800401f0);
     if (outer)
         return H(0x80040110);
+    if ((context & 1) && nt_audio_endpoint_class(class_id))
+        return nt_audio_endpoint_create(iid,out);
     if (!(context & 1) || (!same_id(class_id, &cls_factory) && !same_id(class_id, &cls_factory2)))
         return H(0x80040154);
     if (!same_id(iid, &iids[FACTORY]) && !same_id(iid, &iid_unknown))
@@ -440,7 +443,7 @@ int32_t NT_MS_ABI nt_CoGetClassObject(const void *class_id,uint32_t context,
     if(!class_id || !iid) return H(0x80070057);
     if(!nt_runtime_com_initialized()) return H(0x800401f0);
     if(server) return H(0x80004001);
-    if(!(context&1) || (!same_id(class_id,&cls_factory) && !same_id(class_id,&cls_factory2)))
+    if(!(context&1) || (!same_id(class_id,&cls_factory) && !same_id(class_id,&cls_factory2) && !nt_audio_endpoint_class(class_id)))
         return H(0x80040154);
     if(!same_id(iid,&iid_unknown) && !same_id(iid,&iid_class_factory))
         return H(0x80004002);

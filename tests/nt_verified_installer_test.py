@@ -38,6 +38,27 @@ class Installer(unittest.TestCase):
             side.unlink(); side.symlink_to(source)
             with self.assertRaises(OSError):
                 with API['verified_installer'](source,digest,[spec]): pass
+    def test_reviewed_lutris_task(self):
+        import shlex
+        recipe={'files':[{'setup':'N/A:Select local installer'}],
+                'installer':[{'task':{'name':'wineexec','executable':'setup','args':'/S "a b"'}}]}
+        translate=API['reviewed_lutris_install']
+        self.assertEqual(translate(recipe,pathlib.Path('setup.exe'),shlex.split),['/S','a b'])
+        for bad in ({'files':[{'setup':'https://example.invalid'}],'installer':recipe['installer']},
+                    {'files':recipe['files'],'installer':[{'execute':'evil'}]},
+                    {'files':recipe['files'],'installer':[{'task':{'name':'wineexec','executable':'other'}}]},
+                    {'files':recipe['files'],'installer':[{'task':{'name':'wineexec','executable':'setup','prefix':'/tmp'}}]}):
+            with self.assertRaises(ValueError): translate(bad,pathlib.Path('setup.exe'),shlex.split)
+    def test_multi_lutris_plan(self):
+        import shlex
+        plan=API['reviewed_lutris_plan']({'files':[{'a':'N/A'},{'b':'N/A:Choose'}],
+            'installer':[{'task':{'name':'wineexec','executable':'a'}},
+                         {'task':{'name':'wineexec','executable':'b','args':'/S'}},
+                         {'task':{'name':'wineexec','executable':'a','args':'/repair'}}]},lambda x: shlex.split(x) if isinstance(x,str) else x)
+        self.assertEqual(plan,[('a',[]),('b',['/S']),('a',['/repair'])])
+        files=API['local_lutris_files'](['a=/tmp/a.exe='+'a'*64,'b=/tmp/b.exe='+'b'*64],plan)
+        self.assertEqual(set(files),{'a','b'})
+        with self.assertRaises(ValueError): API['local_lutris_files'](['a=/tmp/a.exe='+'a'*64],plan)
     def test_locked_profile_cannot_silently_drop_policy(self):
         with self.assertRaises(ValueError):
             API['installer_command']('/trusted/ntnative-open',{'app_id':'demo','provider_lock':'1:fixture'},pathlib.Path('/tmp/setup.exe'),[])

@@ -53,6 +53,18 @@ class Dependencies(unittest.TestCase):
         self.drive = self.home / ".local/state/nt-native-apps/demo/nt-native-linux/C:"
         self.cache = self.home / ".cache/nt-native-linux/dependencies" / digest(self.payload)
 
+    def test_winetricks_reviewed_selection(self):
+        import runpy
+        api=runpy.run_path(str(self.deps))
+        packages=[{"id":"base","dll":"example.dll"},
+                  {"id":"dx","dll":"d3dx9_43.dll","requires":["base"]},
+                  {"id":"other","dll":"d3dx11_43.dll"}]
+        select=api["winetricks_selection"]
+        self.assertEqual([p["id"] for p in select(packages,["d3dx9_43"])],["base","dx"])
+        self.assertEqual([p["id"] for p in select(packages,["d3dx11_43"])],["other"])
+        for verbs in (["d3dx9"],["vcrun2010"],["d3dx9_43","d3dx9_43"]):
+            with self.assertRaises(ValueError):select(packages,verbs)
+
     def entry(self, name="first", dll="example.dll", extra="", source='source = "source.dll"', h=None):
         return f'[[packages]]\nid = "{name}"\ndll = "{dll}"\nsha256 = "{h or digest(self.payload)}"\n{source}\n{extra}\n'
 

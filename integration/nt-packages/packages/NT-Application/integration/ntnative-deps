@@ -417,10 +417,40 @@ def audit(exe, recipe_path=None):
     return proc.returncode
 
 
+# Curated data-only Winetricks verb mappings reviewed at f3890f6.
+# The AMD64 DLL extraction verbs, not Wine's overrides.
+WINETRICKS_DLLS={
+    **{f'd3dx9_{n}':(f'd3dx9_{n}.dll',) for n in range(24,44)},
+    **{f'd3dx10_{n}':(f'd3dx10_{n}.dll',) for n in range(33,44)},
+    **{f'd3dx11_{n}':(f'd3dx11_{n}.dll',) for n in (42,43)},
+    'd3dx9':tuple(f'd3dx9_{n}.dll' for n in range(24,44)),
+    'd3dx10':tuple(f'd3dx10_{n}.dll' for n in range(33,44)),
+}
+def winetricks_selection(packages,verbs):
+    require(type(verbs) is list and 0<len(verbs)<=32 and len(set(verbs))==len(verbs),"expected unique reviewed Winetricks verbs")
+    by_dll={p['dll']:p['id'] for p in packages}
+    selected=set()
+    for verb in verbs:
+        require(verb in WINETRICKS_DLLS,"unsupported Winetricks verb: "+verb)
+        for name in WINETRICKS_DLLS[verb]:
+            require(name in by_dll,"reviewed AMD64 payload missing from manifest: "+name)
+            selected.add(by_dll[name])
+    for p in reversed(packages):
+        if p['id'] in selected:selected.update(p.get('requires',[]))
+    return [p for p in packages if p['id'] in selected]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
     audit_parser = subs.add_parser("audit"); audit_parser.add_argument("exe"); audit_parser.add_argument("--manifest", type=Path)
+    subs.add_parser("winetricks-verbs")
+    for action in ("plan", "verify", "fetch", "install"):
+        q=subs.add_parser("winetricks-"+action)
+        q.add_argument("--manifest",required=True,type=Path)
+        q.add_argument("--verb",required=True,action="append")
+        if action!="fetch":q.add_argument("--app-id",required=True,type=ident)
+        if action in ("fetch","install"):q.add_argument("--online",action="store_true")
     for name in ("plan", "verify", "fetch", "install"):
         p = subs.add_parser(name); p.add_argument("--manifest", required=True, type=Path)
         if name != "fetch": p.add_argument("--app-id", required=True, type=ident)
@@ -428,7 +458,12 @@ def main(argv=None):
     a = parser.parse_args(argv)
     try:
         if a.action == "audit": return audit(a.exe, a.manifest)
+        if a.action=="winetricks-verbs":
+            print(json.dumps(WINETRICKS_DLLS,sort_keys=True));return 0
         path = a.manifest.absolute(); packages = manifest(path)
+        if a.action.startswith("winetricks-"):
+            packages=winetricks_selection(packages,a.verb)
+            a.action=a.action.removeprefix("winetricks-")
         if a.action == "fetch":
             total = 0
             for p in packages:

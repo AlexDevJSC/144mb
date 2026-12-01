@@ -31,17 +31,18 @@ DOS83_FUSE_TARGET = $(BUILD_DIR)/nt-dos83-fuse
 else
 DOS83_FUSE_TARGET =
 endif
-RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest exceptions exception_callbacks \
+RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint directinput_guest exceptions exception_callbacks \
                 gdi_memory printer menus menu_view messages desktop desktop_resources controls \
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
 RUNTIME_LIBS = -lm -ldl -lcrypto -pthread $(DESKTOP_LIBS) $(GDI_LIBS) $(FFI_LIBS) $(ICU_LIBS)
 ifneq ($(strip $(FAUDIO_LIBS)),)
-RUNTIME_PARTS += x3daudio
+RUNTIME_PARTS += x3daudio xaudio_guest
 RUNTIME_LIBS += $(FAUDIO_LIBS)
-$(BUILD_DIR)/runtime-exports.o: override CPPFLAGS += -DNT_HAVE_FAUDIO
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o: override CPPFLAGS += -DNT_HAVE_FAUDIO
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-x3daudio.o: src/runtime/x3daudio.h
-$(BUILD_DIR)/runtime-x3daudio.o: override CPPFLAGS += $(FAUDIO_CFLAGS)
+$(BUILD_DIR)/runtime-x3daudio.o $(BUILD_DIR)/runtime-xaudio_guest.o: override CPPFLAGS += $(FAUDIO_CFLAGS)
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-xaudio_guest.o: src/runtime/xaudio_guest.h
 endif
 ifneq ($(strip $(IMAGE_LIBS)),)
 RUNTIME_PARTS += wic
@@ -1602,7 +1603,7 @@ all: $(BUILD_DIR)/ntnative-profile
 check: check-nt-profiles
 $(BUILD_DIR)/ntnative-profile: integration/nt-packages/packages/NT-Application/integration/ntnative-profile | $(BUILD_DIR)
 	install -m 0755 "$<" "$@"
-check-nt-profiles: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open
+check-nt-profiles: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-deps
 	python3 -W error::ResourceWarning tests/nt_profile_test.py "$(BUILD_DIR)/ntnative-profile" "$(BUILD_DIR)/ntnative-open"
 
 # NT-Application (Bottles phase 2): sessions, library and configuration history.
@@ -1771,3 +1772,41 @@ $(BUILD_DIR)/waveout-fixture.exe: tests/pe/waveout_fixture.c $(BUILD_DIR)/fixtur
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lwinmm -lkernel32
 check-pe-waveout: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/waveout-fixture.exe
 	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/waveout-fixture.exe
+
+# M7.2 native FAudio XAudio2 2.8/2.9 engine/voice ABI.
+.PHONY: check-pe-xaudio
+ifneq ($(strip $(FAUDIO_LIBS)),)
+$(BUILD_DIR)/xaudio-fixture.exe: tests/pe/xaudio_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32
+check-pe-xaudio: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/xaudio-fixture.exe
+	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/xaudio-fixture.exe
+else
+check-pe-xaudio:
+	@echo "FAudio development library required for XAudio2" >&2; exit 1
+endif
+
+# M7.2 shared-mode WASAPI render/capture via the native SDL backend.
+$(BUILD_DIR)/runtime-audio_endpoint.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
+$(BUILD_DIR)/runtime-audio_endpoint.o $(BUILD_DIR)/runtime-wic.o $(BUILD_DIR)/runtime-desktop.o: src/runtime/audio_endpoint.h
+$(BUILD_DIR)/runtime-audio_endpoint.o: src/runtime/sync.h
+.PHONY: check-pe-wasapi
+$(BUILD_DIR)/wasapi-fixture.exe: tests/pe/wasapi_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lole32 -lkernel32
+check-pe-wasapi: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
+	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/wasapi-fixture.exe
+
+# M7.2 DirectInput8 shared SDL keyboard, mouse and joystick provider.
+$(BUILD_DIR)/runtime-directinput_guest.o: src/runtime/sync.h src/runtime/directinput_haptic.h
+$(BUILD_DIR)/runtime-directinput_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
+$(BUILD_DIR)/runtime-directinput_guest.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-exports.o: src/runtime/directinput_guest.h
+.PHONY: check-pe-dinput check-dinput
+$(BUILD_DIR)/dinput-test: tests/dinput_test.c $(RUNTIME_OBJECTS) src/runtime/directinput_guest.h src/runtime/directinput_haptic.h src/runtime/sync.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) $< $(RUNTIME_OBJECTS) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+check-dinput: $(BUILD_DIR)/dinput-test
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/dinput-test
+$(BUILD_DIR)/dinput-fixture.exe: tests/pe/dinput_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ldinput8 -lkernel32
+check-pe-dinput: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/dinput-fixture.exe
+
+$(BUILD_DIR)/runtime-raw_input.o: src/runtime/directinput_guest.h src/runtime/raw_input.h

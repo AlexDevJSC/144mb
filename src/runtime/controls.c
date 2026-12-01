@@ -255,6 +255,22 @@ static struct control *focused_control(uintptr_t parent)
     return NULL;
 }
 
+uintptr_t nt_runtime_control_focus(uintptr_t parent)
+{
+    struct control *c=focused_control(parent);
+    return c?c->handle:0;
+}
+uintptr_t nt_runtime_control_parent(uintptr_t handle)
+{
+    struct control *c=find_control(handle);
+    return c && active(c,c->parent)?c->parent:0;
+}
+void nt_runtime_clear_control_focus(uintptr_t parent)
+{
+    struct control *c=focused_control(parent);
+    if(c){c->focused=c->pressed=c->expanded=false;nt_InvalidateRect(parent,NULL,0);}
+}
+
 static void focus(struct control *control)
 {
     struct control *previous = focused_control(control->parent);

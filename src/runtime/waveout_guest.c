@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "waveout_guest.h"
+#include "sync.h"
 #include <SDL.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -10,7 +11,8 @@ enum { OK=0,BADDEVICE=2,INVALID=5,NOMEM=7,NOTSUPPORTED=8,BADPARAM=11,BADFORMAT=3
        DONE=1,PREPARED=2,INQUEUE=16,MAX_HEADERS=16,MAX_DEVICES=4 };
 struct queued {struct nt_wave_header *header;const char *data;uint32_t length;};
 struct wave {uintptr_t handle;SDL_AudioDeviceID device;uint32_t rate,frame;
-    uint64_t consumed;struct nt_wave_header *prepared[MAX_HEADERS];struct queued queue[MAX_HEADERS];
+    uint64_t consumed;unsigned char silence;struct nt_host_event *event;
+    struct nt_wave_header *prepared[MAX_HEADERS];struct queued queue[MAX_HEADERS];
     unsigned count;uint32_t offset;};
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static bool started;
@@ -32,13 +34,14 @@ static void complete(struct wave *w)
 {
     flags(w->queue[0].header,INQUEUE,DONE);
     --w->count;memmove(w->queue,w->queue+1,w->count*sizeof(w->queue[0]));w->offset=0;
+    nt_runtime_signal_local_event(w->event);
 }
 static void feed(void *context,Uint8 *stream,int len)
 {
     struct wave *w=context;
-    /* PCM signed 16-bit. No guest code runs on SDL's thread.
+    /* PCM. No guest code runs on SDL's thread.
      * Like WinMM, the caller retains header and data until DONE. */
-    memset(stream,0,(size_t)len);
+    memset(stream,w->silence,(size_t)len);
     while(len>0 && w->count) {
         const struct queued *q=&w->queue[0];uint32_t left=q->length-w->offset;
         uint32_t n=left<(uint32_t)len?left:(uint32_t)len;
@@ -57,14 +60,26 @@ uint32_t NT_MS_ABI nt_waveOutOpen(uintptr_t *out,uint32_t device,const void *for
 {
     (void)instance;
     if(!format || (!out && !(options&1))) return BADPARAM;
-    if(callback || options&~1u) return NOTSUPPORTED; /* only CALLBACK_NULL and QUERY */
+    const uint32_t mode=options&0x70000u;
+    if((options&~0x70001u) || (mode!=0 && mode!=0x50000u)) return NOTSUPPORTED;
+    if((mode==0 && callback) || (mode && !callback)) return BADPARAM;
     uint16_t tag,channels,align,bits;uint32_t rate,bytes;
     const unsigned char *p=format;
     memcpy(&tag,p,2);memcpy(&channels,p+2,2);memcpy(&rate,p+4,4);
     memcpy(&bytes,p+8,4);memcpy(&align,p+12,2);memcpy(&bits,p+14,2);
-    if(tag!=1 || (channels!=1 && channels!=2) || bits!=16 || rate<8000 || rate>192000 ||
-       align!=channels*2 || bytes!=rate*align) return BADFORMAT;
+    SDL_AudioFormat encoding=0;
+    if(tag==1 && bits==8) encoding=AUDIO_U8;
+    if(tag==1 && bits==16) encoding=AUDIO_S16LSB;
+    if(tag==1 && bits==32) encoding=AUDIO_S32LSB;
+    if(tag==3 && bits==32) encoding=AUDIO_F32LSB;
+    if(!encoding || (channels!=1 && channels!=2) || rate<8000 || rate>192000 ||
+       align!=channels*(bits/8) || bytes!=rate*align) return BADFORMAT;
     pthread_mutex_lock(&lock);uint32_t result=BADDEVICE;
+    struct nt_host_event *event=NULL;
+    if(mode && !(options&1)) {
+        event=nt_runtime_retain_local_event(callback);
+        if(!event){result=BADPARAM;goto done;}
+    }
     if(!audio_init()) goto done;
     const char *name=NULL;
     if(device!=UINT32_MAX) {
@@ -75,14 +90,18 @@ uint32_t NT_MS_ABI nt_waveOutOpen(uintptr_t *out,uint32_t device,const void *for
     for(unsigned i=0;i<MAX_DEVICES;i++) if(!waves[i].handle){w=&waves[i];break;}
     if(!w || next==UINTPTR_MAX){result=NOMEM;goto done;}
     SDL_AudioSpec want={0},have={0};
-    want.freq=(int)rate;want.format=AUDIO_S16LSB;want.channels=(Uint8)channels;
+    want.freq=(int)rate;want.format=encoding;want.channels=(Uint8)channels;
     want.samples=512;want.callback=feed;want.userdata=w;
     SDL_AudioDeviceID dev=SDL_OpenAudioDevice(name,0,&want,&have,0);
     if(!dev){result=BADFORMAT;goto done;}
     if(options&1){SDL_CloseAudioDevice(dev);result=OK;goto done;}
-    *w=(struct wave){.handle=next++,.device=dev,.rate=rate,.frame=align};
-    *out=w->handle;SDL_PauseAudioDevice(dev,0);result=OK;
+    *w=(struct wave){.handle=next++,.device=dev,.rate=rate,.frame=align,
+                     .silence=have.silence,.event=event};
+    event=NULL;
+    *out=w->handle;SDL_PauseAudioDevice(dev,0);
+    nt_runtime_signal_local_event(w->event);result=OK;
 done:
+    nt_runtime_release_local_event(event);
     pthread_mutex_unlock(&lock);return result;
 }
 static int find_header(struct wave *w,struct nt_wave_header *h)
@@ -143,7 +162,9 @@ uint32_t NT_MS_ABI nt_waveOutClose(uintptr_t h)
         if(w->count){SDL_UnlockAudioDevice(w->device);result=STILLPLAYING;}
         else {
             for(unsigned i=0;i<MAX_HEADERS;i++) if(w->prepared[i]) flags(w->prepared[i],PREPARED,0);
-            SDL_UnlockAudioDevice(w->device);SDL_CloseAudioDevice(w->device);*w=(struct wave){0};result=OK;
+            SDL_UnlockAudioDevice(w->device);SDL_CloseAudioDevice(w->device);
+            nt_runtime_signal_local_event(w->event);nt_runtime_release_local_event(w->event);
+            *w=(struct wave){0};result=OK;
         }
     }
     pthread_mutex_unlock(&lock);return result;
@@ -168,7 +189,8 @@ void nt_runtime_close_waveout(void)
     pthread_mutex_lock(&lock);
     for(unsigned i=0;i<MAX_DEVICES;i++) if(waves[i].handle){
         /* Stop callback before guest image/heap teardown. */
-        SDL_CloseAudioDevice(waves[i].device);waves[i]=(struct wave){0};
+        SDL_CloseAudioDevice(waves[i].device);nt_runtime_release_local_event(waves[i].event);
+        waves[i]=(struct wave){0};
     }
     if(started){SDL_QuitSubSystem(SDL_INIT_AUDIO);started=false;}
     pthread_mutex_unlock(&lock);

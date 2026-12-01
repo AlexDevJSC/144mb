@@ -8,6 +8,10 @@ int32_t NT_MS_ABI nt_RegisterRawInputDevices(const struct nt_raw_input_device *d
                                             uint32_t count, uint32_t size);
 uint32_t NT_MS_ABI nt_GetRawInputData(uintptr_t handle, uint32_t command, void *data, uint32_t *size,
                                      uint32_t header_size);
+uint32_t NT_MS_ABI nt_GetRawInputDeviceList(void *,uint32_t *,uint32_t);
+uint32_t NT_MS_ABI nt_GetRegisteredRawInputDevices(struct nt_raw_input_device *,uint32_t *,uint32_t);
+uint32_t NT_MS_ABI nt_GetRawInputDeviceInfoA(uintptr_t,uint32_t,void *,uint32_t *);
+uint32_t NT_MS_ABI nt_GetRawInputDeviceInfoW(uintptr_t,uint32_t,void *,uint32_t *);
 void nt_runtime_close_raw_input(void);
 void nt_runtime_raw_window_closed(uintptr_t window);
 bool nt_runtime_raw_mouse(uintptr_t window, int32_t dx, int32_t dy, uint16_t flags, uint16_t wheel);

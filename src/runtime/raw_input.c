@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "raw_input.h"
+#include "directinput_guest.h"
 
 #include <string.h>
 
@@ -97,7 +98,10 @@ bool nt_runtime_raw_key(uintptr_t window, uint16_t scan, uint16_t key, bool pres
     struct raw_record *packet = prepare_packet(window, KEYBOARD);
     if (packet == NULL)
         return false;
-    packet->data.key = (struct raw_keyboard){.scan = scan, .flags = !pressed, .key = key,
+    unsigned mapped=nt_runtime_input_scan(scan);
+    uint16_t flags=(uint16_t)((pressed?0u:1u) | ((mapped&0x80)?2u:0u));
+    if(mapped==0xc5)flags=(uint16_t)((pressed?0u:1u)|4u);
+    packet->data.key = (struct raw_keyboard){.scan = (uint16_t)(mapped&0x7f), .flags = flags, .key = key,
         .message = pressed ? NT_WM_KEYDOWN : NT_WM_KEYUP};
     return registration[KEYBOARD].no_legacy;
 }
@@ -131,3 +135,63 @@ uint32_t NT_MS_ABI nt_GetRawInputData(uintptr_t handle, uint32_t command, void *
     *size = needed;
     return needed;
 }
+
+/* Raw Input's logical system mouse/keyboard devices are the same handles
+ * emitted in WM_INPUT. These are not physical HID paths; generic HID
+ * descriptors/reports cannot be reconstructed from SDL keyboard events. */
+struct raw_device_list {uintptr_t handle;uint32_t type;};
+_Static_assert(sizeof(struct raw_device_list)==16,"RAWINPUTDEVICELIST");
+uint32_t NT_MS_ABI nt_GetRawInputDeviceList(void *out,uint32_t *count,uint32_t size)
+{
+    if(!count||size!=sizeof(struct raw_device_list)){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return UINT32_MAX;}
+    if(!nt_runtime_desktop_active()){nt_SetLastError(NT_ERROR_NOT_SUPPORTED);return UINT32_MAX;}
+    if(!out){*count=2;return 0;}
+    if(*count<2){*count=2;nt_SetLastError(NT_ERROR_INSUFFICIENT_BUFFER);return UINT32_MAX;}
+    const struct raw_device_list list[2]={{0x7b100000,MOUSE},{0x7b100001,KEYBOARD}};
+    memcpy(out,list,sizeof(list));*count=2;return 2;
+}
+uint32_t NT_MS_ABI nt_GetRegisteredRawInputDevices(struct nt_raw_input_device *out,uint32_t *count,uint32_t size)
+{
+    if(!count||size!=sizeof(*out)){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return UINT32_MAX;}
+    if(!nt_runtime_desktop_active()){nt_SetLastError(NT_ERROR_NOT_SUPPORTED);return UINT32_MAX;}
+    uint32_t needed=(unsigned)registration[MOUSE].active+(unsigned)registration[KEYBOARD].active;
+    if(!out){*count=needed;return 0;}
+    if(*count<needed){*count=needed;nt_SetLastError(NT_ERROR_INSUFFICIENT_BUFFER);return UINT32_MAX;}
+    unsigned n=0;
+    for(unsigned i=0;i<2;i++)if(registration[i].active)out[n++]=(struct nt_raw_input_device){
+        1,i==MOUSE?2:6,registration[i].no_legacy?NO_LEGACY:0,registration[i].target};
+    *count=n;return n;
+}
+struct raw_device_info {uint32_t size,type;uint32_t fields[6];};
+_Static_assert(sizeof(struct raw_device_info)==32,"RID_DEVICE_INFO");
+static uint32_t raw_info(uintptr_t handle,uint32_t cmd,void *out,uint32_t *size,bool wide)
+{
+    if(!size||!nt_runtime_desktop_active()){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return UINT32_MAX;}
+    if(handle!=0x7b100000&&handle!=0x7b100001){nt_SetLastError(NT_ERROR_INVALID_HANDLE);return UINT32_MAX;}
+    unsigned type=(unsigned)(handle-0x7b100000);
+    if(cmd==0x20000007u){ /* RIDI_DEVICENAME, character count */
+        const char *name=type==MOUSE?"NTNative:SDL:SystemMouse":"NTNative:SDL:SystemKeyboard";
+        uint32_t n=(uint32_t)strlen(name)+1;
+        if(!out){*size=n;return 0;}
+        if(*size<n){*size=n;nt_SetLastError(NT_ERROR_INSUFFICIENT_BUFFER);return UINT32_MAX;}
+        if(wide){uint16_t w[64];for(unsigned i=0;i<n;i++)w[i]=(uint8_t)name[i];memcpy(out,w,n*2u);}
+        else memcpy(out,name,n);
+        *size=n;return n-1;
+    }
+    if(cmd==0x2000000bu){ /* RIDI_DEVICEINFO */
+        const uint32_t n=sizeof(struct raw_device_info);
+        if(!out){*size=n;return 0;}
+        if(*size<n){*size=n;nt_SetLastError(NT_ERROR_INSUFFICIENT_BUFFER);return UINT32_MAX;}
+        uint32_t cb;memcpy(&cb,out,4);
+        if(cb!=n){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return UINT32_MAX;}
+        struct raw_device_info info={.size=n,.type=type};
+        if(type==MOUSE){info.fields[1]=5;info.fields[3]=1;}
+        else {info.fields[0]=4;info.fields[3]=12;info.fields[4]=3;info.fields[5]=101;}
+        memcpy(out,&info,n);*size=n;return n;
+    }
+    nt_SetLastError(NT_ERROR_NOT_SUPPORTED);return UINT32_MAX;
+}
+uint32_t NT_MS_ABI nt_GetRawInputDeviceInfoA(uintptr_t h,uint32_t cmd,void *out,uint32_t *size)
+{return raw_info(h,cmd,out,size,false);}
+uint32_t NT_MS_ABI nt_GetRawInputDeviceInfoW(uintptr_t h,uint32_t cmd,void *out,uint32_t *size)
+{return raw_info(h,cmd,out,size,true);}
