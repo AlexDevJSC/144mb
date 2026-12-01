@@ -1606,6 +1606,7 @@ $(BUILD_DIR)/host-profile-policy-test: tests/host_profile_policy_test.c src/runt
 	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" -o "$@"
 check-host-profile-policy: $(BUILD_DIR)/host-profile-policy-test
 	"$(BUILD_DIR)/host-profile-policy-test"
+$(BUILD_DIR)/runtime-d3d12_linux.o: src/runtime/nt_kernel_event.h
 $(BUILD_DIR)/runtime-d3d12_linux.o $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/pe-async-supervisor-host $(BUILD_DIR)/pe-isolated-run: src/runtime/host_profile_policy.h
 check-pe-dll-graph: check-nt-dll-native-only
 check-nt-dll-native-only: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-loader-static.exe $(BUILD_DIR)/guest_companion.dll
