@@ -77,7 +77,7 @@ static unsigned char keyboard[256], async_keys[256];
 static bool dpi_aware;
 static uintptr_t current_cursor;
 static SDL_AudioDeviceID beep_device;
-static uintptr_t capture;
+static uintptr_t capture, keyboard_focus;
 
 bool nt_runtime_open_desktop(void)
 {
@@ -352,6 +352,7 @@ static void invalidate(struct window *window, const struct nt_rect *rect, bool e
 
 static void release_window(struct window *window)
 {
+    if(keyboard_focus==window->handle) keyboard_focus=0;
     if (capture == window->handle) {
         capture = 0;
         SDL_CaptureMouse(SDL_FALSE);
@@ -401,6 +402,7 @@ void nt_runtime_close_desktop(void)
     memset(keyboard, 0, sizeof(keyboard));
     memset(async_keys, 0, sizeof(async_keys));
     current_cursor = 0;
+    keyboard_focus = 0;
     dpi_aware = false;
     pthread_mutex_lock(&desktop_lock);
     if (beep_device != 0) {
@@ -1604,12 +1606,30 @@ static void translate_event(const SDL_Event *event)
             if (!(flags & SDL_WINDOW_MINIMIZED) && resize_surface(window, width, height))
                 enqueue(window, NT_WM_SIZE, (flags & SDL_WINDOW_MAXIMIZED) ? 2u : 0u,
                         pair(width, height), 0, 0, 0);
+        } else if (event->window.event == SDL_WINDOWEVENT_MAXIMIZED ||
+                   event->window.event == SDL_WINDOWEVENT_RESTORED) {
+            int width,height;SDL_GetWindowSize(window->native,&width,&height);
+            height-=menu_height(window);
+            if(resize_surface(window,width,height))
+                enqueue(window,NT_WM_SIZE,event->window.event==SDL_WINDOWEVENT_MAXIMIZED?2u:0u,
+                        pair(width,height),0,0,0);
         } else if (event->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+            if(keyboard_focus!=window->handle) {
+                uintptr_t previous=keyboard_focus;
+                struct window *old=find_window(previous);
+                if(old) enqueue(old,8,window->handle,0,0,0,0); /* WM_KILLFOCUS */
+                keyboard_focus=window->handle;
+                enqueue(window,7,previous,0,0,0,0); /* WM_SETFOCUS */
+            }
             if (window->type->unicode) {
                 SDL_SetTextInputRect(&window->input_rect);
                 SDL_StartTextInput();
             }
         } else if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            if(keyboard_focus==window->handle) {
+                keyboard_focus=0;
+                enqueue(window,8,0,0,0,0,0);
+            }
             if (window->type->unicode)
                 SDL_StopTextInput();
             memset(keyboard, 0, sizeof(keyboard));
@@ -1979,6 +1999,12 @@ uintptr_t NT_MS_ABI nt_GetActiveWindow(void)
 }
 
 uintptr_t NT_MS_ABI nt_GetForegroundWindow(void) { return nt_GetActiveWindow(); }
+uintptr_t NT_MS_ABI nt_GetFocus(void)
+{
+    if(!desktop_thread) return 0;
+    const struct window *w=find_window(keyboard_focus);
+    return w && w->enabled && w->visible ? w->handle : 0;
+}
 uintptr_t NT_MS_ABI nt_GetCapture(void) { return desktop_thread ? capture : 0; }
 
 uint32_t NT_MS_ABI nt_GetWindowThreadProcessId(uintptr_t handle, uint32_t *process)

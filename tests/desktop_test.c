@@ -437,6 +437,17 @@ int main(void)
           message.wparam == 1 && message.lparam == 0);
     CHECK(nt_runtime_window_pixel(window, 7, 8, &color) && color == BLUE);
 
+    /* Focus events delivered from SDL through the existing guest queue. */
+    event=(SDL_Event){.type=SDL_WINDOWEVENT};
+    event.window.windowID=native_id;event.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
+    CHECK(SDL_PushEvent(&event)==1);
+    while(nt_PeekMessageW(&message,window,7,8,1)) {}
+    event.window.event=SDL_WINDOWEVENT_FOCUS_GAINED;
+    CHECK(SDL_PushEvent(&event)==1);
+    CHECK(nt_PeekMessageW(&message,window,7,7,1) && nt_GetFocus()==window);
+    event.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
+    CHECK(SDL_PushEvent(&event)==1);
+    CHECK(nt_PeekMessageW(&message,window,8,8,1) && nt_GetFocus()==0);
     const uintptr_t menu = check_menu_navigation(window, native_id, check_menu(window, native_id));
     check_menu_lifetime();
 

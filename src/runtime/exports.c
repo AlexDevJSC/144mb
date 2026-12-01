@@ -635,6 +635,7 @@ static const struct runtime_export user32_exports[] = {
     WIN_EXPORT(DefWindowProcW),
     WIN_EXPORT(DispatchMessageW),
     WIN_EXPORT(GetActiveWindow),
+    WIN_EXPORT(GetFocus),
     WIN_EXPORT(GetAsyncKeyState),
     WIN_EXPORT(GetCapture),
     WIN_EXPORT(GetClipboardData),
@@ -942,6 +943,17 @@ static const struct runtime_export xinput_exports[] = {
     WIN_EXPORT(XInputEnable),
 };
 
+/* Wine 11.0 xinput1_3 and xinput1_4 specs: public ordinals 2–5,7,8.
+ * GetStateEx is ordinal-only on Windows; use an empty internal name. */
+static const struct runtime_export xinput_modern_exports[] = {
+    {"XInputGetState",(nt_guest_proc)nt_XInputGetState,2},
+    {"XInputSetState",(nt_guest_proc)nt_XInputSetState,3},
+    {"XInputGetCapabilities",(nt_guest_proc)nt_XInputGetCapabilities,4},
+    {"XInputEnable",(nt_guest_proc)nt_XInputEnable,5},
+    {"XInputGetBatteryInformation",(nt_guest_proc)nt_XInputGetBatteryInformation,7},
+    {"XInputGetKeystroke",(nt_guest_proc)nt_XInputGetKeystroke,8},
+    {"",(nt_guest_proc)nt_XInputGetStateEx,100},
+};
 static const struct runtime_export winmm_exports[] = {
     WIN_EXPORT(waveOutGetNumDevs), WIN_EXPORT(waveOutOpen),
     WIN_EXPORT(waveOutPrepareHeader), WIN_EXPORT(waveOutUnprepareHeader), WIN_EXPORT(waveOutWrite),
@@ -1231,8 +1243,8 @@ static const struct {
     MODULE("xinput9_1_0.dll", xinput_legacy_exports),
     MODULE("xinput1_1.dll", xinput_exports),
     MODULE("xinput1_2.dll", xinput_exports),
-    MODULE("xinput1_3.dll", xinput_exports),
-    MODULE("xinput1_4.dll", xinput_exports),
+    MODULE("xinput1_3.dll", xinput_modern_exports),
+    MODULE("xinput1_4.dll", xinput_modern_exports),
     MODULE("winmm.dll", winmm_exports),
 #undef MODULE
 };
@@ -1315,7 +1327,7 @@ static nt_guest_proc find_export(size_t module, const char *name)
 {
     if (module < MODULE_COUNT) {
         for (size_t i = 0; i < modules[module].count; ++i) {
-            if (strcmp(name, modules[module].exports[i].name) == 0)
+            if (modules[module].exports[i].name[0] && strcmp(name, modules[module].exports[i].name) == 0)
                 return nt_guest_boundary_wrap_import(modules[module].exports[i].target);
         }
     }
