@@ -1371,6 +1371,13 @@ static int32_t NT_MS_ABI win_GetModuleHandleExW(uint32_t flags, const uint16_t *
         pthread_mutex_unlock(&module_lock);
         if (*handle == 0)
             nt_SetLastError(NT_ERROR_NOT_ENOUGH_MEMORY);
+    } else if (module==MODULE_COUNT && *handle!=nt_runtime_guest_module() &&
+               !(flags&UNCHANGED_REFCOUNT)) {
+        if (!external_backend.acquire ||
+            !external_backend.acquire(external_backend.context,*handle,(flags&PIN)!=0)) {
+            *handle=0;
+            nt_SetLastError(NT_ERROR_MOD_NOT_FOUND);
+        }
     }
     return *handle != 0;
 }
