@@ -50,8 +50,9 @@ $(BUILD_DIR)/runtime-exports.o: override CPPFLAGS += -DNT_HAVE_VKD3D
 $(BUILD_DIR)/runtime-exports.o $(VKD3D_OBJECTS): src/runtime/graphics.h
 $(VKD3D_OBJECTS): src/runtime/graphics_linux.h
 $(VKD3D_OBJECTS): override CPPFLAGS += $(VKD3D_CFLAGS)
+$(BUILD_DIR)/runtime-dxgi_linux.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
 $(BUILD_DIR)/runtime-d3d12_linux.o: src/runtime/sync.h
-$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/host_profile_policy.h src/runtime/desktop.h src/runtime/dxgi_readback.inc src/runtime/sync.h src/runtime/winfile.h
+$(BUILD_DIR)/runtime-dxgi_linux.o: src/runtime/dxgi_wsi.inc src/runtime/host_profile_policy.h src/runtime/desktop.h src/runtime/dxgi_readback.inc src/runtime/sync.h src/runtime/winfile.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/shader.h
 $(BUILD_DIR)/runtime-d3dcompiler.o $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/winbase.h
 $(BUILD_DIR)/runtime-dxcompiler.o: src/runtime/dxcompiler_path.h
