@@ -37,7 +37,8 @@ struct nt_wsi {
     VkImage images[WSI_MAX_IMAGES];
     VkSemaphore ready[WSI_MAX_IMAGES];
     struct wsi_frame frames[CHAIN_MAX_BUFFERS];
-    bool stale;
+    bool stale,surface_lost;
+    uint64_t refreshes;
     uint64_t gpu_bytes,wait_ns,present_ns,frames_done,copy_frames,blit_frames,recorded,cache_hits,blocked_fences;
     uint64_t render_wait_ns;
 };
@@ -119,9 +120,9 @@ static bool wsi_destroy(struct readback_chain *c)
         fprintf(stderr,"NT-GRAPHICS direct frames=%" PRIu64 " gpu_blit_source_bytes=%" PRIu64
             " cpu_pixel_bytes=0 acquire_wait_ns=%" PRIu64 " present_call_ns=%" PRIu64
             " copy_frames=%" PRIu64 " blit_frames=%" PRIu64 " recorded=%" PRIu64 " cache_hits=%" PRIu64
-            " blocked_fences=%" PRIu64 " d3d12_wait_ns=%" PRIu64 "\n",
+            " blocked_fences=%" PRIu64 " d3d12_wait_ns=%" PRIu64 " wsi_refreshes=%" PRIu64 "\n",
             w->frames_done,w->gpu_bytes,w->wait_ns,w->present_ns,w->copy_frames,w->blit_frames,
-            w->recorded,w->cache_hits,w->blocked_fences,w->render_wait_ns);
+            w->recorded,w->cache_hits,w->blocked_fences,w->render_wait_ns,w->refreshes);
     free(w);c->wsi=NULL;
     return true;
 }
@@ -146,7 +147,7 @@ static HRESULT wsi_choose_format(struct nt_wsi *w,VkSurfaceFormatKHR *out)
     }
     return NT_DXGI_ERROR_UNSUPPORTED;
 }
-static HRESULT wsi_swapchain(struct nt_wsi *w)
+static HRESULT wsi_swapchain(struct nt_wsi *w,VkSwapchainKHR old,bool *retired)
 {
     VkBool32 supported=VK_FALSE;
     VkResult r=vkGetPhysicalDeviceSurfaceSupportKHR(w->physical,w->family,w->surface,&supported);
@@ -184,7 +185,8 @@ static HRESULT wsi_swapchain(struct nt_wsi *w)
         .surface=w->surface,.minImageCount=count,.imageFormat=format.format,.imageColorSpace=format.colorSpace,
         .imageExtent=w->extent,.imageArrayLayers=1,.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .imageSharingMode=VK_SHARING_MODE_EXCLUSIVE,.preTransform=caps.currentTransform,
-        .compositeAlpha=alpha,.presentMode=w->mode,.clipped=VK_TRUE};
+        .compositeAlpha=alpha,.presentMode=w->mode,.clipped=VK_TRUE,.oldSwapchain=old};
+    if(old && retired) *retired=true;
     r=vkCreateSwapchainKHR(w->device,&info,NULL,&w->swapchain);
     if(r!=VK_SUCCESS) return wsi_hr(r);
     r=vkGetSwapchainImagesKHR(w->device,w->swapchain,&w->count,NULL);
@@ -305,7 +307,7 @@ static HRESULT wsi_create(struct readback_chain *c,const struct chain_desc1 *d)
        !nt_runtime_vulkan_window_commit(c->window,w->native))
         return NT_DXGI_ERROR_UNSUPPORTED;
     w->source_format=d->format==DXGI_FORMAT_R8G8B8A8_UNORM?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_B8G8R8A8_UNORM;
-    HRESULT hr=wsi_swapchain(w);
+    HRESULT hr=wsi_swapchain(w,VK_NULL_HANDLE,NULL);
     if(FAILED(hr)) return hr;
     VkFormat format=d->format==DXGI_FORMAT_R8G8B8A8_UNORM?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_B8G8R8A8_UNORM;
     VkFormatProperties props;
@@ -321,13 +323,61 @@ static HRESULT wsi_create(struct readback_chain *c,const struct chain_desc1 *d)
     }
     return wsi_init_images(c,d);
 }
+/* Recreate only compositor-owned images. Preserve the HWND, native SDL
+ * lease, logical D3D12 buffers, COM identity and current DXGI index.
+ * oldSwapchain is retired even if vkCreateSwapchainKHR fails. */
+static void wsi_invalidate_commands(struct nt_wsi *w)
+{
+    for(size_t i=0;i<CHAIN_MAX_BUFFERS;i++)
+        for(size_t j=0;j<WSI_MAX_IMAGES;j++) if(w->frames[i].cached[j]) {
+            vkFreeCommandBuffers(w->device,w->pool,1,&w->frames[i].cached[j]);
+            w->frames[i].cached[j]=VK_NULL_HANDLE;
+        }
+}
+static HRESULT wsi_refresh(struct readback_chain *c)
+{
+    struct nt_wsi *w=c->wsi;
+    if(w->surface_lost) return NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    if(wsi_queue_idle(c)!=VK_SUCCESS) {c->broken=true;return CHAIN_REMOVED;}
+    struct nt_wsi next=*w;
+    next.swapchain=VK_NULL_HANDLE;next.count=0;
+    memset(next.ready,0,sizeof(next.ready));
+    memset(next.images,0,sizeof(next.images));
+    bool retired=false;
+    HRESULT hr=wsi_swapchain(&next,w->swapchain,&retired);
+    if(hr!=S_OK) {
+        for(size_t i=0;i<WSI_MAX_IMAGES;i++) if(next.ready[i])
+            vkDestroySemaphore(w->device,next.ready[i],NULL);
+        if(next.swapchain) vkDestroySwapchainKHR(w->device,next.swapchain,NULL);
+        if(retired) c->broken=true;
+        return hr;
+    }
+    wsi_invalidate_commands(w);
+    for(size_t i=0;i<WSI_MAX_IMAGES;i++) if(w->ready[i])
+        vkDestroySemaphore(w->device,w->ready[i],NULL);
+    vkDestroySwapchainKHR(w->device,w->swapchain,NULL);
+    w->swapchain=next.swapchain;w->count=next.count;w->extent=next.extent;
+    w->format=next.format;w->mode=next.mode;
+    memcpy(w->ready,next.ready,sizeof(w->ready));
+    memcpy(w->images,next.images,sizeof(w->images));
+    w->stale=false;++w->refreshes;
+    return S_OK;
+}
 static HRESULT wsi_present(struct readback_chain *c)
 {
     struct nt_wsi *w=c->wsi;
     int visibility=nt_runtime_vulkan_window_status(c->window,w->native);
     if(!visibility) return NT_DXGI_ERROR_INVALID_CALL;
     if(visibility==2) return CHAIN_OCCLUDED;
-    if(w->stale) return NT_DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    if(w->stale) {
+        HRESULT refreshed=wsi_refresh(c);
+        if(refreshed!=S_OK) return refreshed;
+    }
+    /* Start the D3D12 ordering fence before acquisition. While WSI
+     * waits for an image, the already queued D3D12 rendering can finish.
+     * Always prove completion before reading the logical backbuffer. */
+    HRESULT ordered=chain_begin_wait(c);
+    if(FAILED(ordered)) return ordered;
     struct wsi_frame *f=&w->frames[c->current];
     uint64_t start=wsi_now();
     VkResult r=vkGetFenceStatus(w->device,f->fence);
@@ -335,18 +385,25 @@ static HRESULT wsi_present(struct readback_chain *c)
     if(r!=VK_SUCCESS) goto broken;
     uint32_t index=UINT32_MAX;
     r=vkAcquireNextImageKHR(w->device,w->swapchain,WSI_TIMEOUT,f->acquire,VK_NULL_HANDLE,&index);
-    if(r==VK_ERROR_OUT_OF_DATE_KHR || r==VK_ERROR_SURFACE_LOST_KHR) {w->stale=true;return wsi_hr(r);}
+    w->wait_ns+=wsi_now()-start;
+    start=wsi_now();
+    ordered=chain_finish_wait(c);
+    w->render_wait_ns+=wsi_now()-start;
+    if(FAILED(ordered)) goto broken;
+    if(r==VK_ERROR_OUT_OF_DATE_KHR || r==VK_ERROR_SURFACE_LOST_KHR) {
+        w->stale=true;w->surface_lost=r==VK_ERROR_SURFACE_LOST_KHR;return wsi_hr(r);
+    }
     if(r==VK_TIMEOUT || r==VK_NOT_READY) return CHAIN_BUSY;
     if((r!=VK_SUCCESS && r!=VK_SUBOPTIMAL_KHR) || index>=w->count) goto broken;
-    w->wait_ns+=wsi_now()-start;
+    bool suboptimal=r==VK_SUBOPTIMAL_KHR;
     /* Image acquired: failures after this point quarantine the chain.
      * Each acquire semaphore belongs to a logical frame; each present
      * semaphore belongs to a WSI image and is reused only after reacquire. */
     /* Cache one executable command per logical buffer / WSI image pair.
      * Each pair is only reused after its logical fence has retired.
      * UNDEFINED discards the old WSI image; acquisition is still required. */
-    bool exact=w->source_format==w->format && c->desc.width==w->extent.width &&
-        c->desc.height==w->extent.height;
+    bool exact=w->source_format==w->format && c->source_width==w->extent.width &&
+        c->source_height==w->extent.height;
     VkCommandBuffer cmd=f->cached[index];
     if(!cmd) {
     VkCommandBufferAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -360,7 +417,7 @@ static HRESULT wsi_present(struct readback_chain *c)
     wsi_barrier(cmd,w->images[index],VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         0,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
     const VkImageBlit blit={.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
-        .srcOffsets={{0,0,0},{(int32_t)c->desc.width,(int32_t)c->desc.height,1}},
+        .srcOffsets={{0,0,0},{(int32_t)c->source_width,(int32_t)c->source_height,1}},
         .dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
         .dstOffsets={{0,0,0},{(int32_t)w->extent.width,(int32_t)w->extent.height,1}}};
     if(exact) {
@@ -390,8 +447,11 @@ static HRESULT wsi_present(struct readback_chain *c)
     if(r==VK_SUCCESS) r=vkQueuePresentKHR(q,&present);
     vkd3d_release_vk_queue(c->queue);
     w->present_ns+=wsi_now()-start;
-    if(r==VK_ERROR_OUT_OF_DATE_KHR || r==VK_ERROR_SURFACE_LOST_KHR) {w->stale=true;return wsi_hr(r);}
+    if(r==VK_ERROR_OUT_OF_DATE_KHR || r==VK_ERROR_SURFACE_LOST_KHR) {
+        w->stale=true;w->surface_lost=r==VK_ERROR_SURFACE_LOST_KHR;return wsi_hr(r);
+    }
     if(r!=VK_SUCCESS && r!=VK_SUBOPTIMAL_KHR) goto broken;
+    if(suboptimal || r==VK_SUBOPTIMAL_KHR) w->stale=true;
     uint32_t next=(c->current+1)%c->desc.count;
     /* Guest can start writing next logical buffer after Present returns.
      * Wait for its previous copy only, not for current presentation. */
@@ -401,7 +461,7 @@ static HRESULT wsi_present(struct readback_chain *c)
     if(r!=VK_SUCCESS) goto broken;
     w->wait_ns+=wsi_now()-start;
     c->current=next;++c->presents;++w->frames_done;
-    w->gpu_bytes+=(uint64_t)c->desc.width*c->desc.height*4;
+    w->gpu_bytes+=(uint64_t)c->source_width*c->source_height*4;
     if(exact) ++w->copy_frames;else ++w->blit_frames;
     return S_OK;
 broken:

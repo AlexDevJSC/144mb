@@ -220,7 +220,7 @@ static int draw_present(ID3D12Device *device,ID3D12CommandQueue *queue,
     ID3D12CommandQueue_ExecuteCommandLists(queue,1,lists);
     if(IDXGISwapChain3_Present(chain,0,0)!=S_OK ||
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)==index) return 72;
-#ifdef NT_EXPECT_DIRECT_WSI
+#if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
     /* GDI is deliberately not the displayed framebuffer. Actual WSI
      * submission is checked by Present and host telemetry. */
     (void)window;(void)expected;
@@ -235,20 +235,37 @@ static int draw_present(ID3D12Device *device,ID3D12CommandQueue *queue,
     return 0;
 }
 
+#ifdef NT_GRAPHICS_BENCHMARK
+#define FIXTURE_WINDOW_W 1280
+#define FIXTURE_WINDOW_H 720
+#define FIXTURE_FIRST_W 1280
+#define FIXTURE_FIRST_H 720
+#define FIXTURE_NEXT_W 1280
+#define FIXTURE_NEXT_H 720
+#define FIXTURE_REPEAT 120
+#else
+#define FIXTURE_WINDOW_W 96
+#define FIXTURE_WINDOW_H 64
+#define FIXTURE_FIRST_W 48
+#define FIXTURE_FIRST_H 32
+#define FIXTURE_NEXT_W 64
+#define FIXTURE_NEXT_H 48
+#define FIXTURE_REPEAT 24
+#endif
 static int presentation(ID3D12Device *device)
 {
     const WNDCLASSA wc={.lpfnWndProc=graphics_window,.hInstance=GetModuleHandleA(NULL),
                         .lpszClassName="NTDXGIPresentation"};
     if(!RegisterClassA(&wc)) return 60;
     HWND window=CreateWindowExA(0,wc.lpszClassName,"DXGI real frame",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
-                               0,0,96,64,NULL,NULL,wc.hInstance,NULL);
+                               0,0,FIXTURE_WINDOW_W,FIXTURE_WINDOW_H,NULL,NULL,wc.hInstance,NULL);
     if(!window) return 61;
     ID3D12CommandQueue *queue=NULL;
     IDXGIFactory6 *factory=NULL;
     IDXGISwapChain1 *one=NULL;
     IDXGISwapChain3 *chain=NULL;
     const D3D12_COMMAND_QUEUE_DESC q={.Type=D3D12_COMMAND_LIST_TYPE_DIRECT};
-    const DXGI_SWAP_CHAIN_DESC1 d={.Width=48,.Height=32,.Format=DXGI_FORMAT_R8G8B8A8_UNORM,
+    const DXGI_SWAP_CHAIN_DESC1 d={.Width=FIXTURE_FIRST_W,.Height=FIXTURE_FIRST_H,.Format=DXGI_FORMAT_R8G8B8A8_UNORM,
         .SampleDesc={1,0},.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,.BufferCount=2,
         .Scaling=DXGI_SCALING_STRETCH,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD,
         .AlphaMode=DXGI_ALPHA_MODE_IGNORE};
@@ -269,7 +286,7 @@ static int presentation(ID3D12Device *device)
     IDXGISwapChain1_Release(one);
     DXGI_SWAP_CHAIN_DESC1 actual={0};
     HWND hwnd=NULL;
-    if(IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=48 || actual.BufferCount!=2 ||
+    if(IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=FIXTURE_FIRST_W || actual.BufferCount!=2 ||
        IDXGISwapChain3_GetHwnd(chain,&hwnd)!=S_OK || hwnd!=window ||
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0 ||
        IDXGISwapChain3_Present(chain,0,DXGI_PRESENT_TEST)!=S_OK ||
@@ -279,20 +296,37 @@ static int presentation(ID3D12Device *device)
     if(status) return status;
 #ifdef NT_EXPECT_DIRECT_WSI
     Sleep(200);
+    DXGI_MODE_DESC target={.Width=112,.Height=80,.Format=DXGI_FORMAT_UNKNOWN};
+    ID3D12Resource *identity=NULL,*after=NULL;
+    if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&identity)!=S_OK ||
+       IDXGISwapChain3_ResizeTarget(chain,&target)!=S_OK) return 78;
+    Sleep(100);
+    if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&after)!=S_OK || after!=identity)
+        return 79;
+    ID3D12Resource_Release(after);ID3D12Resource_Release(identity);
+    UINT sw=0,sh=0;
+    if(IDXGISwapChain3_SetSourceSize(chain,24,16)!=S_OK ||
+       IDXGISwapChain3_GetSourceSize(chain,&sw,&sh)!=S_OK || sw!=24 || sh!=16 ||
+       IDXGISwapChain3_SetSourceSize(chain,49,32)!=DXGI_ERROR_INVALID_CALL) return 80;
+    status=draw_present(device,queue,chain,window,red,RGB(255,0,0));
+    if(status) return status;
 #endif
     ID3D12Resource *held=NULL;
     if(IDXGISwapChain3_GetBuffer(chain,0,&IID_ID3D12Resource,(void**)&held)!=S_OK ||
-       IDXGISwapChain3_ResizeBuffers(chain,2,64,48,DXGI_FORMAT_UNKNOWN,0)!=DXGI_ERROR_INVALID_CALL)
+       IDXGISwapChain3_ResizeBuffers(chain,2,FIXTURE_NEXT_W,FIXTURE_NEXT_H,DXGI_FORMAT_UNKNOWN,0)!=DXGI_ERROR_INVALID_CALL)
         return 64;
     ID3D12Resource_Release(held);
-    if(IDXGISwapChain3_ResizeBuffers(chain,2,64,48,DXGI_FORMAT_UNKNOWN,0)!=S_OK ||
-       IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=64 || actual.Height!=48 ||
+    if(IDXGISwapChain3_ResizeBuffers(chain,2,FIXTURE_NEXT_W,FIXTURE_NEXT_H,DXGI_FORMAT_UNKNOWN,0)!=S_OK ||
+       IDXGISwapChain3_GetDesc1(chain,&actual)!=S_OK || actual.Width!=FIXTURE_NEXT_W || actual.Height!=FIXTURE_NEXT_H ||
        IDXGISwapChain3_GetCurrentBackBufferIndex(chain)!=0) return 65;
+#ifdef NT_EXPECT_DIRECT_WSI
+    if(IDXGISwapChain3_GetSourceSize(chain,&sw,&sh)!=S_OK || sw!=FIXTURE_NEXT_W || sh!=FIXTURE_NEXT_H) return 81;
+#endif
     status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
     if(status) return status;
-#ifdef NT_EXPECT_DIRECT_WSI
+#if defined(NT_EXPECT_DIRECT_WSI) || defined(NT_GRAPHICS_BENCHMARK)
     /* Multiple wraps of the logical index exercise semaphore reuse. */
-    for(unsigned i=0;i<24;i++) {
+    for(unsigned i=0;i<FIXTURE_REPEAT;i++) {
         status=draw_present(device,queue,chain,window,green,RGB(0,255,0));
         if(status) return status;
     }
@@ -300,7 +334,9 @@ static int presentation(ID3D12Device *device)
     UINT presents=0;
     if(IDXGISwapChain3_GetLastPresentCount(chain,&presents)!=S_OK ||
 #ifdef NT_EXPECT_DIRECT_WSI
-       presents!=26
+       presents!=27
+#elif defined(NT_GRAPHICS_BENCHMARK)
+       presents!=FIXTURE_REPEAT+2
 #else
        presents!=2
 #endif

@@ -22,6 +22,7 @@ def main():
     p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--repeat", type=int, default=3)
     p.add_argument("--ntsync", action="store_true")
+    p.add_argument("--benchmark", action="store_true")
     a = p.parse_args()
     if os.geteuid() == 0 or not 1 <= a.jobs <= 16 or not 1 <= a.repeat <= 20:
         p.error("non-root; jobs 1..16; repeat 1..20")
@@ -87,6 +88,11 @@ def main():
             config.mkdir(mode=0o700)
             run("isolated-pe-direct", ["build/pe-isolated-run", "--", str(ROOT / "build/graphics-direct-wsi-fixture.exe")],
                 {"XDG_STATE_HOME": str(state), "XDG_CONFIG_HOME": str(config)})
+        run("vulkan-wsi", ["make", "check-pe-vulkan-wsi"])
+        run("vulkan-compute", ["make", "check-pe-vulkan-compute"])
+        if a.benchmark:
+            run("matched-present-benchmark", ["python3", "scripts/model6-present-benchmark.py", "--gpu", a.gpu,
+                "--report", str(report/"present-benchmark"), "--repeat", str(a.repeat)], timeout=1800)
         if a.ntsync:
             run("kernel-event-required", ["make", "check-nt-kernel-event-required"])
             run("pe-direct-ntsync", ["build/pe-external-host", "build/graphics-direct-wsi-fixture.exe"],

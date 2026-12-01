@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 FAMILY = (
     ("dxvk", "https://github.com/doitsujin/dxvk.git", "0cf05780abd7250c2cd713b7749cf32180157cf5",
@@ -87,6 +88,7 @@ def main():
             entry["error"] = str(e)
             if isinstance(e, subprocess.CalledProcessError):
                 (stage / (name + "-failure.log")).write_text(e.output or "")
+                print((e.output or "")[-12000:], file=sys.stderr)
             save()
             raise
         save()

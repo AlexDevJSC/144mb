@@ -16,6 +16,8 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
     GET(vkCmdFillBuffer);GET(vkCmdCopyBuffer);GET(vkCreateFence);GET(vkDestroyFence);
     GET(vkGetFenceStatus);GET(vkResetFences);GET(vkWaitForFences);GET(vkQueueSubmit);
     GET(vkCreateSemaphore);GET(vkDestroySemaphore);
+    GET(vkCreateImage);GET(vkDestroyImage);GET(vkGetImageMemoryRequirements);GET(vkBindImageMemory);
+    GET(vkCreateImageView);GET(vkDestroyImageView);GET(vkCmdPipelineBarrier);GET(vkCmdClearColorImage);GET(vkCmdCopyImageToBuffer);
 #undef GET
     PFN_vkGetPhysicalDeviceMemoryProperties get_memory=(PFN_vkGetPhysicalDeviceMemoryProperties)
         vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceMemoryProperties");
@@ -98,7 +100,54 @@ static int transfer_test(VkInstance instance,VkPhysicalDevice physical,VkDevice 
     words=pixels;
     for(uint32_t i=0;i<64;i++) if(words[i]!=(i^UINT32_C(0xa5a51234))) return 36;
     vkUnmapMemory(device,memory[1]);
-    if(vkResetCommandBuffer(command,0)!=VK_SUCCESS || vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 37;
+    /* Allocate an actual device image, bind distinct memory, and verify
+     * the clear/copy through the existing coherent diagnostic buffer. */
+    if(vkResetCommandBuffer(command,0)!=VK_SUCCESS || vkResetFences(device,1,&fence)!=VK_SUCCESS) return 42;
+    VkImage image=VK_NULL_HANDLE;
+    const VkImageCreateInfo image_info={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
+        .format=VK_FORMAT_R8G8B8A8_UNORM,.extent={8,8,1},.mipLevels=1,.arrayLayers=1,
+        .samples=VK_SAMPLE_COUNT_1_BIT,.tiling=VK_IMAGE_TILING_OPTIMAL,
+        .usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode=VK_SHARING_MODE_EXCLUSIVE,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
+    if(vkCreateImage(device,&image_info,NULL,&image)!=VK_SUCCESS || !image) return 43;
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(device,image,&req);
+    uint32_t type=UINT32_MAX;
+    for(uint32_t n=0;n<props.memoryTypeCount;n++) if((req.memoryTypeBits&(1u<<n)) &&
+        (props.memoryTypes[n].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {type=n;break;}
+    if(type==UINT32_MAX) return 44;
+    VkDeviceMemory im_memory=VK_NULL_HANDLE;
+    const VkMemoryAllocateInfo im_alloc={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=req.size,.memoryTypeIndex=type};
+    if(vkAllocateMemory(device,&im_alloc,NULL,&im_memory)!=VK_SUCCESS ||
+       vkBindImageMemory(device,image,memory[0],0)==VK_SUCCESS ||
+       vkBindImageMemory(device,image,im_memory,0)!=VK_SUCCESS) return 45;
+    VkImageView view=VK_NULL_HANDLE;
+    const VkImageViewCreateInfo vi={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=image,
+        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=VK_FORMAT_R8G8B8A8_UNORM,
+        .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+    if(vkCreateImageView(device,&vi,NULL,&view)!=VK_SUCCESS || !view) return 46;
+    if(vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 47;
+    VkImageMemoryBarrier barrier={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.image=image,.subresourceRange=vi.subresourceRange};
+    vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&barrier);
+    const VkClearColorValue red={{1,0,0,1}};
+    vkCmdClearColorImage(command,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&red,1,&vi.subresourceRange);
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&barrier);
+    const VkBufferImageCopy region={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={8,8,1}};
+    vkCmdCopyImageToBuffer(command,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffers[1],1,&region);
+    if(vkEndCommandBuffer(command)!=VK_SUCCESS || vkQueueSubmit(queue,1,&submit,fence)!=VK_SUCCESS ||
+       vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_C(10000000000))!=VK_SUCCESS) return 48;
+    if(vkMapMemory(device,memory[1],0,256,0,&pixels)!=VK_SUCCESS) return 49;
+    words=pixels;
+    for(uint32_t i=0;i<64;i++) if(words[i]!=UINT32_C(0xff0000ff)) return 50;
+    vkUnmapMemory(device,memory[1]);
+    if(vkResetCommandBuffer(command,0)!=VK_SUCCESS) return 51;
+    vkDestroyImageView(device,view,NULL);vkDestroyImage(device,image,NULL);vkFreeMemory(device,im_memory,NULL);
+    if(vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return 37;
     vkCmdFillBuffer(command,buffers[1],256,4,0); /* out of range: poison, never submit */
     if(vkEndCommandBuffer(command)==VK_SUCCESS || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE)==VK_SUCCESS) return 38;
     vkFreeCommandBuffers(device,pool,1,&command);
@@ -122,14 +171,18 @@ int import_fixture_entry(void) {
     if(create(&ci,NULL,&instance)!=VK_SUCCESS || !instance) return 3;
     PFN_vkEnumeratePhysicalDevices enumerate=(PFN_vkEnumeratePhysicalDevices)vkGetInstanceProcAddr(instance,"vkEnumeratePhysicalDevices");
     PFN_vkGetPhysicalDeviceQueueFamilyProperties families=(PFN_vkGetPhysicalDeviceQueueFamilyProperties)vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceQueueFamilyProperties");
+    PFN_vkGetPhysicalDeviceProperties device_properties=(PFN_vkGetPhysicalDeviceProperties)vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceProperties");
     PFN_vkCreateDevice create_device=(PFN_vkCreateDevice)vkGetInstanceProcAddr(instance,"vkCreateDevice");
     PFN_vkGetDeviceProcAddr gdpa=(PFN_vkGetDeviceProcAddr)vkGetInstanceProcAddr(instance,"vkGetDeviceProcAddr");
     PFN_vkDestroyInstance destroy_instance=(PFN_vkDestroyInstance)vkGetInstanceProcAddr(instance,"vkDestroyInstance");
-    if(!enumerate || !families || !create_device || !gdpa || !destroy_instance) return 4;
+    if(!enumerate || !families || !create_device || !gdpa || !destroy_instance || !device_properties) return 4;
     uint32_t count=0;
     if(enumerate(instance,&count,NULL)!=VK_SUCCESS || !count || count>32) return 5;
     VkPhysicalDevice physical[32];
     if(enumerate(instance,&count,physical)!=VK_SUCCESS) return 6;
+    VkPhysicalDeviceProperties reported;
+    device_properties(physical[0],&reported);
+    if(reported.apiVersion!=VK_API_VERSION_1_0) return 12;
     uint32_t n=0;
     families(physical[0],&n,NULL);
     if(!n || n>256) return 7;
@@ -141,6 +194,10 @@ int import_fixture_entry(void) {
     VkDeviceQueueCreateInfo q={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueFamilyIndex=family,.queueCount=1,.pQueuePriorities=&priority};
     VkDeviceCreateInfo d={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.queueCreateInfoCount=1,.pQueueCreateInfos=&q};
     VkDevice device=VK_NULL_HANDLE;
+    VkPhysicalDeviceFeatures unsupported={.geometryShader=VK_TRUE};
+    d.pEnabledFeatures=&unsupported;
+    if(create_device(physical[0],&d,NULL,&device)!=VK_ERROR_FEATURE_NOT_PRESENT || device) return 13;
+    d.pEnabledFeatures=NULL;
     if(create_device(physical[0],&d,NULL,&device)!=VK_SUCCESS || !device) return 9;
     PFN_vkGetDeviceQueue get_queue=(PFN_vkGetDeviceQueue)gdpa(device,"vkGetDeviceQueue");
     PFN_vkQueueWaitIdle wait_queue=(PFN_vkQueueWaitIdle)gdpa(device,"vkQueueWaitIdle");

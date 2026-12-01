@@ -596,11 +596,13 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     const char *present_mode = getenv("NT_HOST_PRESENT_MODE");
     const char *render_node=getenv("NT_HOST_GPU_RENDER_NODE");
     const char *gpu_sync=getenv("NT_HOST_GPU_SYNC");
+    const char *experimental_swap=getenv("NT_VULKAN_EXPERIMENTAL_SWAPCHAIN");
     const char *dll_native_only = getenv("NT_HOST_DLL_NATIVE_ONLY");
     const char *dll_external_allow = getenv("NT_HOST_DLL_EXTERNAL_ALLOW");
     const char *provider_lock = getenv("NT_HOST_PROVIDER_LOCK");
     struct nt_provider_lock parsed_lock;
-    if ((render_node && nt_host_render_minor(render_node)<0) || !nt_host_gpu_sync_valid(gpu_sync) ||
+    if ((experimental_swap && strcmp(experimental_swap,"0") && strcmp(experimental_swap,"1")) ||
+        (render_node && nt_host_render_minor(render_node)<0) || !nt_host_gpu_sync_valid(gpu_sync) ||
         (render_node && gpu_preference && !strcmp(gpu_preference,"cpu")) ||
         nt_host_present_mode(present_mode)==NT_PRESENT_INVALID || !nt_host_gpu_valid(gpu_preference) || !nt_host_dll_list_valid(dll_native_only) ||
         !nt_host_dll_list_valid(dll_external_allow) ||
@@ -651,7 +653,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     const char *storage_socket = getenv("NT_FS4_PE_SERVICE_SOCKET");
     const char *storage_uid = getenv("NT_FS4_PE_SERVICE_UID");
     const bool service_pe = storage_socket && *storage_socket;
-    if ((present_mode || render_node || gpu_sync) && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
+    if ((present_mode || render_node || gpu_sync || experimental_swap) && (service_pe || getenv("NT_FS_SUPERVISED") || getenv("NT_FS_SERVICE"))) {
         fputs("Presentation override requires ordinary unsupervised PE launch\n", stderr);
         return 2;
     }
@@ -790,6 +792,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     ADD("--clearenv"); ADD("--setenv"); ADD("PATH"); ADD("/usr/bin:/bin");
     if (present_mode != NULL) { ADD("--setenv"); ADD("NT_HOST_PRESENT_MODE"); ADD(present_mode); }
     if(gpu_sync) {ADD("--setenv");ADD("NT_HOST_GPU_SYNC");ADD(gpu_sync);}
+    if(experimental_swap) {ADD("--setenv");ADD("NT_VULKAN_EXPERIMENTAL_SWAPCHAIN");ADD(experimental_swap);}
     if (gpu_preference != NULL) { ADD("--setenv"); ADD("NT_HOST_GPU_PREFERENCE"); ADD(gpu_preference); }
     if (dll_native_only != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_NATIVE_ONLY"); ADD(dll_native_only); }
     if (dll_external_allow != NULL) { ADD("--setenv"); ADD("NT_HOST_DLL_EXTERNAL_ALLOW"); ADD(dll_external_allow); }

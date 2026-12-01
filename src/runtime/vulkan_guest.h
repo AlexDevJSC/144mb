@@ -65,4 +65,51 @@ VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice phys
     uint32_t *count,VkSurfaceFormatKHR *out);
 VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice physical,VkSurfaceKHR surface,
     uint32_t *count,VkPresentModeKHR *out);
+VkResult NT_MS_ABI nt_vkCreateSwapchainKHR(VkDevice device,const VkSwapchainCreateInfoKHR *info,
+    const VkAllocationCallbacks *allocator,VkSwapchainKHR *out);
+void NT_MS_ABI nt_vkDestroySwapchainKHR(VkDevice device,VkSwapchainKHR swap,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkGetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR swap,uint32_t *count,VkImage *out);
+VkResult NT_MS_ABI nt_vkAcquireNextImageKHR(VkDevice device,VkSwapchainKHR swap,uint64_t timeout,
+    VkSemaphore semaphore,VkFence fence,uint32_t *index);
+void NT_MS_ABI nt_vkCmdPipelineBarrier(VkCommandBuffer command,VkPipelineStageFlags src,VkPipelineStageFlags dst,
+    VkDependencyFlags flags,uint32_t memory_count,const VkMemoryBarrier *memory,uint32_t buffer_count,
+    const VkBufferMemoryBarrier *buffers,uint32_t image_count,const VkImageMemoryBarrier *images);
+void NT_MS_ABI nt_vkCmdClearColorImage(VkCommandBuffer command,VkImage image,VkImageLayout layout,
+    const VkClearColorValue *color,uint32_t count,const VkImageSubresourceRange *ranges);
+VkResult NT_MS_ABI nt_vkQueuePresentKHR(VkQueue queue,const VkPresentInfoKHR *info);
+void NT_MS_ABI nt_vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice physical,VkFormat format,VkFormatProperties *out);
+VkResult NT_MS_ABI nt_vkGetPhysicalDeviceImageFormatProperties(VkPhysicalDevice physical,VkFormat format,
+    VkImageType type,VkImageTiling tiling,VkImageUsageFlags usage,VkImageCreateFlags flags,VkImageFormatProperties *out);
+VkResult NT_MS_ABI nt_vkCreateImage(VkDevice device,const VkImageCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkImage *out);
+void NT_MS_ABI nt_vkDestroyImage(VkDevice device,VkImage image,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkGetImageMemoryRequirements(VkDevice device,VkImage image,VkMemoryRequirements *out);
+VkResult NT_MS_ABI nt_vkBindImageMemory(VkDevice device,VkImage image,VkDeviceMemory memory,VkDeviceSize offset);
+VkResult NT_MS_ABI nt_vkCreateImageView(VkDevice device,const VkImageViewCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkImageView *out);
+void NT_MS_ABI nt_vkDestroyImageView(VkDevice device,VkImageView view,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkCmdCopyImageToBuffer(VkCommandBuffer command,VkImage image,VkImageLayout layout,
+    VkBuffer buffer,uint32_t count,const VkBufferImageCopy *regions);
+VkResult NT_MS_ABI nt_vkCreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkShaderModule *out);
+void NT_MS_ABI nt_vkDestroyShaderModule(VkDevice device,VkShaderModule shader,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkCreateDescriptorSetLayout(VkDevice device,const VkDescriptorSetLayoutCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkDescriptorSetLayout *out);
+void NT_MS_ABI nt_vkDestroyDescriptorSetLayout(VkDevice device,VkDescriptorSetLayout layout,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkCreateDescriptorPool(VkDevice device,const VkDescriptorPoolCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkDescriptorPool *out);
+void NT_MS_ABI nt_vkDestroyDescriptorPool(VkDevice device,VkDescriptorPool pool,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkAllocateDescriptorSets(VkDevice device,const VkDescriptorSetAllocateInfo *info,VkDescriptorSet *out);
+void NT_MS_ABI nt_vkUpdateDescriptorSets(VkDevice device,uint32_t writes,const VkWriteDescriptorSet *info,
+    uint32_t copies,const VkCopyDescriptorSet *copy);
+VkResult NT_MS_ABI nt_vkCreatePipelineLayout(VkDevice device,const VkPipelineLayoutCreateInfo *info,
+    const VkAllocationCallbacks *allocator,VkPipelineLayout *out);
+void NT_MS_ABI nt_vkDestroyPipelineLayout(VkDevice device,VkPipelineLayout layout,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkCreateComputePipelines(VkDevice device,VkPipelineCache cache,uint32_t count,
+    const VkComputePipelineCreateInfo *info,const VkAllocationCallbacks *allocator,VkPipeline *out);
+void NT_MS_ABI nt_vkDestroyPipeline(VkDevice device,VkPipeline pipeline,const VkAllocationCallbacks *allocator);
+void NT_MS_ABI nt_vkCmdBindPipeline(VkCommandBuffer command,VkPipelineBindPoint point,VkPipeline pipeline);
+void NT_MS_ABI nt_vkCmdBindDescriptorSets(VkCommandBuffer command,VkPipelineBindPoint point,VkPipelineLayout layout,
+    uint32_t first,uint32_t count,const VkDescriptorSet *sets,uint32_t offsets,const uint32_t *dynamic);
+void NT_MS_ABI nt_vkCmdDispatch(VkCommandBuffer command,uint32_t x,uint32_t y,uint32_t z);
 #endif
