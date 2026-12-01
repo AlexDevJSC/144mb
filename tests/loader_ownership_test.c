@@ -65,8 +65,29 @@ static void check_locked_set(const char *dir, const char *digest)
     assert(pe_dll_graph_resolve("guest_companion.dll","GuestAnswer",0,g)==0);
     assert(unlink(file)==0 && rename(saved,file)==0);
     pe_dll_graph_destroy(g);
+    /* The fixture replacement is admitted only by the explicit host
+     * constructor, not by normal user profile text. */
+    assert(snprintf(bad,sizeof(bad),"1:fixture-override:0123456789abcdef0123456789abcdef01234567:msimg32.dll=%s",digest)<(int)sizeof(bad));
+    assert(setenv("NT_HOST_PROVIDER_LOCK",bad,1)==0);
+    assert(pe_dll_graph_create(dir)==NULL);
+    assert(nt_runtime_resolve("msimg32.dll","AlphaBlend")!=NULL);
+    g=pe_dll_graph_create_reviewed_fixture(dir);
+    assert(g);
+    pe_dll_graph_install(g);
+    assert(nt_runtime_module_declared("msimg32.dll"));
+    assert(nt_runtime_resolve("msimg32.dll","AlphaBlend")==NULL);
+    assert(pe_dll_graph_resolve("MSIMG32.DLL","GuestAnswer",0,g)!=0);
+    assert(pe_dll_graph_resolve("msimg32.dll","AlphaBlend",0,g)==0);
+    h=nt_LoadLibraryA("C:\\Windows\\System32\\MSIMG32.DLL");
+    assert(h && nt_GetProcAddress(h,"GuestAnswer")!=NULL);
+    assert(nt_GetProcAddress(h,"AlphaBlend")==NULL);
+    assert(nt_FreeLibrary(h));
+    assert(pe_dll_graph_resolve("kernel32","GetLastError",0,g)!=0);
+    pe_dll_graph_uninstall();
+    pe_dll_graph_destroy(g);
+    assert(nt_runtime_resolve("msimg32.dll","AlphaBlend")!=NULL);
     assert(unsetenv("NT_HOST_PROVIDER_LOCK")==0);
-    puts("PASS versioned PE provider set admission and revalidation");
+    puts("PASS versioned PE provider set admission, revalidation and whole-module fixture replacement");
 }
 
 int main(int argc,char **argv)
