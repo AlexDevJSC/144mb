@@ -15,7 +15,7 @@ import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}", re.ASCII)
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}", re.ASCII)
-KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow", "provider_lock"}
+KEYS = {"exe", "app_id", "store", "args", "runtime", "performance", "inhibit_idle", "io_priority", "dependencies", "registry_rules", "gpu_preference", "dll_native_only", "dll_external_allow", "provider_lock", "present_mode"}
 MAX_CONFIG = 65536
 
 
@@ -90,6 +90,8 @@ def parse_config(obj, base):
             cfg[key] = absolute(cfg[key], base)
     if "gpu_preference" in cfg and cfg["gpu_preference"] not in ("auto", "amd", "intel", "nvidia", "cpu"):
         fail("invalid gpu_preference")
+    if "present_mode" in cfg and cfg["present_mode"] not in ("direct", "diagnostic-readback"):
+        fail("invalid present_mode")
     for key in ("dll_native_only", "dll_external_allow"):
         if key in cfg:
             modules = cfg[key]
@@ -97,7 +99,7 @@ def parse_config(obj, base):
                 fail(key + " requires up to 16 unique lowercase DLL basenames")
     if "provider_lock" in cfg:
         validate_provider_lock(cfg["provider_lock"])
-    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules", "provider_lock")):
+    if "runtime" in cfg and any(k in cfg for k in ("gpu_preference", "dll_native_only", "dll_external_allow", "registry_rules", "provider_lock", "present_mode")):
         fail("new profile policy requires the current native runtime")
     cfg["exe"] = absolute(cfg["exe"], base)
     cfg["args"] = args
@@ -287,6 +289,13 @@ def build_plan(cfg, env, create, grants=()):
     for key, var in (("performance", "NT_HOST_PERFORMANCE"), ("inhibit_idle", "NT_HOST_INHIBIT_IDLE"), ("io_priority", "NT_HOST_IO_PRIORITY")):
         if key in cfg:
             env[var] = str(int(cfg[key]))
+    if "present_mode" in cfg:
+        env["NT_HOST_PRESENT_MODE"] = cfg["present_mode"]
+    if "NT_HOST_PRESENT_MODE" in env:
+        if env["NT_HOST_PRESENT_MODE"] not in ("direct", "diagnostic-readback"):
+            fail("invalid host present_mode")
+        if cfg.get("runtime") or supervised:
+            fail("presentation policy requires current unsupervised runtime")
     if "gpu_preference" in cfg:
         env["NT_HOST_GPU_PREFERENCE"] = cfg["gpu_preference"]
     if "dll_native_only" in cfg:
@@ -409,7 +418,7 @@ def main(argv=None):
                               "explicit_grants": len(grants) // 2,
                               "app_id": cfg.get("app_id"), "store": cfg.get("store"),
                               "state_home": env.get("XDG_STATE_HOME"), "config_home": env.get("XDG_CONFIG_HOME"),
-                              "offline": True, "provider_lock": env.get("NT_HOST_PROVIDER_LOCK"), "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
+                              "offline": True, "present_mode": env.get("NT_HOST_PRESENT_MODE", "direct") if not cfg.get("runtime") else None, "direct_dxgi_ready": False, "provider_lock": env.get("NT_HOST_PROVIDER_LOCK"), "dll_external_allow": env.get("NT_HOST_DLL_EXTERNAL_ALLOW"), "dependencies": dependencies, "registry": registry, "gpu_preference": cfg.get("gpu_preference"), "dll_native_only": cfg.get("dll_native_only")}, ensure_ascii=False))
             return 0
         os.execve(cmd[0], cmd, env)
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as e:
