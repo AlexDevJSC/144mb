@@ -1679,3 +1679,12 @@ check-graphics-direct:
 	@echo 'Direct graphics check requires libvkd3d, Vulkan and SDL2 development files.' >&2
 	@exit 1
 endif
+
+.PHONY: check-nt-kernel-event check-nt-kernel-event-required
+$(BUILD_DIR)/nt-kernel-event-test: tests/nt_kernel_event_test.c src/runtime/nt_kernel_event.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" -pthread -o "$@"
+check-nt-kernel-event: $(BUILD_DIR)/nt-kernel-event-test
+	@status=0; timeout 10s "$(BUILD_DIR)/nt-kernel-event-test" || status=$$?; test $$status -eq 0 || test $$status -eq 77
+check-nt-kernel-event-required: $(BUILD_DIR)/nt-kernel-event-test
+	timeout 10s "$(BUILD_DIR)/nt-kernel-event-test"
+check: check-nt-kernel-event
