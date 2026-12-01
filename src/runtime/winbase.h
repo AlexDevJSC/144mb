@@ -29,6 +29,8 @@ uintptr_t NT_MS_ABI nt_RtlPcToFileHeader(const void *address, uintptr_t *image);
  * No caller-controlled host paths are passed directly to the backend. */
 struct nt_external_module_backend {
     void *context;
+    /* Trusted graph can select a reviewed whole native-module replacement. */
+    bool (*owns_native)(void *, const char *);
     uintptr_t (*load)(void *, const char *);
     uintptr_t (*find)(void *, const char *);
     uintptr_t (*getproc)(void *, uintptr_t, const char *, uint16_t);
