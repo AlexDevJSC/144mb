@@ -8,7 +8,6 @@ no path supplied by a tar member, no overwrite of an existing namespace.
 import argparse
 import base64
 import ctypes
-import errno
 import hashlib
 import json
 import os
@@ -188,11 +187,11 @@ def verify_archive(path):
 def plain_record(rec):
     # NTFS internal names, DOS8.3, ACLs, ADS, birthtime, leases, WAL and
     # any identity-bearing metadata need a native remapping protocol.
-    need(not any(":" in p or "\\" in p or p.lower().startswith((".ntnative","__ntnative"))
+    need(not any(":" in p or "\\" in p or p.casefold().startswith(("dos83-",".ntdep-",".ntnative","__ntnative",".reg-",".stage-"))
                  for p in rec["path"].split("/") if p),
          "managed NT namespace cannot be restored as plain data")
     need(rec["uid"]==os.geteuid() and rec["gid"]==os.getegid() and
-         rec["mode"]&0o7000==0, "identity or special mode requires native restore")
+         rec["mode"]&0o7022==0, "identity or special mode requires native restore")
     for name in rec["xattrs_b64"]:
         need(name=="security.selinux" or
              (name.startswith("user.") and not name.startswith("user.ntnative")),
@@ -237,7 +236,11 @@ def restore_plain(archive,destination):
         with archive_file(archive) as stream:
             members=scan(stream)
             paths,objects,total=load_manifest(stream,members)
-            for rec in paths.values(): plain_record(rec)
+            folded=set()
+            for path,rec in paths.items():
+                plain_record(rec)
+                need(path.casefold() not in folded,"case-fold collision in restored NT namespace")
+                folded.add(path.casefold())
             need(paths[""]["mode"]&0o077==0 and paths[""]["mode"]&0o700==0o700,
                  "root must be owner-only")
             dirs=sorted((p for p in paths if paths[p]["kind"]=="directory"),
