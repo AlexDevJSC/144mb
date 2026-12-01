@@ -1974,6 +1974,36 @@ static nt_status change_event(uintptr_t handle, bool signaled, int32_t *previous
     return status;
 }
 
+/* Host callbacks may signal a retained local event without entering
+ * guest ABI/TEB or looking up a guest handle on the audio thread.
+ * Reject brokered objects: their signaling may block on external IPC.
+ * The retained handle slot keeps its canonical state alive on close. */
+struct nt_host_event *nt_runtime_retain_local_event(uintptr_t handle)
+{
+    pthread_mutex_lock(&wait_lock);
+    struct waitable *object=find_waitable(handle);
+    if(!object || object->kind!=EVENT || !(object->access&EVENT_MODIFY_STATE) ||
+       wait_state(object)->brokered) object=NULL;
+    if(object) ++object->refs;
+    pthread_mutex_unlock(&wait_lock);
+    return (struct nt_host_event *)object;
+}
+void nt_runtime_signal_local_event(struct nt_host_event *event)
+{
+    if(!event) return;
+    pthread_mutex_lock(&wait_lock);
+    wait_state((struct waitable *)event)->signaled=true;
+    notify_wait_changed();
+    pthread_mutex_unlock(&wait_lock);
+}
+void nt_runtime_release_local_event(struct nt_host_event *event)
+{
+    if(!event) return;
+    pthread_mutex_lock(&wait_lock);
+    release_waitable((struct waitable *)event);
+    pthread_mutex_unlock(&wait_lock);
+}
+
 nt_status NT_MS_ABI nt_NtSetEvent(uintptr_t handle, int32_t *previous) { return change_event(handle, true, previous); }
 nt_status NT_MS_ABI nt_NtResetEvent(uintptr_t handle, int32_t *previous) { return change_event(handle, false, previous); }
 

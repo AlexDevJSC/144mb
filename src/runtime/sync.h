@@ -36,6 +36,12 @@ uint32_t NT_MS_ABI nt_WaitForMultipleObjects(uint32_t count, const uintptr_t *ha
                                           int32_t all, uint32_t milliseconds);
 uint32_t NT_MS_ABI nt_WaitForMultipleObjectsEx(uint32_t count, const uintptr_t *handles,
                                             int32_t all, uint32_t milliseconds, int32_t alertable);
+/* Host-only retained local event, not an exposed guest HANDLE. The
+ * caller must release after all host callbacks have stopped. */
+struct nt_host_event;
+struct nt_host_event *nt_runtime_retain_local_event(uintptr_t handle);
+void nt_runtime_signal_local_event(struct nt_host_event *event);
+void nt_runtime_release_local_event(struct nt_host_event *event);
 bool nt_runtime_close_waitable(uintptr_t handle);
 nt_status nt_runtime_close_waitable_status(uintptr_t handle);
 bool nt_runtime_set_waitable_flags(uintptr_t handle, uint32_t mask, uint32_t flags);

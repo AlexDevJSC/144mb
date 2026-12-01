@@ -24,5 +24,21 @@ int import_fixture_entry(void)
     if(waveOutPause(out) || waveOutWrite(out,&h,sizeof(h)) || waveOutReset(out) ||
        !(h.dwFlags&WHDR_DONE) || waveOutUnprepareHeader(out,&h,sizeof(h)) ||
        waveOutClose(out) || waveOutClose(out)!=MMSYSERR_INVALHANDLE) return 6;
+    /* Local event notification shares the canonical NT waitable even if
+     * the original handle closes. Open, buffer completion and close. */
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL),alias=NULL;
+    if(!event || !DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&alias,
+                                  0,FALSE,DUPLICATE_SAME_ACCESS)) return 7;
+    fmt.wBitsPerSample=8;fmt.nBlockAlign=1;fmt.nAvgBytesPerSec=8000;
+    out=NULL;
+    if(waveOutOpen(&out,WAVE_MAPPER,&fmt,(DWORD_PTR)event,0,CALLBACK_EVENT) ||
+       WaitForSingleObject(alias,1000)!=WAIT_OBJECT_0 || !CloseHandle(event)) return 8;
+    h.dwFlags=0;h.dwBufferLength=800;
+    if(waveOutPrepareHeader(out,&h,sizeof(h)) || waveOutWrite(out,&h,sizeof(h)) ||
+       WaitForSingleObject(alias,3000)!=WAIT_OBJECT_0 || !(h.dwFlags&WHDR_DONE)) return 9;
+    if(waveOutUnprepareHeader(out,&h,sizeof(h)) || waveOutClose(out) ||
+       WaitForSingleObject(alias,1000)!=WAIT_OBJECT_0 || !CloseHandle(alias)) return 10;
+    fmt.wFormatTag=3;fmt.wBitsPerSample=32;fmt.nBlockAlign=4;fmt.nAvgBytesPerSec=32000;
+    if(waveOutOpen(NULL,WAVE_MAPPER,&fmt,0,0,WAVE_FORMAT_QUERY)) return 11;
     return 0;
 }
