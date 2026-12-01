@@ -11,7 +11,9 @@ struct guest_buffer {VkBuffer handle; VkDeviceSize size; VkBufferUsageFlags usag
 struct guest_memory {VkDeviceMemory handle; VkDeviceSize size; uint32_t type; bool mapped;};
 struct guest_pool {VkCommandPool handle; uint32_t family; VkCommandPoolCreateFlags flags;};
 enum guest_cmd_state {CMD_FREE,CMD_INITIAL,CMD_RECORDING,CMD_EXECUTABLE,CMD_PENDING,CMD_POISONED};
-struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state; VkCommandBufferUsageFlags usage;};
+struct guest_command {VkCommandBuffer handle; VkCommandPool pool; uint32_t family; enum guest_cmd_state state; VkCommandBufferUsageFlags usage;VkImage wsi_image;VkImageLayout first_layout,layout;};
+static bool guest_wsi_submit_validate(struct device_record *d,VkQueue queue,struct guest_command *c);
+static void guest_wsi_submit_apply(struct device_record *d,struct guest_command *c);
 enum semaphore_state {SEM_IDLE,SEM_SIGNAL_SUBMITTED,SEM_WAIT_SUBMITTED};
 struct guest_semaphore {VkSemaphore handle; enum semaphore_state state;};
 struct guest_submission {VkFence fence; bool temporary; uint32_t commands,waits,signals;};
@@ -324,7 +326,7 @@ VkResult NT_MS_ABI nt_vkAllocateCommandBuffers(VkDevice device,const VkCommandBu
         if(free_count>=info->commandBufferCount) {
             r=vkAllocateCommandBuffers(device,info,out);
             if(r==VK_SUCCESS) for(uint32_t i=0;i<info->commandBufferCount;i++)
-                s->commands[slots[i]]=(struct guest_command){out[i],p->handle,p->family,CMD_INITIAL,0};
+                s->commands[slots[i]]=(struct guest_command){.handle=out[i],.pool=p->handle,.family=p->family,.state=CMD_INITIAL};
             else memset(out,0,info->commandBufferCount*sizeof(*out));
         }
     }
@@ -360,7 +362,7 @@ VkResult NT_MS_ABI nt_vkBeginCommandBuffer(VkCommandBuffer command,const VkComma
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
     if(c && c->state==CMD_INITIAL) {
         r=vkBeginCommandBuffer(command,info);
-        if(r==VK_SUCCESS) {c->state=CMD_RECORDING;c->usage=info->flags;}
+        if(r==VK_SUCCESS) {c->state=CMD_RECORDING;c->usage=info->flags;c->wsi_image=VK_NULL_HANDLE;}
     }
     pthread_mutex_unlock(&lock);return r;
 }
@@ -385,7 +387,7 @@ VkResult NT_MS_ABI nt_vkResetCommandBuffer(VkCommandBuffer command,VkCommandBuff
     VkResult r=VK_ERROR_INITIALIZATION_FAILED;
     if(p && c->state!=CMD_PENDING && (p->flags&VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)) {
         r=vkResetCommandBuffer(command,flags);
-        if(r==VK_SUCCESS) c->state=CMD_INITIAL;
+        if(r==VK_SUCCESS) {c->state=CMD_INITIAL;c->wsi_image=VK_NULL_HANDLE;}
     }
     pthread_mutex_unlock(&lock);return r;
 }
@@ -549,7 +551,9 @@ VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitI
     for(uint32_t i=0;i<info->commandBufferCount;i++) {
         struct transfer_state *owner=NULL;
         struct guest_command *c=transfer_command(info->pCommandBuffers[i],&owner);
-        if(!c || owner!=s || c->family!=family || c->state!=CMD_EXECUTABLE) goto done;
+        if(!c || owner!=s || c->family!=family || c->state!=CMD_EXECUTABLE || !guest_wsi_submit_validate(d,queue,c)) goto done;
+        if(c->wsi_image) for(size_t j=0;j<TRANSFER_COMMANDS;j++)
+            if((commands&(1u<<j)) && s->commands[j].wsi_image==c->wsi_image) goto done;
         uint32_t bit=1u<<(c-s->commands);
         if(commands&bit) goto done;
         commands|=bit;
@@ -579,7 +583,9 @@ VkResult NT_MS_ABI nt_vkQueueSubmit(VkQueue queue,uint32_t count,const VkSubmitI
     r=vkQueueSubmit(queue,1,info,fence);
     if(r==VK_SUCCESS) {
         *slot=(struct guest_submission){fence,temporary,commands,waits,signals};
-        for(size_t i=0;i<TRANSFER_COMMANDS;i++) if(commands&(1u<<i)) s->commands[i].state=CMD_PENDING;
+        for(size_t i=0;i<TRANSFER_COMMANDS;i++) if(commands&(1u<<i)) {
+            guest_wsi_submit_apply(d,&s->commands[i]);s->commands[i].state=CMD_PENDING;
+        }
         for(size_t i=0;i<TRANSFER_SEMAPHORES;i++) {
             if(waits&(1u<<i)) s->semaphores[i].state=SEM_WAIT_SUBMITTED;
             if(signals&(1u<<i)) s->semaphores[i].state=SEM_SIGNAL_SUBMITTED;

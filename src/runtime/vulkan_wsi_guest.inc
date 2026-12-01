@@ -19,6 +19,7 @@ _Static_assert(sizeof(struct guest_win32_surface_create)==40,"Win64 VkWin32Surfa
 _Static_assert(offsetof(struct guest_win32_surface_create,hwnd)==32,"Win64 HWND offset");
 struct guest_surface {VkSurfaceKHR handle;VkInstance instance;uintptr_t hwnd;SDL_Window *native;};
 static struct guest_surface guest_surfaces[GUEST_SURFACE_MAX];
+static bool guest_surface_has_swap(VkSurfaceKHR surface);
 struct guest_wsi_extensions {
     unsigned count;
     char storage[GUEST_WSI_EXT_MAX][VK_MAX_EXTENSION_NAME_SIZE];
@@ -109,7 +110,7 @@ void NT_MS_ABI nt_vkDestroySurfaceKHR(VkInstance instance,VkSurfaceKHR surface,c
     if(allocator || !nt_runtime_desktop_active()) return;
     pthread_mutex_lock(&lock);
     struct guest_surface *s=guest_surface_find(surface,instance);
-    if(s) {
+    if(s && !guest_surface_has_swap(surface)) {
         vkDestroySurfaceKHR(instance,surface,NULL);
         nt_runtime_vulkan_window_release(s->hwnd,s->native);
         *s=(struct guest_surface){0};

@@ -65,4 +65,16 @@ VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice phys
     uint32_t *count,VkSurfaceFormatKHR *out);
 VkResult NT_MS_ABI nt_vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice physical,VkSurfaceKHR surface,
     uint32_t *count,VkPresentModeKHR *out);
+VkResult NT_MS_ABI nt_vkCreateSwapchainKHR(VkDevice device,const VkSwapchainCreateInfoKHR *info,
+    const VkAllocationCallbacks *allocator,VkSwapchainKHR *out);
+void NT_MS_ABI nt_vkDestroySwapchainKHR(VkDevice device,VkSwapchainKHR swap,const VkAllocationCallbacks *allocator);
+VkResult NT_MS_ABI nt_vkGetSwapchainImagesKHR(VkDevice device,VkSwapchainKHR swap,uint32_t *count,VkImage *out);
+VkResult NT_MS_ABI nt_vkAcquireNextImageKHR(VkDevice device,VkSwapchainKHR swap,uint64_t timeout,
+    VkSemaphore semaphore,VkFence fence,uint32_t *index);
+void NT_MS_ABI nt_vkCmdPipelineBarrier(VkCommandBuffer command,VkPipelineStageFlags src,VkPipelineStageFlags dst,
+    VkDependencyFlags flags,uint32_t memory_count,const VkMemoryBarrier *memory,uint32_t buffer_count,
+    const VkBufferMemoryBarrier *buffers,uint32_t image_count,const VkImageMemoryBarrier *images);
+void NT_MS_ABI nt_vkCmdClearColorImage(VkCommandBuffer command,VkImage image,VkImageLayout layout,
+    const VkClearColorValue *color,uint32_t count,const VkImageSubresourceRange *ranges);
+VkResult NT_MS_ABI nt_vkQueuePresentKHR(VkQueue queue,const VkPresentInfoKHR *info);
 #endif
