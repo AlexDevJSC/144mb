@@ -1052,6 +1052,13 @@ $(BUILD_DIR)/vulkan-guest-fixture.exe: tests/pe/vulkan_guest_fixture.c $(BUILD_D
 $(BUILD_DIR)/graphics-direct-policy-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_REFUSAL -o "$@" $^ -lkernel32 -luser32 -lgdi32
 
+$(BUILD_DIR)/graphics-direct-wsi-fixture.exe: tests/pe/graphics_fixture.c $(BUILD_DIR)/fixture-streamline-graphics.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_EXPECT_DIRECT_WSI -o "$@" $^ -lkernel32 -luser32 -lgdi32
+
+.PHONY: check-pe-graphics-direct
+check-pe-graphics-direct: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-wsi-fixture.exe
+	NT_HOST_PRESENT_MODE=direct timeout 45s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-wsi-fixture.exe
+
 check-pe-graphics: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/graphics-direct-policy-fixture.exe $(BUILD_DIR)/vulkan-guest-fixture.exe
 	NT_HOST_PRESENT_MODE=direct SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s \
 	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/graphics-direct-policy-fixture.exe
@@ -1078,7 +1085,7 @@ check-pe-graphics-import-names: $(BUILD_DIR)/graphics-import-names-test $(BUILD_
 	timeout 10s $(BUILD_DIR)/graphics-import-names-test $(BUILD_DIR)/graphics-fixture.exe $(BUILD_DIR)/shader-fixture.exe
 
 else
-check-pe-graphics check-pe-shaders check-pe-graphics-import-names:
+check-pe-graphics check-pe-graphics-direct check-pe-shaders check-pe-graphics-import-names:
 	@echo 'This check requires libvkd3d, libvkd3d-utils and Vulkan development files.' >&2
 	@exit 1
 endif
