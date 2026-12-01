@@ -24,6 +24,21 @@ static inline enum nt_present_mode nt_host_present_mode(const char *s)
     return NT_PRESENT_INVALID;
 }
 
+/* Only explicit DRM render nodes: never card*, controlD*, arbitrary paths
+ * or display-master access. Number must agree with the device minor. */
+static inline int nt_host_render_minor(const char *s)
+{
+    if(!s || strlen(s)!=10 || memcmp(s,"renderD",7)) return -1;
+    unsigned value=0;
+    for(size_t i=7;i<10;i++) {
+        if(s[i]<'0' || s[i]>'9') return -1;
+        value=value*10u+(unsigned)(s[i]-'0');
+    }
+    return value>=128 && value<=255?(int)value:-1;
+}
+static inline bool nt_host_gpu_sync_valid(const char *s)
+{return !s || !strcmp(s,"nt-event") || !strcmp(s,"ntsync");}
+
 /* 0 = automatic, 1 = match, -1 = not a match. Vulkan CPU type is 4. */
 static inline int nt_host_gpu_match(const char *s, uint32_t vendor, bool cpu)
 {
