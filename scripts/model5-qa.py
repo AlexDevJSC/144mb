@@ -19,7 +19,7 @@ GROUPS={
     "registry":["check-nt-registry-mutation"],
     "components":["check-pe-platform"],
     "graphics":["check-pe-graphics","check-pe-shaders"],
-    "application":["check-nt-verified-installer","check-nt-application","check-nt-profiles","check-nt-environment","check-nt-bottles-lifecycle"],
+    "application":["check-nt-verified-installer","check-nt-msi-payload","check-nt-application","check-nt-profiles","check-nt-environment","check-nt-bottles-lifecycle"],
     "services":["check-pe-native","check-audio-required"],
 }
 
