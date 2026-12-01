@@ -367,14 +367,50 @@ def install_msi_payload(env,deps,ident,new_id,package,metadata,mapping):
             'standard_actions_executed':False,'custom_actions_executed':False}
 
 
+def reviewed_lutris_install(body,source,parse_args):
+    """Translate one upstream wineexec task to the existing native PE gate.
+    All bytes come from the user's explicitly supplied local, hashed EXE.
+    Reject arbitrary scripts, prefix changes and downloads."""
+    if type(body) is not dict:
+        raise ValueError('invalid Lutris recipe')
+    files=body.get('files')
+    tasks=body.get('installer')
+    if type(files) is not list or len(files)!=1 or type(files[0]) is not dict or len(files[0])!=1:
+        raise ValueError('exactly one reviewed Lutris installer file required')
+    name,entry=next(iter(files[0].items()))
+    if type(name) is not str or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}',name):
+        raise ValueError('invalid Lutris installer file ID')
+    # N/A is Lutris's local file selection convention. No download.
+    if type(entry) is not str or not (entry.startswith('N/A:') or entry=='N/A'):
+        raise ValueError('only local-file Lutris installer selection supported')
+    if type(tasks) is not list or len(tasks)!=1 or type(tasks[0]) is not dict or set(tasks[0])!={'task'}:
+        raise ValueError('exactly one native wineexec translation required')
+    task=tasks[0]['task']
+    if type(task) is not dict or set(task)-{'name','executable','args','description'} or task.get('name')!='wineexec' or task.get('executable')!=name:
+        raise ValueError('unsupported Lutris task or executable')
+    if source.suffix.casefold()!='.exe':
+        raise ValueError('reviewed installer must be a local EXE')
+    return parse_args(task.get('args',[]))
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe','inspect-msi','install-msi-payload')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); p.add_argument('--msi-file',action='append',default=[],metavar='FILE_ID=C_RELATIVE_PATH=SHA256'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=('plan','apply','install-exe','install-lutris','inspect-msi','install-msi-payload')); p.add_argument('profile'); p.add_argument('--offline-confirm',action='store_true'); p.add_argument('--online',action='store_true'); p.add_argument('--replace-registry',action='store_true'); p.add_argument('--file',type=Path); p.add_argument('--recipe',type=Path); p.add_argument('--sha256'); p.add_argument('--argument',action='append',default=[]); p.add_argument('--sidecar',action='append',default=[],metavar='NAME=SHA256'); p.add_argument('--new-app'); p.add_argument('--expect-file',action='append',default=[],metavar='C_RELATIVE_PATH=SHA256'); p.add_argument('--msi-file',action='append',default=[],metavar='FILE_ID=C_RELATIVE_PATH=SHA256'); a=p.parse_args()
     try:
         helper=Path(__file__).resolve().with_name('ntnative-environment'); s=helper.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid not in (0,os.geteuid()) or s.st_mode&0o022 or not os.access(helper,os.X_OK): raise ValueError('untrusted environment helper')
         env=runpy.run_path(str(helper))
         tool=env['tool']; deps=runpy.run_path(str(tool('ntnative-deps'))); env['offline'](deps)
         launch=runpy.run_path(str(tool('ntnative-open'))); cfg=launch['catalog_profile'](a.profile)
+        if a.action=='install-lutris':
+            if not (a.recipe and a.file and a.sha256 and a.offline_confirm and a.new_app) or a.argument or a.online or a.replace_registry or a.msi_file:
+                raise ValueError('install-lutris requires recipe, local EXE, SHA256, offline confirmation and new app; no extra arguments or online actions')
+            installer_policy(cfg)
+            profile_api=runpy.run_path(str(tool('ntnative-profile')))
+            body=profile_api['read_lutris_recipe'](a.recipe)
+            args=reviewed_lutris_install(body,a.file,profile_api['lutris_arguments'])
+            with verified_installer(a.file,a.sha256,a.sidecar) as target:
+                return install_new_profile(env,deps,launch,cfg,target,args,deps['ident'](a.new_app),expected_files(a.expect_file))
+        if a.recipe: raise ValueError('--recipe requires install-lutris')
         if a.action in ('inspect-msi','install-msi-payload'):
             if not a.file or not a.sha256 or a.online or a.replace_registry or a.argument or a.sidecar or a.expect_file:
                 raise ValueError('MSI requires --file and --sha256, no EXE or online options')

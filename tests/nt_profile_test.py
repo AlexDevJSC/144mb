@@ -72,6 +72,16 @@ class Profiles(unittest.TestCase):
             self.run_tool('import-lutris','bad',recipe,'--game-dir',self.root,expected=2)
         self.assertEqual(self.run_tool('list'),'lutris-game')
         self.assertFalse((self.root/'nope').exists())
+        recipe=self.root/'lutris.yaml'
+        recipe.write_text('runner: wine\ngame:\n  exe: "$GAMEDIR/a b.exe"\n  args: ["--safe", "a b"]\n')
+        self.run_tool('import-lutris','yaml-game',recipe,'--game-dir',self.root)
+        cfg=tomllib.loads(self.run_tool('export','yaml-game'))['nt']
+        self.assertEqual(cfg['args'],['--safe','a b'])
+        for bad in ('game: &x {exe: "$GAMEDIR/a b.exe"}\nother: *x\n',
+                    'game: {exe: "$GAMEDIR/a b.exe", exe: bad}\n',
+                    'game: !!python/object/apply:os.system [id]\n'):
+            recipe.write_text(bad)
+            self.run_tool('import-lutris','bad-yaml',recipe,'--game-dir',self.root,expected=2)
 
     def test_invalid_and_corrupt(self):
         old=self.create(); self.run_tool('create','demo',self.exe,expected=2); self.run_tool('create','../escape',self.exe,expected=2)

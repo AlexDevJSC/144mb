@@ -64,6 +64,15 @@ def main():
         assert result["app_id"]=="installed" and result["postconditions"]==1
         content("seed",b"P")
         content("installed",b"PP")
+        recipe=root/"installer.yaml"
+        recipe.write_text('runner: wine\nfiles:\n  - setup: "N/A:Select local installer"\ninstaller:\n  - task:\n      name: wineexec\n      executable: setup\n')
+        result=json.loads(call("provision","install-lutris","seed","--recipe",recipe,"--file",exe,
+                               "--sha256",hashlib.sha256(exe.read_bytes()).hexdigest(),
+                               "--offline-confirm","--new-app","lutris-installed",
+                               "--expect-file",relative+"="+hashlib.sha256(b"PP").hexdigest()))
+        assert result["app_id"]=="lutris-installed"
+        content("lutris-installed",b"PP")
+        content("seed",b"P")
         call("profile","create","installed",exe)
         call("environment","backup","installed","checkpoint","--offline-confirm")
         call("environment","verify","checkpoint")

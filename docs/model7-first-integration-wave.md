@@ -46,3 +46,27 @@ más regressiones existentes. En CI se usa SDL offscreen/dummy y mando
 virtual; no se sustituye prueba real por simulaciones de retorno.
 No declarar funcionalidad completa de ningún dominio hasta probar
 las cargas objetivo, audio y mandos físicos y escritorio KDE/Wayland.
+
+## Continuación de la misma primera tanda
+- Application: además de JSON, admite YAML de Lutris con PyYAML SafeLoader,
+  límite de eventos, profundidad y tamaño; sin tags, aliases ni claves
+  duplicadas. `ntnative-provision install-lutris ID --recipe recipe.yaml
+  --file setup.exe --sha256 HASH --offline-confirm --new-app DEST
+  --expect-file C_RELATIVE=HASH` traduce un único wineexec de selección
+  local N/A a la transacción existente. No ejecuta Wine ni descarga
+  código. Prueba real de instalación aislada por esta ruta.
+- Audio: U8/S16/S32 PCM y F32, eventos CALLBACK_EVENT de objetos NT
+  locales retenidos (no handles nuevos), señal de apertura/consumo/cierre,
+  prueba PE con DuplicateHandle y cierre del original. Los eventos
+  brokered, callbacks de código invitado, bucles, captura, WASAPI y
+  XAudio2 siguen fuera de este contrato.
+- Input: XInput 1.3/1.4 añade batería y pulsaciones obtenidas por sondeo
+  con FIFO y repetición, ordinals públicos y GetStateEx ordinal 100.
+  No promete eventos más breves que el sondeo, diagonales específicas,
+  batería química exacta, dispositivos de audio o DirectInput.
+- Desktop: mensajes de foco SDL, consulta GetFocus de ventana principal,
+  restauración y maximización. No equivale al modelo global de focus
+  multi-thread de Windows, ni concede foco contra el compositor.
+Todos estos cambios permanecen en el mismo PR. Los tests previos de
+XInput y WinMM pasaron en CI antes de esta ampliación; exigir nuevos
+resultados en el HEAD y pruebas físicas, no reutilizar un PASS viejo.

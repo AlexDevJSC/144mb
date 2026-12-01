@@ -1602,7 +1602,7 @@ all: $(BUILD_DIR)/ntnative-profile
 check: check-nt-profiles
 $(BUILD_DIR)/ntnative-profile: integration/nt-packages/packages/NT-Application/integration/ntnative-profile | $(BUILD_DIR)
 	install -m 0755 "$<" "$@"
-check-nt-profiles: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open
+check-nt-profiles: $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-deps
 	python3 -W error::ResourceWarning tests/nt_profile_test.py "$(BUILD_DIR)/ntnative-profile" "$(BUILD_DIR)/ntnative-open"
 
 # NT-Application (Bottles phase 2): sessions, library and configuration history.

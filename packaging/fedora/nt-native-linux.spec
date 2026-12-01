@@ -8,6 +8,7 @@ ExclusiveArch:  x86_64
 Requires:       bubblewrap
 Requires:       fuse3
 Requires:       python3
+Requires:       python3-pyyaml
 Requires:       fluidsynth-libs
 Requires:       libarchive
 Recommends:     msitools
@@ -15,6 +16,7 @@ Recommends:     msitools
 BuildRequires:  binutils
 BuildRequires:  gcc
 BuildRequires:  python3
+BuildRequires:  python3-pyyaml
 BuildRequires:  make
 BuildRequires:  pkgconfig(sdl2)
 BuildRequires:  pkgconfig(SDL2_image)
