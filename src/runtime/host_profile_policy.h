@@ -51,6 +51,23 @@ static inline int nt_host_gpu_match(const char *s, uint32_t vendor, bool cpu)
     return -1;
 }
 
+/* The PCI vendor attribute is a fixed four-digit hex ID plus newline.
+ * Reject malformed sysfs data or mismatched explicitly selected GPU. */
+static inline bool nt_host_render_vendor_matches(const char *preference,const char *value,size_t length)
+{
+    if(!nt_host_gpu_valid(preference) || (preference && !strcmp(preference,"cpu"))) return false;
+    if(!preference || !strcmp(preference,"auto")) return true;
+    if(!value || length!=7 || value[0]!='0' || value[1]!='x' || value[6]!='\n') return false;
+    uint32_t vendor=0;
+    for(size_t i=2;i<6;i++) {
+        char c=value[i];
+        unsigned digit=c>='0' && c<='9'?(unsigned)(c-'0'):
+                       c>='a' && c<='f'?(unsigned)(c-'a'+10):16;
+        if(digit>=16) return false;
+        vendor=vendor*16+digit;
+    }
+    return nt_host_gpu_match(preference,vendor,false)==1;
+}
 static inline bool nt_host_dll_char(char c)
 {
     return (c>='a' && c<='z') || (c>='0' && c<='9') || c=='_';
