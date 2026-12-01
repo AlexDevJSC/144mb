@@ -475,3 +475,123 @@ failure:
 
 uint32_t NT_MS_ABI nt_htonl(uint32_t value) { return htonl(value); }
 uint16_t NT_MS_ABI nt_htons(uint16_t value) { return htons(value); }
+
+/* M5-09: datagrams and peer operations share the existing socket table. */
+void NT_MS_ABI nt_WSASetLastError(int error) { last_socket_error=error; }
+uint32_t NT_MS_ABI nt_ntohl(uint32_t value) { return ntohl(value); }
+uint16_t NT_MS_ABI nt_ntohs(uint16_t value) { return ntohs(value); }
+
+int NT_MS_ABI nt_getpeername(uintptr_t handle,void *address,int *length)
+{
+    if(!address || !length) return fail(WSAEFAULT);
+    int fd=borrow_socket(handle);
+    if(fd<0) return -1;
+    struct sockaddr_storage native;
+    socklen_t size=sizeof(native);
+    if(getpeername(fd,(struct sockaddr*)&native,&size)!=0) return finish(fd,-1);
+    close(fd);
+    return encode_address(address,length,&native,size)?0:-1;
+}
+
+int NT_MS_ABI nt_shutdown(uintptr_t handle,int how)
+{
+    if(how<0 || how>2) return fail(WSAEINVAL);
+    int fd=borrow_socket(handle);
+    return fd>=0?finish(fd,shutdown(fd,how)):-1;
+}
+
+int NT_MS_ABI nt_sendto(uintptr_t handle,const char *buffer,int length,int flags,
+                        const void *address,int address_length)
+{
+    if(length<0 || (length && !buffer)) return fail(WSAEFAULT);
+    if(flags&~5) return fail(WSAEOPNOTSUPP);
+    if(!address && address_length) return fail(WSAEFAULT);
+    struct sockaddr_storage native;
+    int size=address?decode_address(address,address_length,&native):0;
+    if(size<0) return -1;
+    int fd=borrow_socket(handle);
+    if(fd<0) return -1;
+    int native_flags=MSG_NOSIGNAL|(flags&1?MSG_OOB:0)|(flags&4?MSG_DONTROUTE:0);
+    ssize_t result=sendto(fd,buffer,(size_t)length,native_flags,
+                         address?(struct sockaddr*)&native:NULL,(socklen_t)size);
+    return finish(fd,(int)result);
+}
+
+int NT_MS_ABI nt_recvfrom(uintptr_t handle,char *buffer,int length,int flags,
+                          void *address,int *address_length)
+{
+    if(length<0 || (length && !buffer) || (address && !address_length))
+        return fail(WSAEFAULT);
+    if(flags&~11) return fail(WSAEOPNOTSUPP);
+    int fd=borrow_socket(handle);
+    if(fd<0) return -1;
+    struct sockaddr_storage native={0};
+    socklen_t size=sizeof(native);
+    if(address) {
+        if(getsockname(fd,(struct sockaddr*)&native,&size)!=0) return finish(fd,-1);
+        if(*address_length<0 || (uint32_t)*address_length<size) {
+            close(fd); return fail(WSAEFAULT);
+        }
+    }
+    struct iovec vec={buffer,(size_t)length};
+    struct msghdr msg={.msg_iov=&vec,.msg_iovlen=1};
+    if(address) {msg.msg_name=&native;msg.msg_namelen=sizeof(native);}
+    int native_flags=(flags&1?MSG_OOB:0)|(flags&2?MSG_PEEK:0)|(flags&8?MSG_WAITALL:0);
+    ssize_t result=recvmsg(fd,&msg,native_flags);
+    if(result<0) return finish(fd,-1);
+    close(fd);
+    if(address && msg.msg_namelen && !encode_address(address,address_length,&native,msg.msg_namelen))
+        return -1;
+    /* A datagram that does not fit is truncated/discarded by Linux.
+     * Winsock reports WSAEMSGSIZE instead of a successful short receive. */
+    if(msg.msg_flags&MSG_TRUNC) return fail(10040);
+    return (int)result;
+}
+
+int NT_MS_ABI nt_getsockopt(uintptr_t handle,int level,int option,void *value,int *length)
+{
+    if(!value || !length || *length<4) return fail(WSAEFAULT);
+    int native_level=level,native_option=-1;
+    bool time=false,linger_option=false,error_option=false,buffer_option=false;
+    if(level==0xffff) {
+        native_level=SOL_SOCKET;
+        switch(option) {
+        case 0x0004:native_option=SO_REUSEADDR;break;
+        case 0x0008:native_option=SO_KEEPALIVE;break;
+        case 0x0010:native_option=SO_DONTROUTE;break;
+        case 0x0020:native_option=SO_BROADCAST;break;
+        case 0x0080:native_option=SO_LINGER;linger_option=true;break;
+        case 0x0100:native_option=SO_OOBINLINE;break;
+        case 0x1001:native_option=SO_SNDBUF;buffer_option=true;break;
+        case 0x1002:native_option=SO_RCVBUF;buffer_option=true;break;
+        case 0x1005:native_option=SO_SNDTIMEO;time=true;break;
+        case 0x1006:native_option=SO_RCVTIMEO;time=true;break;
+        case 0x1007:native_option=SO_ERROR;error_option=true;break;
+        case 0x1008:native_option=SO_TYPE;break;
+        case 0x0002:native_option=SO_ACCEPTCONN;break;
+        }
+    } else if(level==IPPROTO_TCP && option==1) native_option=TCP_NODELAY;
+    else if(level==IPPROTO_IPV6 && option==27) native_option=IPV6_V6ONLY;
+    if(native_option<0) return fail(WSAENOPROTOOPT);
+    int fd=borrow_socket(handle);
+    if(fd<0) return -1;
+    int integer=0;
+    struct timeval timeout={0};
+    struct linger linger={0};
+    void *out=time?(void*)&timeout:linger_option?(void*)&linger:(void*)&integer;
+    socklen_t size=time?sizeof(timeout):linger_option?sizeof(linger):sizeof(integer);
+    if(getsockopt(fd,native_level,native_option,out,&size)!=0) return finish(fd,-1);
+    close(fd);
+    if(time) {
+        int64_t ms=(int64_t)timeout.tv_sec*1000+timeout.tv_usec/1000;
+        integer=ms>INT_MAX?INT_MAX:(int)ms;
+    } else if(error_option && integer) integer=socket_error(integer);
+    else if(buffer_option) integer/=2; /* Linux doubles these buffer limits. */
+    if(linger_option) {
+        uint16_t words[2]={(uint16_t)(linger.l_onoff!=0),
+                          (uint16_t)(linger.l_linger>UINT16_MAX?UINT16_MAX:linger.l_linger)};
+        memcpy(value,words,sizeof(words));
+    } else memcpy(value,&integer,sizeof(integer));
+    *length=4;
+    return 0;
+}
