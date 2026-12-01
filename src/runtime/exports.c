@@ -34,6 +34,7 @@
 #include "graphics.h"
 #include "shader.h"
 #include "streamline.h"
+#include "vulkan_guest.h"
 #endif
 #include "display_config.h"
 
@@ -1024,6 +1025,26 @@ static const struct runtime_export utility_exports[] = {
 };
 
 #ifdef NT_HAVE_VKD3D
+static const struct runtime_export vulkan_guest_exports[] = {
+    WIN_EXPORT(vkGetInstanceProcAddr),
+    WIN_EXPORT(vkGetDeviceProcAddr),
+    WIN_EXPORT(vkEnumerateInstanceVersion),
+    WIN_EXPORT(vkEnumerateInstanceExtensionProperties),
+    WIN_EXPORT(vkEnumerateInstanceLayerProperties),
+    WIN_EXPORT(vkCreateInstance),
+    WIN_EXPORT(vkDestroyInstance),
+    WIN_EXPORT(vkEnumeratePhysicalDevices),
+    WIN_EXPORT(vkGetPhysicalDeviceProperties),
+    WIN_EXPORT(vkGetPhysicalDeviceFeatures),
+    WIN_EXPORT(vkGetPhysicalDeviceMemoryProperties),
+    WIN_EXPORT(vkGetPhysicalDeviceQueueFamilyProperties),
+    WIN_EXPORT(vkEnumerateDeviceExtensionProperties),
+    WIN_EXPORT(vkCreateDevice),
+    WIN_EXPORT(vkDestroyDevice),
+    WIN_EXPORT(vkGetDeviceQueue),
+    WIN_EXPORT(vkQueueWaitIdle),
+    WIN_EXPORT(vkDeviceWaitIdle),
+};
 static const struct runtime_export d3d12_exports[] = {
     EXPORT("D3D12CreateDevice", nt_D3D12CreateDevice),
     EXPORT("D3D12SerializeRootSignature", nt_D3D12SerializeRootSignature),
@@ -1096,6 +1117,7 @@ static const struct {
     MODULE("kernelbase.dll", kernel32_exports),
     MODULE("win32u.dll", win32u_exports),
 #ifdef NT_HAVE_VKD3D
+    MODULE("vulkan-1.dll", vulkan_guest_exports),
     MODULE("d3d12.dll", d3d12_exports),
     MODULE("dxgi.dll", dxgi_exports),
     MODULE("d3dcompiler_47.dll", d3dcompiler_exports),
