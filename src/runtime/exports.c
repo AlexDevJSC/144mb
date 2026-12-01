@@ -41,6 +41,7 @@
 #include "display_config.h"
 #ifdef NT_HAVE_FAUDIO
 #include "x3daudio.h"
+#include "xaudio_guest.h"
 #endif
 
 #include <math.h>
@@ -929,6 +930,16 @@ static const struct runtime_export fluid_exports[] = {
 #ifdef NT_HAVE_FAUDIO
 /* All legacy AMD64 X3DAudio DLLs expose the same two functions.
  * Resolve once to the FAudio-backed guest entry points. */
+/* Modern XAudio2 factory family, with native FAudio COM-shaped voices.
+ * Only implemented exports are published; effects and legacy COM are not. */
+static const struct runtime_export xaudio28_exports[] = {
+    {"XAudio2Create",(nt_guest_proc)nt_XAudio28Create,1},
+    {"XAudio2CreateWithVersionInfo",(nt_guest_proc)nt_XAudio28CreateWithVersionInfo,7},
+};
+static const struct runtime_export xaudio29_exports[] = {
+    {"XAudio2Create",(nt_guest_proc)nt_XAudio29Create,1},
+    {"XAudio2CreateWithVersionInfo",(nt_guest_proc)nt_XAudio29CreateWithVersionInfo,7},
+};
 static const struct runtime_export x3daudio_exports[] = {
     WIN_EXPORT(X3DAudioInitialize),
     WIN_EXPORT(X3DAudioCalculate),
@@ -1246,6 +1257,10 @@ static const struct {
     MODULE("xinput1_3.dll", xinput_modern_exports),
     MODULE("xinput1_4.dll", xinput_modern_exports),
     MODULE("winmm.dll", winmm_exports),
+#ifdef NT_HAVE_FAUDIO
+    MODULE("xaudio2_8.dll", xaudio28_exports),
+    MODULE("xaudio2_9.dll", xaudio29_exports),
+#endif
 #undef MODULE
 };
 

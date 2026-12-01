@@ -70,3 +70,20 @@ las cargas objetivo, audio y mandos físicos y escritorio KDE/Wayland.
 La primera revisión del PR #235 se fusionó mientras se ampliaba la rama. Esta continuación conserva el mismo Modelo 7.2 y no requiere revertir main. Los tests previos de
 XInput y WinMM pasaron en CI antes de esta ampliación; exigir nuevos
 resultados en el HEAD y pruebas físicas, no reutilizar un PASS viejo.
+
+### XAudio2: reuse the existing mixer
+Modern xaudio2_8.dll / xaudio2_9.dll factories (exports 1 and 7) now
+create Win64 IXAudio2-shaped objects with native FAudio engine, source,
+mastering and default-route submix voices. Adapt the packed FAudio
+buffer and state structs explicitly; no copy of PCM data or new mixer.
+Supported: PCM U8/S16/S32/F32, source submit/loop/start/stop/flush/state,
+volume, channel volumes, master matrix, engine start/stop/commit,
+performance data, mastering channel mask, IUnknown identity/refcount.
+Callbacks, custom routing/effects/XAPO, nondefault device selection,
+legacy XAudio2 COM, and WASAPI remain unimplemented; return explicit
+errors rather than run guest code on an unregistered mixer thread.
+Engine/voice teardown precedes desktop shutdown. PE fixture calls both
+factory ABIs and verifies real queued PCM consumption in FAudio dummy
+output. Physical audio and CI of this head are required.
+References: Wine 11.0 include/xaudio2.idl and dlls/xaudio2_8,9 specs;
+FAudio include/FAudio.h (eef1236252441060be18eb4a801c3f4d288c300c).

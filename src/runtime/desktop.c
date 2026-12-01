@@ -6,6 +6,9 @@
 #include "raw_input.h"
 #include "xinput_guest.h"
 #include "waveout_guest.h"
+#ifdef NT_HAVE_FAUDIO
+#include "xaudio_guest.h"
+#endif
 #include "winbase.h"
 #include "desktop_resources.h"
 #include "dialogs.h"
@@ -386,6 +389,9 @@ void nt_runtime_close_desktop(void)
 {
     if (!desktop_thread)
         return;
+    #ifdef NT_HAVE_FAUDIO
+    nt_runtime_close_xaudio();
+    #endif
     nt_runtime_close_waveout();
     nt_runtime_close_xinput();
     nt_runtime_close_clipboard();

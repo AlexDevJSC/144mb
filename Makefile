@@ -37,11 +37,12 @@ RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports syst
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
 RUNTIME_LIBS = -lm -ldl -lcrypto -pthread $(DESKTOP_LIBS) $(GDI_LIBS) $(FFI_LIBS) $(ICU_LIBS)
 ifneq ($(strip $(FAUDIO_LIBS)),)
-RUNTIME_PARTS += x3daudio
+RUNTIME_PARTS += x3daudio xaudio_guest
 RUNTIME_LIBS += $(FAUDIO_LIBS)
-$(BUILD_DIR)/runtime-exports.o: override CPPFLAGS += -DNT_HAVE_FAUDIO
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o: override CPPFLAGS += -DNT_HAVE_FAUDIO
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-x3daudio.o: src/runtime/x3daudio.h
-$(BUILD_DIR)/runtime-x3daudio.o: override CPPFLAGS += $(FAUDIO_CFLAGS)
+$(BUILD_DIR)/runtime-x3daudio.o $(BUILD_DIR)/runtime-xaudio_guest.o: override CPPFLAGS += $(FAUDIO_CFLAGS)
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o $(BUILD_DIR)/runtime-xaudio_guest.o: src/runtime/xaudio_guest.h
 endif
 ifneq ($(strip $(IMAGE_LIBS)),)
 RUNTIME_PARTS += wic
@@ -1771,3 +1772,15 @@ $(BUILD_DIR)/waveout-fixture.exe: tests/pe/waveout_fixture.c $(BUILD_DIR)/fixtur
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lwinmm -lkernel32
 check-pe-waveout: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/waveout-fixture.exe
 	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/waveout-fixture.exe
+
+# M7.2 native FAudio XAudio2 2.8/2.9 engine/voice ABI.
+.PHONY: check-pe-xaudio
+ifneq ($(strip $(FAUDIO_LIBS)),)
+$(BUILD_DIR)/xaudio-fixture.exe: tests/pe/xaudio_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32
+check-pe-xaudio: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/xaudio-fixture.exe
+	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 30s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/xaudio-fixture.exe
+else
+check-pe-xaudio:
+	@echo "FAudio development library required for XAudio2" >&2; exit 1
+endif
