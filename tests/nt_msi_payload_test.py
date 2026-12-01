@@ -92,6 +92,32 @@ class MsiPayload(unittest.TestCase):
         self.call('provision',*options,'--new-app','installed','--msi-file',
                   'Payload=Program Files/Demo/payload.bin='+self.sha,code=2)
 
+    def test_standard_directory_feature_and_sequence(self):
+        tables={
+          'Directory':('Directory\tDirectory_Parent\tDefaultDir','s72\tS72\tl255','Directory\tDirectory',
+                       ['TARGETDIR\t\tSourceDir','ProgramFiles64Folder\tTARGETDIR\t.','INSTALLDIR\tProgramFiles64Folder\tDemo']),
+          'Component':('Component\tComponentId\tDirectory_\tAttributes\tCondition\tKeyPath','s72\tS38\ts72\ti2\tS255\tS72','Component\tComponent',
+                       ['Component\t\tINSTALLDIR\t256\t\tPayload']),
+          'Feature':('Feature\tFeature_Parent\tTitle\tDescription\tDisplay\tLevel\tDirectory_\tAttributes','s38\tS38\tL64\tL255\tI2\ti2\tS72\ti2','Feature\tFeature',
+                     ['Main\t\tDemo\t\t1\t1\tINSTALLDIR\t0']),
+          'FeatureComponents':('Feature_\tComponent_','s38\ts72','FeatureComponents\tFeature_\tComponent_',['Main\tComponent']),
+          'InstallExecuteSequence':('Action\tCondition\tSequence','s72\tS255\tI2','InstallExecuteSequence\tAction',
+             [f'{name}\t\t{i*100}' for i,name in enumerate(('CostInitialize','FileCost','CostFinalize','InstallValidate',
+                'InstallInitialize','ProcessComponents','InstallFiles','InstallFinalize'),1)])
+        }
+        for name,(columns,types,keys,rows) in tables.items():
+            path=self.root/(name+'.idt');path.write_text('\n'.join([columns,types,keys,*rows])+'\n')
+            subprocess.run(['/usr/bin/msibuild',str(self.package),'-i',str(path)],check=True,capture_output=True,timeout=30)
+        self.package_sha=hashlib.sha256(self.package.read_bytes()).hexdigest()
+        plan=json.loads(self.call('provision','plan-msi-standard','demo',*self.args()))
+        self.assertEqual(plan['paths'],{'Payload':'Program Files/Demo/payload.bin'})
+        result=json.loads(self.call('provision','install-msi-standard','demo',*self.args(),'--offline-confirm',
+                                    '--new-app','standard','--msi-hash','Payload='+self.sha))
+        self.assertTrue(result['standard_installfiles_committed'])
+        self.assertFalse(result['msi_registered'])
+        self.assertEqual((self.drive('standard')/'Program Files/Demo/payload.bin').read_bytes(),self.data)
+        self.assertFalse(self.drive('demo').exists())
+
     def test_custom_action_table_rejected(self):
         table=self.root/'CustomAction.idt'
         table.write_text('Action\tType\tSource\tTarget\ns72\ti2\tS72\tS255\nCustomAction\tAction\n'

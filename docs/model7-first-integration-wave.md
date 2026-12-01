@@ -142,3 +142,12 @@ overflow and local NT event notification. Keyboard/mouse changes are
 captured from the existing SDL event path; joystick changes are sampled
 on Poll/GetDeviceState/GetDeviceData (no claim of intermediate transitions
 between polls). Native virtual joystick test checks buffer and peek.
+
+MSI standard local InstallFiles: libmsi resolves Directory, Component,
+Feature, FeatureComponents and the reviewed unconditional execution
+sequence. plan-msi-standard computes Windows destinations; install-msi-standard
+requires explicit per-file SHA256 and publishes via the existing atomic
+payload transaction. It refuses conditions, custom actions, alternate
+sequences, non-file keypaths and unsupported tables rather than claiming
+success. Product registration, uninstall, repair, registry/shortcut/service
+actions and full MSI engine remain open. Real msibuild fixture added.
