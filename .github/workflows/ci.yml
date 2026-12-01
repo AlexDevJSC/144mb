@@ -72,7 +72,7 @@ jobs:
       - name: Install Linux build and desktop test dependencies
         run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 --no-install-recommends install -y gcc-mingw-w64-x86-64-posix libarchive-dev openssl libsdl2-dev libsdl2-image-dev libcairo2-dev libffi-dev libssl-dev libicu-dev libfuse3-dev fuse3 libfluidsynth3 libvkd3d-dev libvulkan-dev mesa-vulkan-drivers bubblewrap weston fonts-dejavu-core msitools xvfb xauth glslang-tools
+          sudo apt-get -o Acquire::Retries=3 --no-install-recommends install -y gcc-mingw-w64-x86-64-posix libarchive-dev openssl libsdl2-dev libsdl2-image-dev libcairo2-dev libffi-dev libssl-dev libicu-dev libfuse3-dev fuse3 libfluidsynth3 libvkd3d-dev libvulkan-dev mesa-vulkan-drivers bubblewrap weston fonts-dejavu-core msitools xvfb xauth glslang-tools libfaudio-dev
           x86_64-w64-mingw32-gcc --version
       - name: NT144 QA P0 direct import audit and free-standing fixture support
         run: make -j2 check-pe-preflight check-pe-lstrcmp check-fixture-memory
@@ -81,6 +81,8 @@ jobs:
           make -j2 check-pe-displayconfig check-pe-native check-pe-graphics-import-names
       - name: Model 5 targeted regression gates before full suite
         run: make -j2 check-nt-loader-ownership check-nt-provider-lock check-nt-registry-mutation check-pe-platform check-nt-verified-installer check-nt-environment check-nt-application check-nt-bottles-lifecycle check-fs4-snapshot check-nt-msi-payload-required
+      - name: Model 7 actual FAudio reuse through native and PE ABI
+        run: make -j2 check-x3daudio check-pe-x3daudio
       - name: Model 6 D3D12 direct Vulkan WSI presentation
         run: |
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
@@ -229,7 +231,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Install Fedora build tools in the CI container
-        run: dnf -y install git gcc binutils make libarchive openssl redhat-rpm-config rpm-build tar gzip /usr/bin/curl /usr/bin/sha256sum 'pkgconfig(sdl2)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)' 'pkgconfig(libcrypto)' 'pkgconfig(icu-uc)' 'pkgconfig(fuse3)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' fluidsynth-libs libstdc++ mesa-vulkan-drivers dejavu-sans-fonts pkgconf-pkg-config bubblewrap shadow-utils util-linux-core mingw64-gcc mingw64-binutils
+        run: dnf -y install git gcc binutils make libarchive openssl redhat-rpm-config rpm-build tar gzip /usr/bin/curl /usr/bin/sha256sum 'pkgconfig(sdl2)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)' 'pkgconfig(libcrypto)' 'pkgconfig(icu-uc)' 'pkgconfig(fuse3)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' 'pkgconfig(FAudio)' fluidsynth-libs libstdc++ mesa-vulkan-drivers dejavu-sans-fonts pkgconf-pkg-config bubblewrap shadow-utils util-linux-core mingw64-gcc mingw64-binutils
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false

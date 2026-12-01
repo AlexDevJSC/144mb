@@ -412,7 +412,7 @@ int main(void)
     }
     /* SDL window-state event must reach the Win32 queue without destroying
      * the drawable GDI surface. Flush preexisting size notifications. */
-    while (nt_PeekMessageA(&message, window, NT_WM_SIZE, NT_WM_SIZE, 1)) {}
+    while (nt_PeekMessageW(&message, window, NT_WM_SIZE, NT_WM_SIZE, 1)) {}
     event = (SDL_Event){.type = SDL_WINDOWEVENT};
     event.window.windowID = native_id;
     event.window.event = SDL_WINDOWEVENT_MINIMIZED;

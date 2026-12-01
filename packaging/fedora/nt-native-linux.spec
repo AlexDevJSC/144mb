@@ -26,6 +26,7 @@ BuildRequires:  pkgconfig(fuse3)
 BuildRequires:  pkgconfig(libvkd3d)
 BuildRequires:  pkgconfig(libvkd3d-utils)
 BuildRequires:  pkgconfig(vulkan)
+BuildRequires:  pkgconfig(FAudio)
 BuildRequires:  fluidsynth-libs
 BuildRequires:  libarchive
 BuildRequires:  openssl
@@ -49,11 +50,11 @@ incomplete and must not be represented as general Windows compatibility.
 %make_install PREFIX=%{_prefix} BINDIR=%{_bindir}
 
 %check
-%make_build check check-pe-image check-audio-required check-pe-preflight check-pe-lstrcmp
+%make_build check check-pe-image check-audio-required check-pe-preflight check-pe-lstrcmp check-pe-x3daudio
 
 %files
 %license LICENSE
-%doc README.md docs/model6-native-direct.md docs/architecture.md docs/validation.md docs/isolated-loader.md docs/vulkan-d3d12.md docs/squadron-compatibility.md docs/kernel-user.md docs/upstream-23-umu-launcher.md docs/upstream-22-winetricks.md docs/upstream-21-bottles.md docs/nt-environment-provisioning.md docs/provider-architecture.md docs/provider-roadmap.md
+%doc README.md docs/model7-modular-direct.md docs/model6-native-direct.md docs/architecture.md docs/validation.md docs/isolated-loader.md docs/vulkan-d3d12.md docs/squadron-compatibility.md docs/kernel-user.md docs/upstream-23-umu-launcher.md docs/upstream-22-winetricks.md docs/upstream-21-bottles.md docs/nt-environment-provisioning.md docs/provider-architecture.md docs/provider-roadmap.md
 %{_bindir}/nt-native-probe
 %{_bindir}/pe-isolated-run
 %{_bindir}/ntnative-open

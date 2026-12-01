@@ -22,6 +22,8 @@ VKD3D_CFLAGS ?= $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags $(VKD3D
 VKD3D_LIBS ?= $(shell $(PKG_CONFIG) --libs $(VKD3D_PACKAGES) 2>/dev/null)
 ICU_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags icu-uc)
 ICU_LIBS ?= $(shell $(PKG_CONFIG) --libs icu-uc)
+FAUDIO_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags FAudio 2>/dev/null)
+FAUDIO_LIBS ?= $(shell $(PKG_CONFIG) --libs FAudio 2>/dev/null)
 FUSE3_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags fuse3 2>/dev/null)
 FUSE3_LIBS ?= $(shell $(PKG_CONFIG) --libs fuse3 2>/dev/null)
 ifneq ($(strip $(FUSE3_LIBS)),)
@@ -34,6 +36,13 @@ RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports syst
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
 RUNTIME_LIBS = -lm -ldl -lcrypto -pthread $(DESKTOP_LIBS) $(GDI_LIBS) $(FFI_LIBS) $(ICU_LIBS)
+ifneq ($(strip $(FAUDIO_LIBS)),)
+RUNTIME_PARTS += x3daudio
+RUNTIME_LIBS += $(FAUDIO_LIBS)
+$(BUILD_DIR)/runtime-exports.o: override CPPFLAGS += -DNT_HAVE_FAUDIO
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-x3daudio.o: src/runtime/x3daudio.h
+$(BUILD_DIR)/runtime-x3daudio.o: override CPPFLAGS += $(FAUDIO_CFLAGS)
+endif
 ifneq ($(strip $(IMAGE_LIBS)),)
 RUNTIME_PARTS += wic
 RUNTIME_LIBS += $(IMAGE_LIBS)
@@ -1712,6 +1721,27 @@ check: check-nt-kernel-event
 check-m6-benchmark-parser:
 	python3 tests/model6_present_benchmark_test.py
 check: check-m6-benchmark-parser
+
+# M7 reuse-first: native FAudio differential and real Win64 PE import.
+.PHONY: check-x3daudio check-pe-x3daudio
+ifneq ($(strip $(FAUDIO_LIBS)),)
+$(BUILD_DIR)/x3daudio-test: tests/x3daudio_test.c $(RUNTIME_OBJECTS) src/runtime/x3daudio.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) $(WARN_CFLAGS) $(CFLAGS) $(FAUDIO_CFLAGS) $(LDFLAGS) $< $(RUNTIME_OBJECTS) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+check-x3daudio: $(BUILD_DIR)/x3daudio-test
+	$(BUILD_DIR)/x3daudio-test
+check: check-x3daudio
+
+$(BUILD_DIR)/fixture-x3daudio.a: tests/pe/x3daudio.def | $(BUILD_DIR)
+	$(MINGW_DLLTOOL) -d "$<" -l "$@"
+$(BUILD_DIR)/x3daudio-fixture.exe: tests/pe/x3daudio_fixture.c $(BUILD_DIR)/fixture-x3daudio.a $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lkernel32
+check-pe-x3daudio: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/x3daudio-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s \
+	    $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/x3daudio-fixture.exe
+else
+check-x3daudio check-pe-x3daudio:
+	@echo "FAudio development library required for M7 X3DAudio acceptance" >&2; exit 1
+endif
 
 # M7.1: consolidate existing advanced domains, no new runtime layer.
 .PHONY: check-m7-app-lifecycle
