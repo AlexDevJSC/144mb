@@ -15,7 +15,7 @@ import unittest
 SOURCE = Path(sys.argv.pop(1)).resolve()
 RUNNER = '''#!/usr/bin/env python3
 import json, os, sys
-print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY"),"provider_lock":os.getenv("NT_HOST_PROVIDER_LOCK"),"present_mode":os.getenv("NT_HOST_PRESENT_MODE"),"render_node":os.getenv("NT_HOST_GPU_RENDER_NODE"),"gpu_sync":os.getenv("NT_HOST_GPU_SYNC")}))
+print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY"),"provider_lock":os.getenv("NT_HOST_PROVIDER_LOCK"),"present_mode":os.getenv("NT_HOST_PRESENT_MODE"),"render_node":os.getenv("NT_HOST_GPU_RENDER_NODE"),"gpu_sync":os.getenv("NT_HOST_GPU_SYNC"),"experimental_swap":os.getenv("NT_VULKAN_EXPERIMENTAL_SWAPCHAIN")}))
 sys.exit(37)
 '''
 
@@ -91,6 +91,18 @@ class Launch(unittest.TestCase):
             self.run_launcher("--plan","--config",self.config(extra),expect=2)
         self.run_launcher("--plan",self.exe,env=dict(self.env,NT_HOST_PRESENT_MODE="auto"),expect=2)
         self.run_launcher("--plan",self.exe,env=dict(self.env,NT_HOST_PRESENT_MODE="diagnostic-readback",NT_FS_SERVICE="1"),expect=2)
+
+    def test_model62_vulkan_swapchain_policy(self):
+        plan=json.loads(self.run_launcher("--plan",self.exe).stdout)
+        self.assertFalse(plan["vulkan_experimental_swapchain"])
+        cfg=self.config("vulkan_experimental_swapchain = true\n")
+        plan=json.loads(self.run_launcher("--plan","--config",cfg).stdout)
+        self.assertTrue(plan["vulkan_experimental_swapchain"])
+        result=json.loads(self.run_launcher("--config",cfg,expect=37).stdout)
+        self.assertEqual(result["experimental_swap"],"1")
+        self.run_launcher("--plan","--config",self.config('vulkan_experimental_swapchain = "true"\n'),expect=2)
+        self.run_launcher("--plan",self.exe,env=dict(self.env,NT_VULKAN_EXPERIMENTAL_SWAPCHAIN="2"),expect=2)
+        self.run_launcher("--plan",self.exe,env=dict(self.env,NT_VULKAN_EXPERIMENTAL_SWAPCHAIN="1",NT_FS_SERVICE="1"),expect=2)
 
     def test_model6_device_policy(self):
         cfg=self.config('gpu_preference = "amd"\ngpu_render_node = "renderD128"\ngpu_sync = "ntsync"\n')

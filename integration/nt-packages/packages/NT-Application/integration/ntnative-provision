@@ -112,6 +112,7 @@ def installer_environment(cfg,base):
     if 'present_mode' in cfg: result['NT_HOST_PRESENT_MODE']=cfg['present_mode']
     if 'gpu_render_node' in cfg: result['NT_HOST_GPU_RENDER_NODE']=cfg['gpu_render_node']
     if 'gpu_sync' in cfg: result['NT_HOST_GPU_SYNC']=cfg['gpu_sync']
+    if 'vulkan_experimental_swapchain' in cfg: result['NT_VULKAN_EXPERIMENTAL_SWAPCHAIN']=str(int(cfg['vulkan_experimental_swapchain']))
     return result
 
 
