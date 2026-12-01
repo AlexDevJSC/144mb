@@ -102,6 +102,39 @@ static int test_automation(void)
        !SysReAllocStringLen(&b,L"new",3) || SysStringLen(b)!=3 || b[0]!=L'n')
         return 39;
     SysFreeString(b);
+    SAFEARRAY *array=SafeArrayCreateVector(VT_I4,-2,3);
+    if(!array || SafeArrayGetDim(array)!=1 || SafeArrayGetElemsize(array)!=4)
+        return 40;
+    LONG lower=0,upper=0,index=-1,number=123,out=0;
+    VARTYPE type=0;
+    if(SafeArrayGetLBound(array,1,&lower)!=S_OK || lower!=-2 ||
+       SafeArrayGetUBound(array,1,&upper)!=S_OK || upper!=0 ||
+       SafeArrayGetVartype(array,&type)!=S_OK || type!=VT_I4 ||
+       SafeArrayPutElement(array,&index,&number)!=S_OK ||
+       SafeArrayGetElement(array,&index,&out)!=S_OK || out!=123)
+        return 41;
+    LONG *values=NULL;
+    if(SafeArrayAccessData(array,(void**)&values)!=S_OK || !values ||
+       values[1]!=123 || SafeArrayDestroy(array)!=DISP_E_ARRAYISLOCKED ||
+       SafeArrayUnaccessData(array)!=S_OK)
+        return 42;
+    VariantInit(&src);VariantInit(&dst);
+    V_VT(&src)=VT_ARRAY|VT_I4;V_ARRAY(&src)=array;
+    if(VariantCopy(&dst,&src)!=S_OK || V_ARRAY(&dst)==array ||
+       VariantClear(&src)!=S_OK || SafeArrayGetElement(V_ARRAY(&dst),&index,&out)!=S_OK ||
+       out!=123 || VariantClear(&dst)!=S_OK) return 43;
+    SAFEARRAYBOUND bound={2,5};
+    array=SafeArrayCreate(VT_BSTR,1,&bound);
+    b=SysAllocString(L"array");
+    index=6;
+    if(!array || !b || SafeArrayPutElement(array,&index,b)!=S_OK) return 44;
+    SysFreeString(b);
+    SAFEARRAY *duplicate=NULL;
+    if(SafeArrayCopy(array,&duplicate)!=S_OK || SafeArrayDestroy(array)!=S_OK ||
+       SafeArrayGetElement(duplicate,&index,&b)!=S_OK || !b ||
+       SysStringLen(b)!=5 || b[0]!=L'a') return 45;
+    SysFreeString(b);
+    if(SafeArrayDestroy(duplicate)!=S_OK) return 46;
     return 0;
 }
 
