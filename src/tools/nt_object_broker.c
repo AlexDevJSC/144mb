@@ -86,6 +86,7 @@ static bool make_global_gate(void)
                                       MAP_SHARED, global_gate_fd, 0);
     if (gate == MAP_FAILED)
         return false;
+    atomic_init(&gate->generation,0);
     pthread_mutexattr_t attr;
     bool okay = pthread_mutexattr_init(&attr) == 0;
     if (okay) {
