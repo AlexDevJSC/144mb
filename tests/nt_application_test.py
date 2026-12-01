@@ -15,7 +15,7 @@ import unittest
 SOURCE = Path(sys.argv.pop(1)).resolve()
 RUNNER = '''#!/usr/bin/env python3
 import json, os, sys
-print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY"),"provider_lock":os.getenv("NT_HOST_PROVIDER_LOCK")}))
+print(json.dumps({"argv":sys.argv[1:],"state":os.getenv("XDG_STATE_HOME"),"config":os.getenv("XDG_CONFIG_HOME"),"performance":os.getenv("NT_HOST_PERFORMANCE"),"idle":os.getenv("NT_HOST_INHIBIT_IDLE"),"io":os.getenv("NT_HOST_IO_PRIORITY"),"provider_lock":os.getenv("NT_HOST_PROVIDER_LOCK"),"present_mode":os.getenv("NT_HOST_PRESENT_MODE")}))
 sys.exit(37)
 '''
 
@@ -76,6 +76,21 @@ class Launch(unittest.TestCase):
         self.assertNotEqual(r["state"], r2["state"])
         r3 = json.loads(self.run_launcher("--app-id", "game-1", self.exe, expect=37).stdout)
         self.assertEqual(r["state"], r3["state"])
+
+    def test_model6_present_policy(self):
+        plan=json.loads(self.run_launcher("--plan",self.exe).stdout)
+        self.assertEqual(plan["present_mode"],"direct")
+        self.assertFalse(plan["direct_dxgi_ready"])
+        cfg=self.config('present_mode = "diagnostic-readback"\n')
+        plan=json.loads(self.run_launcher("--plan","--config",cfg).stdout)
+        self.assertEqual(plan["present_mode"],"diagnostic-readback")
+        result=json.loads(self.run_launcher("--config",cfg,expect=37).stdout)
+        self.assertEqual(result["present_mode"],"diagnostic-readback")
+        for extra in ('present_mode = "auto"\n','present_mode = ""\n','present_mode = 1\n',
+                      'present_mode = "direct"\nruntime = "'+"a"*40+'"\n'):
+            self.run_launcher("--plan","--config",self.config(extra),expect=2)
+        self.run_launcher("--plan",self.exe,env=dict(self.env,NT_HOST_PRESENT_MODE="auto"),expect=2)
+        self.run_launcher("--plan",self.exe,env=dict(self.env,NT_HOST_PRESENT_MODE="diagnostic-readback",NT_FS_SERVICE="1"),expect=2)
 
     def test_provider_allowlist(self):
         cfg = self.config('dll_external_allow = ["guest_companion.dll"]\n')
