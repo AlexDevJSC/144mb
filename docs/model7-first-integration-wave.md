@@ -108,3 +108,14 @@ Desktop focus now reuses the control manager for GetFocus and bounded
 SetFocus on the existing desktop owner thread; compositor refusals
 remain errors. Clearing focus is tested against SDL notifications.
 This is not a Windows multi-thread input-queue implementation.
+
+WASAPI initial shared-mode provider: native COM activation of
+MMDeviceEnumerator, default virtual SDL render/capture endpoints,
+collection, device IDs, IAudioClient, IAudioRenderClient and
+IAudioCaptureClient. PCM/float, bounded buffers, padding, start/stop/reset,
+local NT event-driven notification. SDL owns format conversion/transport.
+No physical hardware clock is claimed (capture TIMESTAMP_ERROR).
+No exclusive mode, endpoint notifications, properties, session manager,
+IAudioClient2/3 or endpoint volume yet. No new sandbox permission.
+PE fixture exercises render consumption and capture packet on dummy SDL.
+References Wine 11.0 mmdeviceapi.idl/audioclient.idl public contracts.

@@ -89,6 +89,8 @@ jobs:
         run: make check-pe-waveout
       - name: M7.2 XAudio2 2.8 and 2.9 native FAudio mixing
         run: make check-pe-xaudio
+      - name: M7.2 WASAPI shared render and capture via SDL
+        run: make check-pe-wasapi
       - name: Model 6 D3D12 direct Vulkan WSI presentation
         run: |
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)

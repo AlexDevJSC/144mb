@@ -6,6 +6,7 @@
 #include "raw_input.h"
 #include "xinput_guest.h"
 #include "waveout_guest.h"
+#include "audio_endpoint.h"
 #ifdef NT_HAVE_FAUDIO
 #include "xaudio_guest.h"
 #endif
@@ -392,6 +393,7 @@ void nt_runtime_close_desktop(void)
     #ifdef NT_HAVE_FAUDIO
     nt_runtime_close_xaudio();
     #endif
+    nt_runtime_close_audio_endpoints();
     nt_runtime_close_waveout();
     nt_runtime_close_xinput();
     nt_runtime_close_clipboard();
