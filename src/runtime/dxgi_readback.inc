@@ -411,6 +411,10 @@ static HRESULT readback_create(IUnknown *factory,IUnknown *device,uintptr_t hwnd
 {
     if(!out) return E_POINTER;
     *out=NULL;
+    /* Direct path is not yet attached to D3D12. Never silently substitute
+     * CPU readback; return an honest unsupported result. */
+    if(present_policy!=NT_PRESENT_DIAGNOSTIC)
+        return NT_DXGI_ERROR_UNSUPPORTED;
     if(!chain_native_object(device) || !desc || output || (fullscreen && !fullscreen->windowed))
         return NT_DXGI_ERROR_INVALID_CALL;
     struct chain_desc1 d=*desc;
