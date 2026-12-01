@@ -55,6 +55,9 @@ int nt_runtime_take_window_message(struct nt_message *message, uintptr_t window,
                                    uint32_t first, uint32_t last);
 void nt_runtime_desktop_wait(int milliseconds);
 bool nt_runtime_window_pixel(uintptr_t window, int x, int y, uint32_t *color);
+/* Native graphics-to-desktop bridge, called only on the owning SDL thread. */
+int nt_runtime_present_rgba(uintptr_t window,const void *pixels,uint32_t width,uint32_t height,uint32_t pitch);
+bool nt_runtime_write_rgba(uintptr_t dc,const void *pixels,uint32_t width,uint32_t height,uint32_t pitch);
 uint32_t nt_runtime_window_id(uintptr_t window);
 void nt_runtime_clipboard_window_closed(uintptr_t window);
 void nt_runtime_close_clipboard(void);
