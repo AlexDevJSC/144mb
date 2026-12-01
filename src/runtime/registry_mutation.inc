@@ -40,7 +40,7 @@ static bool registry_leaf(const uint16_t *name, char leaf[512])
 static const char *registry_suffix(uint32_t type)
 {
     switch(type) { case REG_SZ:return ".sz"; case REG_DWORD:return ".dword";
-    case REG_BINARY:return ".bin"; case REG_QWORD:return ".qword"; case REG_EXPAND_SZ:return ".expand"; default:return NULL; }
+    case REG_NONE:return ".none"; case REG_MULTI_SZ:return ".multi"; case REG_DWORD_BIG_ENDIAN:return ".dwordbe"; case REG_BINARY:return ".bin"; case REG_QWORD:return ".qword"; case REG_EXPAND_SZ:return ".expand"; default:return NULL; }
 }
 
 static bool registry_value_path(const char *key, const char *leaf, uint32_t type,
@@ -67,8 +67,8 @@ static int32_t registry_guard(const char *key,int operation,int *fd)
 
 static int32_t registry_find_type(const char *key,const char *leaf,uint32_t *kind)
 {
-    static const uint32_t types[]={REG_SZ,REG_DWORD,REG_BINARY,REG_QWORD,REG_EXPAND_SZ};
-    *kind=0;
+    static const uint32_t types[]={REG_NONE,REG_SZ,REG_DWORD,REG_BINARY,REG_QWORD,REG_EXPAND_SZ,REG_MULTI_SZ,REG_DWORD_BIG_ENDIAN};
+    *kind=UINT32_MAX;
     for(size_t i=0;i<sizeof(types)/sizeof(types[0]);++i) {
         uint16_t wide[PATH_MAX];
         if (!registry_value_path(key,leaf,types[i],wide)) return NT_ERROR_INVALID_NAME;
@@ -78,7 +78,7 @@ static int32_t registry_find_type(const char *key,const char *leaf,uint32_t *kin
             if(error==2 || error==3) continue;
             return (int32_t)error;
         }
-        if ((a & (0x10|0x400)) || *kind) return 13; /* corrupt/conflicting value */
+        if ((a & (0x10|0x400)) || *kind!=UINT32_MAX) return 13; /* corrupt/conflicting value */
         *kind=types[i];
     }
     return 0;
@@ -167,7 +167,8 @@ int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32
         free(w);
         if(!n) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
         length=(uint32_t)n-1;
-    } else if(type==REG_QWORD && size!=8) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
+    } else if((type==REG_MULTI_SZ && !registry_multi_valid(data,size)) || (type==REG_DWORD_BIG_ENDIAN && size!=4)) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
+    else if(type==REG_QWORD && size!=8) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
     else if(size) memcpy(encoded,data,size);
     uint16_t target[PATH_MAX],temp[PATH_MAX]; char tmp[PATH_MAX];
     pthread_mutex_lock(&registry_mutation_lock);
@@ -176,7 +177,7 @@ int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32
     if(status) goto done;
     status=registry_find_type(key,leaf,&old);
     if(status) goto done;
-    if(old && old!=type) {status=NT_ERROR_NOT_SUPPORTED;goto done;}
+    if(old!=UINT32_MAX && old!=type) {status=NT_ERROR_NOT_SUPPORTED;goto done;}
     if(!registry_value_path(key,leaf,type,target)) {status=NT_ERROR_INVALID_NAME;goto done;}
     uint64_t random;
     if(getrandom(&random,sizeof(random),0)!=(ssize_t)sizeof(random)) {status=NT_ERROR_GEN_FAILURE;goto done;}
@@ -189,7 +190,7 @@ int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32
         status=NT_ERROR_GEN_FAILURE;
     if(!status && !nt_FlushFileBuffers(file)) status=(int32_t)nt_GetLastError();
     if(!nt_CloseHandle(file) && !status) status=(int32_t)nt_GetLastError();
-    if(!status && !nt_MoveFileExW(temp,target,old?1u:0u)) status=(int32_t)nt_GetLastError();
+    if(!status && !nt_MoveFileExW(temp,target,old!=UINT32_MAX?1u:0u)) status=(int32_t)nt_GetLastError();
     if(status) (void)nt_DeleteFileW(temp);
 done:
     if(guard>=0) close(guard);
@@ -210,7 +211,7 @@ int32_t NT_MS_ABI nt_RegDeleteValueW(uintptr_t handle,const uint16_t *name)
     status=registry_guard(key,LOCK_EX,&guard);
     if(!status) status=registry_find_type(key,leaf,&type);
     if(!status) {
-        if(!type) status=NT_ERROR_FILE_NOT_FOUND;
+        if(type==UINT32_MAX) status=NT_ERROR_FILE_NOT_FOUND;
         else if(!registry_value_path(key,leaf,type,path)) status=NT_ERROR_INVALID_NAME;
         else if(!nt_DeleteFileW(path)) status=(int32_t)nt_GetLastError();
     }
@@ -242,7 +243,7 @@ static int32_t registry_enum(uintptr_t handle,uint32_t index,bool keys_only,
         if(!nt_WideCharToMultiByte(65001,0x80,entry.name,-1,leaf,sizeof(leaf),NULL,NULL)) continue;
         if(!keys_only) {
             char *dot=strrchr(leaf,'.');
-            if(!dot || (strcasecmp(dot,".sz") && strcasecmp(dot,".dword") && strcasecmp(dot,".bin") && strcasecmp(dot,".qword") && strcasecmp(dot,".expand"))) continue;
+            if(!dot || (strcasecmp(dot,".sz") && strcasecmp(dot,".dword") && strcasecmp(dot,".bin") && strcasecmp(dot,".qword") && strcasecmp(dot,".expand") && strcasecmp(dot,".none") && strcasecmp(dot,".multi") && strcasecmp(dot,".dwordbe"))) continue;
             *dot=0;
         }
         if((keys_only || *leaf) && !registry_component(leaf,strlen(leaf))) continue;
