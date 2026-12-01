@@ -83,6 +83,8 @@ jobs:
         run: make -j2 check-nt-loader-ownership check-nt-provider-lock check-nt-registry-mutation check-pe-platform check-nt-verified-installer check-nt-environment check-nt-application check-nt-bottles-lifecycle check-fs4-snapshot check-nt-msi-payload-required
       - name: Model 7 actual FAudio reuse through native and PE ABI
         run: make -j2 check-x3daudio check-pe-x3daudio
+      - name: M7.2 SDL input native and PE
+        run: make -j2 check-xinput check-pe-xinput
       - name: Model 6 D3D12 direct Vulkan WSI presentation
         run: |
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)

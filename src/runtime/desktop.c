@@ -4,6 +4,7 @@
 #endif
 #include "windesktop.h"
 #include "raw_input.h"
+#include "xinput_guest.h"
 #include "winbase.h"
 #include "desktop_resources.h"
 #include "dialogs.h"
@@ -383,6 +384,7 @@ void nt_runtime_close_desktop(void)
 {
     if (!desktop_thread)
         return;
+    nt_runtime_close_xinput();
     nt_runtime_close_clipboard();
     nt_runtime_close_raw_input();
     for (size_t i = 0; i < MAX_WINDOWS; ++i) {
@@ -1673,10 +1675,30 @@ static void translate_event(const SDL_Event *event)
              * WM_INPUT packet; scroll the active popup independently so
              * its viewport and GetMenuItemRect agree. No popup means no
              * menu action, regardless of raw registration. */
-            (void)nt_runtime_raw_mouse(window->handle, 0, 0, 0x400,
+            const bool suppress=wheel && nt_runtime_raw_mouse(window->handle, 0, 0, 0x400,
                                        (uint16_t)wheel);
             if (window->popup_count != 0)
                 scroll_popup(window, delta);
+            else if(wheel && !suppress) {
+                int x,y;SDL_GetMouseState(&x,&y);
+                struct nt_point point={x,y-menu_height(window)};
+                if(nt_ClientToScreen(window->handle,&point))
+                    enqueue(window,0x20a,mouse_keys(SDL_GetMouseState(NULL,NULL)) |
+                            ((uintptr_t)(uint16_t)wheel<<16),pair(point.x,point.y),point.x,point.y,0);
+            }
+            int horizontal=event->wheel.x;
+            if(event->wheel.direction==SDL_MOUSEWHEEL_FLIPPED)
+                horizontal=horizontal==INT_MIN?INT_MAX:-horizontal;
+            const int64_t hstep=(int64_t)horizontal*120;
+            const int16_t hwheel=hstep<INT16_MIN?INT16_MIN:hstep>INT16_MAX?INT16_MAX:(int16_t)hstep;
+            if(hwheel && !nt_runtime_raw_mouse(window->handle,0,0,0x800,(uint16_t)hwheel) &&
+               window->popup_count==0) {
+                int x,y;SDL_GetMouseState(&x,&y);
+                struct nt_point point={x,y-menu_height(window)};
+                if(nt_ClientToScreen(window->handle,&point))
+                    enqueue(window,0x20e,mouse_keys(SDL_GetMouseState(NULL,NULL)) |
+                            ((uintptr_t)(uint16_t)hwheel<<16),pair(point.x,point.y),point.x,point.y,0);
+            }
         }
         break;
     case SDL_MOUSEMOTION: {

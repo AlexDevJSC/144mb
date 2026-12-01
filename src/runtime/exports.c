@@ -25,6 +25,7 @@
 #include "registry.h"
 #include "automation.h"
 #include "raw_input.h"
+#include "xinput_guest.h"
 #include "task_dialog.h"
 #include "windesktop.h"
 #ifdef NT_HAVE_WIC
@@ -932,6 +933,14 @@ static const struct runtime_export x3daudio_exports[] = {
 };
 #endif
 
+static const struct runtime_export xinput_legacy_exports[] = {
+    WIN_EXPORT(XInputGetState), WIN_EXPORT(XInputSetState), WIN_EXPORT(XInputGetCapabilities),
+};
+static const struct runtime_export xinput_exports[] = {
+    WIN_EXPORT(XInputGetState), WIN_EXPORT(XInputSetState), WIN_EXPORT(XInputGetCapabilities),
+    WIN_EXPORT(XInputEnable),
+};
+
 static const struct runtime_export comctl32_exports[] = {
     {"InitCommonControls", (nt_guest_proc)nt_InitCommonControls, 17},
     {"TaskDialogIndirect", (nt_guest_proc)nt_TaskDialogIndirect, 345}
@@ -1211,6 +1220,11 @@ static const struct {
     MODULE("x3daudio1_6.dll", x3daudio_exports),
     MODULE("x3daudio1_7.dll", x3daudio_exports),
 #endif
+    MODULE("xinput9_1_0.dll", xinput_legacy_exports),
+    MODULE("xinput1_1.dll", xinput_exports),
+    MODULE("xinput1_2.dll", xinput_exports),
+    MODULE("xinput1_3.dll", xinput_exports),
+    MODULE("xinput1_4.dll", xinput_exports),
 #undef MODULE
 };
 

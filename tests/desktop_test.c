@@ -375,6 +375,22 @@ int main(void)
 
     const uint32_t native_id = nt_runtime_window_id(window);
     check_raw_mouse(window);
+    SDL_Event wheel={.type=SDL_MOUSEWHEEL};
+    wheel.wheel.windowID=native_id;wheel.wheel.y=1;wheel.wheel.x=-2;
+    CHECK(SDL_PushEvent(&wheel)==1);
+    struct nt_message wheel_message;
+    CHECK(nt_PeekMessageW(&wheel_message,window,0x20a,0x20a,1) &&
+          (int16_t)(wheel_message.wparam>>16)==120);
+    CHECK(nt_PeekMessageW(&wheel_message,window,0x20e,0x20e,1) &&
+          (int16_t)(wheel_message.wparam>>16)==-240);
+    const struct nt_raw_input_device nolegacy={1,2,0x30,window},remove={1,2,1,0};
+    CHECK(nt_RegisterRawInputDevices(&nolegacy,1,sizeof(nolegacy)));
+    CHECK(SDL_PushEvent(&wheel)==1);
+    CHECK(nt_PeekMessageW(&wheel_message,window,0xff,0xff,1));
+    CHECK(nt_PeekMessageW(&wheel_message,window,0xff,0xff,1));
+    CHECK(!nt_PeekMessageW(&wheel_message,window,0x20a,0x20a,1) &&
+          !nt_PeekMessageW(&wheel_message,window,0x20e,0x20e,1));
+    CHECK(nt_RegisterRawInputDevices(&remove,1,sizeof(remove)));
     SDL_Event event = {.type = SDL_KEYDOWN};
     event.key.windowID = native_id;
     event.key.keysym.sym = SDLK_a;
