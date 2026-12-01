@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import runpy
 import secrets
+import shlex
 import stat
 import subprocess
 import sys
@@ -185,10 +186,65 @@ def store(api, fd, root, ident, cfg, update=False):
     return key
 
 
+def lutris_profile(recipe, game_dir, ident, api, dependencies=None):
+    """Import the game block from a reviewed Lutris recipe in JSON form.
+    Never execute its installer, scripts, Wine prefix, environment or runner."""
+    fd=os.open(recipe,FILE)
+    with os.fdopen(fd,"rb") as stream:
+        info=os.fstat(stream.fileno())
+        need(stat.S_ISREG(info.st_mode) and info.st_size<=MAX_CONFIG,"bounded regular recipe required")
+        data=stream.read(MAX_CONFIG+1)
+        need(len(data)<=MAX_CONFIG,"recipe too large")
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            need(key not in result,"duplicate recipe key")
+            result[key]=value
+        return result
+    doc=json.loads(data.decode("utf-8"),object_pairs_hook=unique)
+    need(type(doc) is dict,"Lutris recipe must be an object")
+    # Lutris API exports may wrap the installer document in 'script'.
+    need(doc.get("runner","wine")=="wine","only Windows Lutris profiles supported")
+    body=doc.get("script",doc)
+    need(type(body) is dict,"invalid Lutris script object")
+    need(set(body)<= {"game","runner","name","version","slug","game_slug","description","notes","installer","files"},
+         "unsupported Lutris keys; review before migration")
+    need(not body.get("installer") and not body.get("files"),
+         "installer actions/files require a separately reviewed native dependency manifest")
+    need(body.get("runner","wine")=="wine","unsupported runner")
+    game=body.get("game")
+    need(type(game) is dict and "exe" in game and set(game)<= {"exe","args"},
+         "only executable and arguments can be migrated; no prefix or environment")
+    raw=game["exe"]
+    need(type(raw) is str and raw.startswith("$GAMEDIR/"),"exe must be relative to $GAMEDIR")
+    rel=raw[len("$GAMEDIR/"):]
+    need(rel and all(x not in ("",".","..") for x in rel.split("/")) and
+         not any(c in rel for c in ("\\","$","\0",":")),"unsafe Lutris executable path")
+    base=game_dir.resolve(strict=True)
+    exe=(base/rel).resolve(strict=True)
+    need(base.is_dir() and exe.is_relative_to(base) and exe.is_file() and exe.suffix.casefold()==".exe",
+         "executable outside reviewed game directory")
+    args=game.get("args",[])
+    if type(args) is str:
+        # Lutris uses command line text; no shell expansion is performed.
+        args=shlex.split(args,posix=True)
+    need(type(args) is list and all(type(x) is str and "$GAMEDIR" not in x and "$WINEPREFIX" not in x for x in args),
+         "unresolved Lutris variable in arguments")
+    cfg={"app_id":ident,"exe":str(exe),"args":args,"store":"lutris",
+         "performance":True,"inhibit_idle":True,"io_priority":2}
+    if dependencies:
+        dep=dependencies.resolve(strict=True)
+        # Reuse the existing Winetricks-style SHA256 dependency parser.
+        runpy.run_path(str(sibling("ntnative-deps")))["manifest"](dep)
+        cfg["dependencies"]=str(dep)
+    return api["parse_config"]({"nt":cfg},base)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='action', required=True)
     c = sub.add_parser('create'); c.add_argument('id'); c.add_argument('exe', type=Path); c.add_argument('--template', choices=('application', 'gaming', 'custom'), default='application'); c.add_argument('--runtime'); c.add_argument('--deps', type=Path)
+    c = sub.add_parser('import-lutris'); c.add_argument('id'); c.add_argument('file',type=Path); c.add_argument('--game-dir',type=Path,required=True); c.add_argument('--deps',type=Path)
     for action in ('import', 'update'):
         c = sub.add_parser(action); c.add_argument('id'); c.add_argument('file', type=Path)
     c = sub.add_parser('clone'); c.add_argument('id'); c.add_argument('new_id')
@@ -256,7 +312,7 @@ def main(argv=None):
                 print(dest/('ntnative-'+ident+'.desktop'))
             else: print(entry,end='')
             return 0
-        mutate = a.action in ('create', 'import', 'update', 'clone', 'restore', 'remove', 'checkpoint', 'restore-label')
+        mutate = a.action in ('create', 'import', 'import-lutris', 'update', 'clone', 'restore', 'remove', 'checkpoint', 'restore-label')
         with catalog(root, mutate) as fd:
             if a.action == 'create':
                 cfg = {'app_id': ident, 'exe': a.exe.resolve(strict=True), 'args': []}
@@ -270,6 +326,9 @@ def main(argv=None):
                 for key in ('exe', 'dependencies'):
                     if key in cfg: api['string'](str(cfg[key]), key)
                 print(store(api, fd, root, ident, cfg))
+            elif a.action == 'import-lutris':
+                cfg=lutris_profile(a.file,a.game_dir,ident,api,a.deps)
+                print(store(api,fd,root,ident,cfg))
             elif a.action in ('import', 'update'):
                 cfg = api['read_config'](a.file.absolute())
                 cfg['app_id'] = ident

@@ -8,6 +8,8 @@ inicial es x86-64 con gráficos AMD mediante amdgpu y Mesa RADV.
 
 ## Modelo 7 — NT Modular Direct (primera entrega experimental)
 
+[Primera tanda de integración Application, Audio, Desktop e Input](docs/model7-first-integration-wave.md).
+
 [Decisión de reutilización y criterios de integración](docs/model7-modular-direct.md).
 Reutilizar implementaciones existentes antes de crear equivalentes nuevos.
 Primera familia X3DAudio 1.0–1.7: ABI PE Win64 conectada directamente

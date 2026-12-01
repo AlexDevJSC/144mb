@@ -31,7 +31,7 @@ DOS83_FUSE_TARGET = $(BUILD_DIR)/nt-dos83-fuse
 else
 DOS83_FUSE_TARGET =
 endif
-RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input exceptions exception_callbacks \
+RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest exceptions exception_callbacks \
                 gdi_memory printer menus menu_view messages desktop desktop_resources controls \
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
@@ -1749,3 +1749,25 @@ $(BUILD_DIR)/profile-fail-fixture.exe: tests/pe/profile_fixture.c | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_FIXTURE_FAIL_AFTER_WRITE -o "$@" "$<" -lucrt
 check-m7-app-lifecycle: $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/profile-fixture.exe $(BUILD_DIR)/profile-fail-fixture.exe $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-registry
 	python3 tests/m7_application_lifecycle_test.py "$(BUILD_DIR)"
+
+# M7.2: SDL game controller provider, native differential and PE imports.
+$(BUILD_DIR)/runtime-xinput_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
+$(BUILD_DIR)/runtime-xinput_guest.o $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o: src/runtime/xinput_guest.h
+.PHONY: check-xinput check-pe-xinput
+$(BUILD_DIR)/xinput-test: tests/xinput_test.c $(RUNTIME_OBJECTS) src/runtime/xinput_guest.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) $< $(RUNTIME_OBJECTS) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+check-xinput: $(BUILD_DIR)/xinput-test
+	SDL_VIDEODRIVER=offscreen timeout 20s $(BUILD_DIR)/xinput-test
+$(BUILD_DIR)/xinput-fixture.exe: tests/pe/xinput_fixture.c | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" -lxinput -lkernel32
+check-pe-xinput: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/xinput-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/xinput-fixture.exe
+
+# M7.2 real WinMM PCM stream through the SDL audio backend.
+$(BUILD_DIR)/runtime-waveout_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)
+$(BUILD_DIR)/runtime-waveout_guest.o $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-desktop.o: src/runtime/waveout_guest.h
+.PHONY: check-pe-waveout
+$(BUILD_DIR)/waveout-fixture.exe: tests/pe/waveout_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -lwinmm -lkernel32
+check-pe-waveout: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/waveout-fixture.exe
+	SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/waveout-fixture.exe
