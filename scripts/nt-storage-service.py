@@ -10,6 +10,7 @@ unimplemented and no fallback to direct backing is allowed.
 from __future__ import annotations
 
 from fs4_readonly_session import run_readonly_session
+from fs4_snapshot import namespace_lease, SnapshotRefused
 
 import argparse
 import json
@@ -182,6 +183,24 @@ def inherited_socket() -> socket.socket:
 def service(backing: Path, view: Path, *, client_uid: int, client_gid: int,
             fuse: str, mediator: str, unmount: str,
             handle_broker: str | None = None) -> None:
+    uid = os.geteuid()
+    if uid == 0 or uid == client_uid or client_uid <= 0 or client_gid <= 0:
+        raise Refused("Service requires its own non-root UID, distinct from clients")
+    backing = private_directory(backing, uid)
+    try:
+        # Keep a lifetime shared lease from before startup recovery until
+        # FUSE unmount and every worker has terminated.
+        with namespace_lease(backing, False):
+            _service(backing, view, client_uid=client_uid, client_gid=client_gid,
+                     fuse=fuse, mediator=mediator, unmount=unmount,
+                     handle_broker=handle_broker)
+    except SnapshotRefused as error:
+        raise Refused(str(error)) from error
+
+
+def _service(backing: Path, view: Path, *, client_uid: int, client_gid: int,
+             fuse: str, mediator: str, unmount: str,
+             handle_broker: str | None = None) -> None:
     uid = os.geteuid()
     if uid == 0 or uid == client_uid or client_uid <= 0 or client_gid <= 0:
         raise Refused("Service requires its own non-root UID, distinct from clients")
