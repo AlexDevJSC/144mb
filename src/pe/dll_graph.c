@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "dll_graph.h"
 #include "image.h"
+#include "pe_bytes.h"
 #include "ntnative/runtime.h"
 #include "ntnative/guest_boundary_runtime.h"
 #include "../runtime/winbase.h"
@@ -23,7 +24,7 @@
 
 enum { MAX_DLLS = 64, MAX_DLL_NAME = 128 };
 struct graph_module {
-    bool present, loading, attaching, attached, registered, pinned;
+    bool present, loading, attaching, attached, registered, pinned, failed;
     unsigned int references;
     uint64_t attach_order;
     uint32_t tls_index; /* Never reused while graph lives; 0 belongs to EXE. */
@@ -135,7 +136,7 @@ static struct graph_module *find_base(struct pe_dll_graph *graph, uintptr_t base
 {
     for (size_t i = 0; i < MAX_DLLS; ++i) {
         struct graph_module *module = &graph->modules[i];
-        if (module->present && !module->loading && (uintptr_t)module->image.base == base)
+        if (module->present && !module->loading && !module->failed && (uintptr_t)module->image.base == base)
             return module;
     }
     return NULL;
@@ -205,6 +206,21 @@ static int open_dll_case_insensitive(int directory_fd, const char *name)
     return openat(directory_fd, candidate, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 }
 
+/* Admission rejects even correctly hashed non-DLL or wrong-ABI files.
+ * The actual loader remains responsible for complete PE validation. */
+static bool locked_dll_header(const unsigned char *data,size_t size)
+{
+    if(size<64 || memcmp(data,"MZ",2)) return false;
+    uint32_t pe=read_u32(data+60);
+    if(pe<64 || !contains(size,pe,24) || memcmp(data+pe,"PE\0\0",4)) return false;
+    const unsigned char *coff=data+pe+4;
+    uint16_t sections=read_u16(coff+2), optional=read_u16(coff+16), flags=read_u16(coff+18);
+    size_t opt=(size_t)pe+24;
+    return read_u16(coff)==0x8664 && sections && sections<=PE_IMAGE_MAX_SECTIONS &&
+           (flags&0x2002)==0x2002 && optional>=112 && contains(size,opt,optional) &&
+           read_u16(data+opt)==0x20b && contains(size,opt+optional,(size_t)sections*40);
+}
+
 /* Only a single pre-opened root can supply guest libraries; Windows guest
  * names can never escape into arbitrary host folders or follow symlinks. */
 static bool read_dll(struct pe_dll_graph *graph, const char *name,
@@ -241,7 +257,8 @@ static bool read_dll(struct pe_dll_graph *graph, const char *name,
         return false;
     }
     if (graph->provider_lock.count &&
-        !nt_provider_lock_match(nt_provider_lock_find(&graph->provider_lock, name), data, *size)) {
+        (!nt_provider_lock_match(nt_provider_lock_find(&graph->provider_lock, name), data, *size) ||
+         !locked_dll_header(data,*size))) {
         free(data);
         errno = EACCES;
         return false;
@@ -252,7 +269,7 @@ static bool read_dll(struct pe_dll_graph *graph, const char *name,
 
 static bool attach_module(struct pe_dll_graph *graph, struct graph_module *module)
 {
-    if (!module->present || module->loading)
+    if (!module->present || module->loading || module->failed)
         return false;
     if (module->attached)
         return true;
@@ -295,12 +312,12 @@ static struct graph_module *load_module(struct pe_dll_graph *graph,
         return NULL;
     struct graph_module *module = find_module(graph, name);
     if (module != NULL) {
-        if (module->loading)
-            return NULL; /* No partially constructed IATs in cycles. */
-        if (explicit_reference && module->references != UINT32_MAX)
+        if (module->loading || module->failed)
+            return NULL; /* No partial/failed IATs in cycles. */
+        if (explicit_reference) {
+            if(module->references==UINT32_MAX) return NULL;
             ++module->references;
-        else if (!explicit_reference)
-            module->pinned = true;
+        } else module->pinned = true;
         track_dependency(graph, module);
         return module;
     }
@@ -312,7 +329,7 @@ static struct graph_module *load_module(struct pe_dll_graph *graph,
     if (module == NULL)
         return NULL;
     *module = (struct graph_module){.present = true, .loading = true,
-                                     .pinned = !explicit_reference,
+                                     .pinned = !explicit_reference || graph->provider_lock.count != 0,
                                      .references = explicit_reference ? 1u : 0u};
     memcpy(module->name, name, strlen(name) + 1);
     snprintf(module->dos_path, sizeof(module->dos_path), "C:\\%s", name);
@@ -396,8 +413,13 @@ static uintptr_t backend_load(void *context, const char *name)
     pthread_mutex_lock(&graph->lock);
     struct graph_module *module = load_module(graph, external_request_name(graph,name), true);
     uintptr_t result = module != NULL ? (uintptr_t)module->image.base : 0;
-    if (result != 0 && nt_guest_thread_teb() != NULL && !attach_module(graph, module))
+    if (result != 0 && nt_guest_thread_teb() != NULL && !attach_module(graph, module)) {
+        /* Failed initialization cannot publish an address or later fall back.
+         * Keep the mapping quarantined until graph teardown. */
+        module->failed=true;
+        if(module->references) --module->references;
         result = 0;
+    }
     pthread_mutex_unlock(&graph->lock);
     return result;
 }
@@ -410,7 +432,7 @@ static uintptr_t backend_find(void *context, const char *name)
         return 0;
     pthread_mutex_lock(&graph->lock);
     struct graph_module *module = find_module(graph, normalized);
-    const uintptr_t result = module != NULL && !module->loading ?
+    const uintptr_t result = module != NULL && !module->loading && !module->failed ?
                              (uintptr_t)module->image.base : 0;
     pthread_mutex_unlock(&graph->lock);
     return result;
@@ -461,7 +483,7 @@ static uintptr_t backend_at(void *context, uintptr_t address)
     uintptr_t base = 0;
     for (size_t i = 0; i < MAX_DLLS; ++i) {
         const struct graph_module *module = &graph->modules[i];
-        if (module->present && !module->loading && module->image.base != NULL &&
+        if (module->present && !module->loading && !module->failed && module->image.base != NULL &&
             address >= (uintptr_t)module->image.base &&
             address - (uintptr_t)module->image.base < module->image.size) {
             base = (uintptr_t)module->image.base;
@@ -558,7 +580,7 @@ bool pe_dll_graph_snapshot_pinned_code(
         const struct graph_module *module = &graph->modules[i];
         if (!module->present || !module->pinned)
             continue;
-        if (module->loading || module->image.base == NULL) {
+        if (module->loading || module->failed || module->image.base == NULL) {
             valid = false;
             break;
         }
