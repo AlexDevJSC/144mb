@@ -6,6 +6,15 @@ manteniendo el kernel y los controladores de Linux. Cada implementación
 reproduce un contrato observable mediante recursos del anfitrión. El objetivo
 inicial es x86-64 con gráficos AMD mediante amdgpu y Mesa RADV.
 
+## Modelo 7 — NT Modular Direct (primera entrega experimental)
+
+[Decisión de reutilización y criterios de integración](docs/model7-modular-direct.md).
+Reutilizar implementaciones existentes antes de crear equivalentes nuevos.
+Primera familia X3DAudio 1.0–1.7: ABI PE Win64 conectada directamente
+a FAudio Linux, sin motor DSP propio. No se sustituye NT-Core ni FS4;
+las rutas gráficas del Modelo 6 se conservan. Pruebas:
+`make check-x3daudio check-pe-x3daudio` (FAudio y MinGW requeridos).
+
 ## Modelo 6 — NT Native Direct
 
 Decisión vigente: [NT Native Direct](docs/model6-native-direct.md), evolución del Modelo 5. NT-Graphics unificado, GPU residente, WSI directo sin readback CPU como ruta normal. Integración selectiva con Linux kernel; sin Wine/Proton externo. La primera prueba host D3D12/WSI se ejecuta con `make check-graphics-direct` (sesión gráfica). DXGI directo desde PE implementado experimentalmente (`make check-pe-graphics-direct`), sin certificación física; `present_mode = "diagnostic-readback"` habilita expresamente la ruta experimental anterior. El plan distingue implementación experimental y `direct_dxgi_ready=false` (sin certificación). M6.1 añade caché WSI, envíos Vulkan asíncronos, negociación de superficies Win32 y notificaciones kernel del broker. M6.2 amplía la recreación WSI/DXGI, el recorte fuente, el solapamiento de esperas, la swapchain Vulkan PE experimental, texturas, cómputo y primitivas privadas NTSYNC; no equivale a Vulkan 1.3 ni a proveedores upstream admitidos. Ver la documentación M6 para concesión DRM, NTSYNC, staging upstream y QA física.
