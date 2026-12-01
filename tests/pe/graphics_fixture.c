@@ -247,9 +247,15 @@ static int presentation(ID3D12Device *device)
         .Scaling=DXGI_SCALING_STRETCH,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD,
         .AlphaMode=DXGI_ALPHA_MODE_IGNORE};
     if(FAILED(ID3D12Device_CreateCommandQueue(device,&q,&IID_ID3D12CommandQueue,(void**)&queue)) ||
-       FAILED(CreateDXGIFactory2(0,&IID_IDXGIFactory6,(void**)&factory)) ||
-       FAILED(IDXGIFactory6_CreateSwapChainForHwnd(factory,(IUnknown*)queue,window,&d,NULL,NULL,&one)) ||
-       FAILED(IDXGISwapChain1_QueryInterface(one,&IID_IDXGISwapChain3,(void**)&chain)))
+       FAILED(CreateDXGIFactory2(0,&IID_IDXGIFactory6,(void**)&factory))) return 62;
+    HRESULT created=IDXGIFactory6_CreateSwapChainForHwnd(factory,(IUnknown*)queue,window,&d,NULL,NULL,&one);
+#ifdef NT_EXPECT_DIRECT_REFUSAL
+    if(created!=DXGI_ERROR_UNSUPPORTED || one) return 68;
+    IDXGIFactory6_Release(factory);
+    ID3D12CommandQueue_Release(queue);
+    return DestroyWindow(window)?0:69;
+#endif
+    if(FAILED(created) || !one || FAILED(IDXGISwapChain1_QueryInterface(one,&IID_IDXGISwapChain3,(void**)&chain)))
         return 62;
     IDXGISwapChain1_Release(one);
     DXGI_SWAP_CHAIN_DESC1 actual={0};
