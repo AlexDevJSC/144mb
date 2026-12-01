@@ -63,7 +63,8 @@ static VkPhysicalDevice choose_device(VkInstance instance,VkSurfaceKHR surface,c
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(devices[i],&properties);
         bool cpu=properties.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU;
-        if(nt_host_gpu_match(preference,properties.vendorID,cpu)<0 || !presentable(devices[i],surface)) continue;
+        if((cpu && (!preference || strcmp(preference,"cpu"))) ||
+           nt_host_gpu_match(preference,properties.vendorID,cpu)<0 || !presentable(devices[i],surface)) continue;
         int rank=properties.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?3:cpu?1:2;
         if(rank>best_rank) {best_rank=rank;best=devices[i];}
     }
@@ -256,9 +257,9 @@ int main(void)
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(physical,&properties);
     printf("PASS M6 D3D12 -> WSI: %u frames; GPU vendor=0x%04" PRIx32 " device=0x%04" PRIx32
-           "; SDL=%s; images=%" PRIu32 "; frame=%" PRIu32 "x%" PRIu32
+           "; device_type=%u; SDL=%s; images=%" PRIu32 "; frame=%" PRIu32 "x%" PRIu32
            "; explicit CPU pixel bytes=0; direct wrapped WSI images\n",
-           frames,properties.vendorID,properties.deviceID,SDL_GetCurrentVideoDriver(),count,extent.width,extent.height);
+           frames,properties.vendorID,properties.deviceID,(unsigned)properties.deviceType,SDL_GetCurrentVideoDriver(),count,extent.width,extent.height);
 cleanup:
     /* On timeout or lost synchronization the short-lived probe exits;
      * do not destroy resources which could still be accessed by GPU. */
