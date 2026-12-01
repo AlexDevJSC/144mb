@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Explicit, declarative NT application provisioning; explicit verified EXE installation; no shell or MSI engine."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import re
 import struct
@@ -147,20 +147,23 @@ def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected):
             root=Path(tmp)
             scratch=root/'state'; config=root/'config'
             scratch.mkdir(mode=0o700); config.mkdir(mode=0o700)
-            c=scratch/'nt-native-apps'/ident/'nt-native-linux'/'C:'
-            c.mkdir(mode=0o700,parents=True)
+            c=scratch
+            for component in ('nt-native-apps',ident,'nt-native-linux','C:'):
+                c=c/component; c.mkdir(mode=0o700)
             dir_flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
             dest=os.open(c,dir_flags)
             try:
                 # A missing original C: is allowed only if no gates require
                 # installed data. All other copy/authority errors propagate.
-                try:
-                    with deps['drive'](ident) as src:
+                with ExitStack() as stack:
+                    try:
+                        src=stack.enter_context(deps['drive'](ident))
+                    except FileNotFoundError:
+                        src=None
+                    if src is not None:
                         captured=env['scan'](src,dest)
                         if env['scan'](src)!=captured:
                             raise ValueError('original profile changed during staging')
-                except FileNotFoundError:
-                    if os.listdir(dest): raise
             finally: os.close(dest)
             child_env=installer_environment(cfg,os.environ)
             child_env['XDG_STATE_HOME']=str(scratch)
@@ -177,7 +180,7 @@ def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected):
                 check_postconditions(result,expected)
                 env['install_new'](deps,fd,new_id,result)
             finally: os.close(fd)
-    print(json.dumps({'app_id':new_id,'source_unchanged':True,
+    print(json.dumps({'app_id':new_id,'source_not_targeted':True,
                       'postconditions':len(expected),'catalog_created':False}))
     return 0
 
