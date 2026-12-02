@@ -87,7 +87,17 @@ class SecurityMetadataIPC(unittest.TestCase):
         # Linux POSIX ACL xattr v2: owner, named user, group, mask, other.
         # The runtime's three-mode-bit ACE projection must explicitly
         # refuse this richer ACL, rather than claim full NT ACL parity.
-        tags = ((1, 6, 0xFFFFFFFF), (2, 4, 65534),
+        # Prefer the historical distinct UID when mapped; a single-UID
+        # user namespace can still store a real named ACL entry for its
+        # effective UID. Fedora lab diagnosis: unmapped UID gives EINVAL.
+        ranges = [(int(fields[0]), int(fields[2]))
+                  for fields in (line.split() for line in
+                                 Path("/proc/self/uid_map").read_text().splitlines())]
+        uid = 65534 if any(start <= 65534 < start + count
+                           for start, count in ranges) else os.geteuid()
+        self.assertTrue(any(start <= uid < start + count
+                            for start, count in ranges))
+        tags = ((1, 6, 0xFFFFFFFF), (2, 4, uid),
                 (4, 4, 0xFFFFFFFF), (16, 4, 0xFFFFFFFF),
                 (32, 0, 0xFFFFFFFF))
         encoded = struct.pack("<I", 2) + b"".join(
@@ -99,6 +109,11 @@ class SecurityMetadataIPC(unittest.TestCase):
             if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM):
                 self.skipTest("backing filesystem disallows POSIX ACL xattrs")
             raise
+        # Do not accept a mode-only ACL or a silently discarded named entry.
+        # Read back the actual kernel representation before testing rejection.
+        stored = os.getxattr(self.target, "system.posix_acl_access")
+        self.assertEqual(stored, encoded)
+        self.assertEqual(struct.unpack_from("<HHI", stored, 12), (2, 4, uid))
         self.assertEqual(self.worker.call(
             SECURITY_PATH, PATH, access=7, disposition=128)[0],
             NOT_SUPPORTED)
