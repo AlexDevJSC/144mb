@@ -31,7 +31,7 @@ DOS83_FUSE_TARGET = $(BUILD_DIR)/nt-dos83-fuse
 else
 DOS83_FUSE_TARGET =
 endif
-RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint directinput_guest exceptions exception_callbacks \
+RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy guest_security user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint directinput_guest exceptions exception_callbacks \
                 gdi_memory printer menus menu_view messages desktop desktop_resources controls \
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
@@ -1836,3 +1836,13 @@ $(BUILD_DIR)/registry-values-fixture.exe: tests/pe/registry_values_fixture.c $(B
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ladvapi32 -lkernel32
 check-pe-registry-values: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe
+
+# M7.3.2: Win64 token and ACL contract using imported advapi32 functions.
+$(BUILD_DIR)/runtime-guest_security.o: src/runtime/guest_security.h src/runtime/nt_acl_engine.h src/runtime/sync.h src/runtime/nt_services.h src/runtime/winbase.h
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-guest_files.o: src/runtime/guest_security.h
+.PHONY: check-pe-guest-security
+$(BUILD_DIR)/guest-security-fixture.exe: tests/pe/guest_security_fixture.c | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" -ladvapi32 -lkernel32
+check-pe-guest-security: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-security-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-security-fixture.exe
+check: check-pe-guest-security
