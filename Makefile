@@ -1856,3 +1856,11 @@ $(BUILD_DIR)/mutant-differential-fixture.exe: tests/pe/mutant_differential_fixtu
 check-pe-mutant-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-differential-fixture.exe
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/mutant-differential-fixture.exe" tests/reference/windows-26300-mutant-query.jsonl "$(BUILD_DIR)/mutant-differential" --require-all
 check: check-pe-mutant-differential
+
+# Probe 1.1: independent Registry differential gate, original input matrices.
+.PHONY: check-pe-registry-differential
+$(BUILD_DIR)/registry-differential-fixture.exe: tests/pe/registry_differential_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ladvapi32 -lkernel32
+check-pe-registry-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-differential-fixture.exe
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/registry-differential-fixture.exe" tests/reference/windows-26300-registry-matrix.jsonl "$(BUILD_DIR)/registry-differential" --require-all
+check: check-pe-registry-differential
