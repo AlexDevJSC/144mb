@@ -1588,7 +1588,20 @@ check-nt-application: $(BUILD_DIR)/ntnative-open
 # NT-Application (Winetricks-inspired): explicit recipe provisioning and native PE regression.
 .PHONY: check-nt-dependencies check-nt-dependencies-pe
 all: $(BUILD_DIR)/ntnative-deps
-check: check-nt-dependencies
+# Run both P0 diagnostics even if either fails. Preserve nonzero results.
+# The same mutant assertions are used by check-pe-core-objects.
+.PHONY: check-pe-mutants check-m7-stabilization
+$(BUILD_DIR)/mutant-contract-fixture.exe: tests/pe/mutant_contract_fixture.c tests/pe/core_objects_fixture.c $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" $(BUILD_DIR)/fixture-nt_core.a -lkernel32
+check-pe-mutants: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-contract-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-contract-fixture.exe
+check-m7-stabilization: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-contract-fixture.exe $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open
+	@tls=0; mutant=0; \
+	    $(MAKE) --no-print-directory check-nt-dependencies || tls=$$?; \
+	    $(MAKE) --no-print-directory check-pe-mutants || mutant=$$?; \
+	    printf 'M7 stabilization: TLS=%s MUTANT=%s\n' "$$tls" "$$mutant"; \
+	    test "$$tls" = 0 && test "$$mutant" = 0
+check: check-m7-stabilization
 $(BUILD_DIR)/ntnative-deps: integration/nt-packages/packages/NT-Application/integration/ntnative-deps | $(BUILD_DIR)
 	install -m 0755 "$<" "$@"
 check-nt-dependencies: $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open
