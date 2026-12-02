@@ -6,6 +6,7 @@
 #include "winfile.h"
 #include "fs4_remote.h"
 #include "nt_acl_engine.h"
+#include "guest_security.h"
 #include "nt_acl_storage.h"
 #include "section_memory.h"
 #include "sync.h"
@@ -3275,6 +3276,8 @@ int32_t NT_MS_ABI nt_GetHandleInformation(uintptr_t handle, uint32_t *flags)
     if (file)
         *flags = file->handle_flags;
     pthread_mutex_unlock(&file_lock);
+    if (!file && nt_guest_token_get_flags(handle, flags))
+        return 1;
     if (!file && nt_runtime_get_waitable_flags(handle, flags))
         return 1;
     if (!file && nt_runtime_section_get_flags(handle, flags))
@@ -3375,6 +3378,11 @@ int32_t NT_MS_ABI nt_SetHandleInformation(uintptr_t handle, uint32_t mask, uint3
     pthread_mutex_unlock(&file_lock);
     if (file != NULL)
         return 1;
+    uint32_t token_flags = 0;
+    if (nt_guest_token_get_flags(handle, &token_flags)) {
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
+        return 0;
+    }
     if (nt_runtime_set_waitable_flags(handle, mask, flags))
         return 1;
     if (nt_runtime_section_set_flags(handle, mask, flags))
@@ -3402,12 +3410,15 @@ int32_t NT_MS_ABI nt_GetProcessHandleCount(uintptr_t process, uint32_t *count)
     pthread_mutex_unlock(&file_lock);
     *count = handles + (uint32_t)nt_fs4_remote_count() +
              nt_runtime_count_waitable_handles() +
-             (uint32_t)nt_runtime_section_handle_count() + (uint32_t)active_iocp_count();
+             (uint32_t)nt_runtime_section_handle_count() + (uint32_t)active_iocp_count() +
+             (uint32_t)nt_guest_token_count();
     return 1;
 }
 
 static int close_object(uintptr_t handle)
 {
+    if (nt_guest_token_close(handle))
+        return 0;
     pthread_mutex_lock(&file_lock);
     struct guest_file *file = find_handle(handle);
     int error = EBADF;
@@ -3481,6 +3492,9 @@ nt_status NT_MS_ABI nt_NtDuplicateObject(uintptr_t source_process, uintptr_t sou
         if (found && (flags & HANDLE_FLAG_PROTECT_FROM_CLOSE))
             return NT_STATUS_ACCESS_DENIED;
     }
+    uint32_t token_flags = 0;
+    if (nt_guest_token_get_flags(source, &token_flags))
+        return NT_STATUS_NOT_SUPPORTED; /* use DuplicateToken for this subset */
     status = nt_runtime_duplicate_waitable(source, access, attributes, options, target);
     if (status == NT_STATUS_INVALID_HANDLE)
         status = nt_runtime_section_duplicate(source, access, attributes, options, target);

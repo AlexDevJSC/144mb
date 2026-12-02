@@ -23,6 +23,7 @@
 #include "nls.h"
 #include "gdi_ext.h"
 #include "registry.h"
+#include "guest_security.h"
 #include "automation.h"
 #include "raw_input.h"
 #include "xinput_guest.h"
@@ -864,6 +865,10 @@ static const struct runtime_export imm32_exports[] = {
 };
 
 static const struct runtime_export advapi32_exports[] = {
+    WIN_EXPORT(OpenProcessToken), WIN_EXPORT(GetTokenInformation),
+    WIN_EXPORT(DuplicateToken), WIN_EXPORT(LookupPrivilegeValueA),
+    WIN_EXPORT(LookupPrivilegeValueW), WIN_EXPORT(AccessCheck),
+    WIN_EXPORT(ConvertStringSecurityDescriptorToSecurityDescriptorW),
     WIN_EXPORT(GetFileSecurityA),
     WIN_EXPORT(GetFileSecurityW),
     WIN_EXPORT(SetFileSecurityA),
