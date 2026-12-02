@@ -461,6 +461,8 @@ static int test_mutants(void)
     if(!DuplicateHandle(GetCurrentProcess(),h,GetCurrentProcess(),&alias,SYNCHRONIZE,FALSE,0))return 96;
     BYTE b[8];for(unsigned i=0;i<8;++i)b[i]=0xa5;
     ULONG ret=0xa5a5a5a5u;
+    if(NtQueryMutant(h,21,b,8,&ret)!=ST_INVALID_INFO_CLASS||ret!=0xa5a5a5a5u)return 110;
+    for(unsigned i=0;i<8;++i)if(b[i]!=0xa5)return 111;
     if(NtQueryMutant(alias,0,b,8,&ret)!=ST_ACCESS_DENIED||ret!=0xa5a5a5a5u)return 97;
     for(unsigned i=0;i<8;++i)if(b[i]!=0xa5)return 98;
     LONG prev=99;
@@ -497,6 +499,18 @@ static int test_mutants(void)
        GetLastError()!=ERROR_INVALID_HANDLE)return 107;
     HANDLE opened=OpenMutexW(SYNCHRONIZE,FALSE,L"Local\\NtMutantFixture");
     if(!opened||!ReleaseMutex(opened)||!CloseHandle(opened))return 108;
+    static WCHAR native_name[]=L"\\BaseNamedObjects\\NtMutantFixture";
+    const struct win_unicode_string native_string={
+        sizeof(native_name)-sizeof(WCHAR),sizeof(native_name),native_name};
+    const struct win_object_attributes attrs={sizeof(attrs),0,&native_string,0,NULL,NULL};
+    HANDLE native=NULL;
+    if(NtOpenMutant(&native,SYNCHRONIZE,&attrs)||!native||
+       WaitForSingleObject(native,0)||NtReleaseMutant(native,&prev)||prev!=0||
+       !CloseHandle(native))return 112;
+    static WCHAR win_name[]=L"Local\\NtMutantFixture";
+    const struct win_unicode_string win_string={sizeof(win_name)-sizeof(WCHAR),sizeof(win_name),win_name};
+    const struct win_object_attributes invalid={sizeof(invalid),0,&win_string,0,NULL,NULL};
+    if(NtOpenMutant(&native,SYNCHRONIZE,&invalid)!=(LONG)0xc000003bu||native)return 113;
     if(!CloseHandle(h)||!CloseHandle(same)||!CloseHandle(different))return 109;
     return 0;
 }
