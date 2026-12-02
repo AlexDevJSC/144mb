@@ -118,7 +118,7 @@ jobs:
       - name: NT144 QA scroll/menu and Raw Input regression offscreen
         run: SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 make -j2 check-desktop
       - name: M7.3 Winsock2 and registry value PE acceptance
-        run: make -j2 check-pe-winsock2 check-pe-registry-values
+        run: make -j2 check-pe-winsock2 check-pe-registry-values check-pe-mutant-differential
       - name: M7.2 repeat audio, input and cross-thread desktop acceptance
         run: |
           set -e
