@@ -135,6 +135,35 @@ int main(void)
     memset(expanded,0x55,sizeof(expanded));size=4;
     assert(nt_RegGetValueW(key,u"Child",u"Env",0x20000002,&type,expanded,&size)==234&&
            size==sizeof(u"expanded/%M73_UNKNOWN%")&&expanded[0]==0&&expanded[1]==0&&expanded[2]==0x5555);
+    /* Differential contracts: NT-Windows-Probe 1.0, build 26300.
+     * QueryValueEx preserves the whole buffer on ERROR_MORE_DATA and
+     * only writes the actual DWORD on success. */
+    uint32_t probe_value=42;
+    assert(nt_RegSetKeyValueW(key,u"Child",u"ProbeNumber",4,&probe_value,4)==0);
+    uintptr_t probe_key=0;
+    assert(nt_RegOpenKeyExW(key,u"Child",0,1,&probe_key)==0);
+    size=0;type=0;
+    assert(nt_RegQueryValueExW(probe_key,u"ProbeNumber",NULL,&type,NULL,&size)==0&&type==4&&size==4);
+    for(uint32_t cap=0;cap<=8;++cap){
+        unsigned char probe[9];memset(probe,0xa5,sizeof(probe));
+        size=cap;type=0;
+        assert(nt_RegQueryValueExW(probe_key,u"ProbeNumber",NULL,&type,probe,&size)==(cap<4?234:0));
+        assert(type==4&&size==4);
+        for(unsigned j=0;j<sizeof(probe);++j)
+            assert(probe[j]==(cap>=4&&j<4?(j==0?42:0):0xa5));
+    }
+    assert(nt_RegCloseKey(probe_key)==0);
+    const uint32_t probe_masks[]={16,2,0x20000002,0xffff};
+    for(unsigned i=0;i<4;++i){
+        uint32_t probe[2]={0xa5a5a5a5,0xa5a5a5a5};size=4;type=0;
+        int32_t expected=(i==1||i==2)?1630:0;
+        assert(nt_RegGetValueW(key,u"Child",u"ProbeNumber",probe_masks[i],&type,probe,&size)==expected);
+        assert(type==4&&size==4&&probe[0]==(i==2?0:42)&&probe[1]==0xa5a5a5a5);
+        probe[0]=0xa5a5a5a5;size=4;type=0;
+        assert(nt_RegGetValueA(key,"Child","ProbeNumber",probe_masks[i],&type,probe,&size)==expected);
+        assert(type==4&&size==4&&probe[0]==(i==2?0:42)&&probe[1]==0xa5a5a5a5);
+    }
+    assert(nt_RegDeleteKeyValueW(key,u"Child",u"ProbeNumber")==0);
     assert(nt_RegSetKeyValueA(key,"Child","Binary",3,big,4)==0);
     size=sizeof(ansi_data);
     assert(nt_RegGetValueA(key,"Child","Binary",24,&type,ansi_data,&size)==0&&type==3&&size==4&&!memcmp(ansi_data,big,4));
