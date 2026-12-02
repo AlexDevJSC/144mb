@@ -494,14 +494,15 @@ static int32_t get_value(uintptr_t base,const uint16_t *subkey,const uint16_t *n
     if(!status){
         if(type)*type=kind;
         if(size)*size=length;
-        /* Windows build 26300, NT-Windows-Probe 1.0: a fitting DWORD
-         * is copied before the type restriction returns 1630. Preserve
-         * the bytes unless RRF_ZEROONFAILURE is set (handled below).
-         * Do not copy any bytes on insufficient capacity. */
-        if(data&&capacity>=length&&length)memcpy(data,value,length);
         if(!(mask&type_mask(kind)))status=1630; /* ERROR_UNSUPPORTED_TYPE */
         else if(kind==REG_BINARY&&((mask==24&&length!=4)||(mask==72&&length!=8)))status=1629;
         else if(data&&capacity<length)status=234;
+        /* Windows build 26300, NT-Windows-Probe 1.0: a fitting DWORD
+         * survives ERROR_UNSUPPORTED_TYPE unless RRF_ZEROONFAILURE is
+         * set. Do not copy on insufficient capacity. Other failure
+         * types and value kinds have not been established by the probe. */
+        if(data&&capacity>=length&&length&&(!status||(status==1630&&kind==REG_DWORD)))
+            memcpy(data,value,length);
     }
     if(status&&data&&(flags&0x20000000u)&&capacity)memset(data,0,capacity);
     free(value);return status;
