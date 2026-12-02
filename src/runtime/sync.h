@@ -28,6 +28,9 @@ uintptr_t NT_MS_ABI nt_CreateSemaphoreW(const void *security, int32_t initial,
                                         int32_t maximum, const uint16_t *name);
 uintptr_t NT_MS_ABI nt_OpenSemaphoreW(uint32_t access, int32_t inherit, const uint16_t *name);
 int32_t NT_MS_ABI nt_ReleaseSemaphore(uintptr_t handle, int32_t count, int32_t *previous);
+uintptr_t NT_MS_ABI nt_CreateMutexW(const void *, int32_t, const uint16_t *);
+uintptr_t NT_MS_ABI nt_OpenMutexW(uint32_t, int32_t, const uint16_t *);
+int32_t NT_MS_ABI nt_ReleaseMutex(uintptr_t);
 int32_t NT_MS_ABI nt_SetEvent(uintptr_t event);
 int32_t NT_MS_ABI nt_ResetEvent(uintptr_t event);
 uint32_t NT_MS_ABI nt_WaitForSingleObject(uintptr_t handle, uint32_t milliseconds);

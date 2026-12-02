@@ -43,7 +43,7 @@ enum { EVENT_QUERY_STATE = 1, EVENT_MODIFY_STATE = 2, READ_CONTROL = 0x20000,
        THREAD_GET_CONTEXT = 8, THREAD_SET_CONTEXT = 0x10,
        THREAD_SET_INFORMATION = 0x20, THREAD_QUERY_INFORMATION = 0x40,
        THREAD_QUERY_LIMITED_INFORMATION = 0x800, THREAD_ALL_ACCESS = 0x1fffff };
-enum waitable_kind { EVENT, THREAD, PROCESS, SEMAPHORE };
+enum waitable_kind { EVENT, THREAD, PROCESS, SEMAPHORE, MUTANT };
 typedef void (NT_MS_ABI *guest_user_apc)(uintptr_t);
 typedef void (NT_MS_ABI *guest_native_apc)(void *, void *, void *);
 struct guest_apc {
@@ -103,6 +103,9 @@ struct waitable {
     bool child_guest, remote_guest, terminate_at_start, self_process;
     uint64_t remote_broker_capability, remote_broker_generation;
     int32_t semaphore_count, semaphore_maximum;
+    int32_t mutant_count; /* 1 free, 0 first acquisition, negative recursive */
+    uint32_t mutant_owner; /* live host TID, never a guest supplied value */
+    bool mutant_abandoned;
     bool brokered;
     struct nt_broker_resource broker;
     uintptr_t teb_base;
@@ -1347,7 +1350,7 @@ static struct waitable *find_named_object(const char *name, bool insensitive)
 {
     for (size_t i = 0; i < WAITABLE_COUNT; ++i) {
         struct waitable *entry = &waitables[i];
-        if ((entry->kind == EVENT || entry->kind == SEMAPHORE) &&
+        if ((entry->kind == EVENT || entry->kind == SEMAPHORE || entry->kind == MUTANT) &&
             entry->shared == NULL && entry->object_name[0] &&
             (entry->refs != 0 || entry->links != 0) &&
             event_name_equal(entry->object_name, name, insensitive))
@@ -1367,6 +1370,16 @@ static struct waitable *open_named_alias(struct waitable *state, uint32_t access
     alias->access = access;
     alias->handle_flags = inherit ? 1u : 0u;
     return alias;
+}
+
+static uint32_t mutant_access(uint32_t access)
+{
+    uint32_t rights=access & ~UINT32_C(0xf2000000);
+    if(access & UINT32_C(0x80000000)) rights|=READ_CONTROL|1u;
+    if(access & UINT32_C(0x40000000)) rights|=READ_CONTROL;
+    if(access & UINT32_C(0x20000000)) rights|=READ_CONTROL|SYNCHRONIZE;
+    if(access & UINT32_C(0x12000000)) rights|=0x1f0001u;
+    return rights;
 }
 
 static uint32_t event_access(uint32_t access)
@@ -1400,7 +1413,7 @@ nt_status nt_runtime_duplicate_waitable(uintptr_t source, uint32_t access,
     } else {
         uint32_t rights = (options & 2u) ? original->access :
                           (original->kind == EVENT || original->kind == SEMAPHORE) ?
-                          event_access(access) : access;
+                          event_access(access) : original->kind == MUTANT ? mutant_access(access) : access;
         if (rights & ~original->access) {
             status = NT_STATUS_ACCESS_DENIED;
         } else {
@@ -1893,6 +1906,166 @@ uintptr_t NT_MS_ABI nt_OpenEventW(uint32_t access, int32_t inherit, const uint16
     return handle;
 }
 
+/* Mutants share the same wait_lock and canonical HANDLE state as events
+ * and semaphores. Named mutants are local-only; refuse broker-backed names
+ * until the broker can track cross-process ownership and abandonment. */
+static nt_status mutant_open_create(uintptr_t *out,uint32_t access,
+    const struct nt_object_attributes *attrs,bool create,bool initial)
+{
+    if(!out)return NT_STATUS_ACCESS_VIOLATION;
+    *out=0;
+    if((!create&&(!attrs||!attrs->name))||
+       (attrs&&attrs->size!=sizeof(*attrs)))return NT_STATUS_INVALID_PARAMETER;
+    if(attrs&&(attrs->root||attrs->security||attrs->qos||
+       (attrs->attributes&~(0x40u|0x80u|2u))))return NT_STATUS_NOT_SUPPORTED;
+    const struct nt_guest_unicode_string *name=attrs?attrs->name:NULL;
+    /* Native object names are absolute. The Win32 wrapper translates Local. */
+    if(name&&name->length&&name->buffer&&name->buffer[0]!='\\')
+        return (nt_status)UINT32_C(0xc000003b);
+    char normalized[128];
+    nt_status status=named_object_name(name,normalized);
+    if(status!=NT_STATUS_SUCCESS)return status;
+    if(normalized[0]&&nt_runtime_broker_enabled())return NT_STATUS_NOT_SUPPORTED;
+    const uint32_t rights=mutant_access(access);
+    if(rights&~0x1f0001u)return NT_STATUS_ACCESS_DENIED;
+    const bool insensitive=attrs&&(attrs->attributes&0x40u);
+    const bool inherit=attrs&&(attrs->attributes&2u);
+    pthread_mutex_lock(&wait_lock);
+    struct waitable *m=normalized[0]?find_named_object(normalized,insensitive):NULL;
+    if(m){
+        if(m->kind!=MUTANT)status=NT_STATUS_OBJECT_TYPE_MISMATCH;
+        else if(create&&!(attrs&&attrs->attributes&0x80u))status=(nt_status)UINT32_C(0xc0000035);
+        else if(rights&~m->access)status=NT_STATUS_ACCESS_DENIED;
+        else {
+            m=open_named_alias(m,rights,inherit);
+            status=m?(create?NT_STATUS_OBJECT_NAME_EXISTS:NT_STATUS_SUCCESS):NT_STATUS_NO_MEMORY;
+        }
+    }else if(!create)status=NT_STATUS_OBJECT_NAME_NOT_FOUND;
+    else{
+        m=new_waitable(MUTANT);
+        if(!m)status=NT_STATUS_NO_MEMORY;
+        else{
+            m->access=rights;m->handle_flags=inherit?1u:0u;
+            m->mutant_count=initial?0:1;
+            m->mutant_owner=initial?(uint32_t)gettid():0;
+            if(normalized[0])memcpy(m->object_name,normalized,strlen(normalized)+1);
+            status=NT_STATUS_SUCCESS;
+        }
+    }
+    if(status==NT_STATUS_SUCCESS||status==NT_STATUS_OBJECT_NAME_EXISTS)*out=m->handle;
+    pthread_mutex_unlock(&wait_lock);return status;
+}
+nt_status NT_MS_ABI nt_NtCreateMutant(uintptr_t *out,uint32_t access,
+    const struct nt_object_attributes *attrs,uint8_t initial)
+{
+    return mutant_open_create(out,access,attrs,true,initial!=0);
+}
+nt_status NT_MS_ABI nt_NtOpenMutant(uintptr_t *out,uint32_t access,const struct nt_object_attributes *attrs)
+{
+    return mutant_open_create(out,access,attrs,false,false);
+}
+nt_status NT_MS_ABI nt_NtQueryMutant(uintptr_t h,uint32_t cls,void *buf,uint32_t len,uint32_t *returned)
+{
+    if(cls!=0)return NT_STATUS_INVALID_INFO_CLASS;
+    if(len!=8)return NT_STATUS_INFO_LENGTH_MISMATCH;
+    if(!buf)return NT_STATUS_ACCESS_VIOLATION;
+    pthread_mutex_lock(&wait_lock);
+    struct waitable *e=find_waitable(h);
+    nt_status status=NT_STATUS_SUCCESS;
+    if(!e)status=NT_STATUS_INVALID_HANDLE;
+    else if(e->kind!=MUTANT)status=NT_STATUS_OBJECT_TYPE_MISMATCH;
+    else if(!(e->access&1u))status=NT_STATUS_ACCESS_DENIED;
+    else{
+        const struct waitable *m=wait_state(e);
+        int32_t count=m->mutant_count;
+        uint8_t owned=m->mutant_owner==(uint32_t)gettid(),abandoned=m->mutant_abandoned;
+        /* Windows writes the six fields' bytes only; two padding bytes
+         * retain the caller's sentinel. ReturnLength is success-only. */
+        memcpy(buf,&count,4);memcpy((uint8_t *)buf+4,&owned,1);
+        memcpy((uint8_t *)buf+5,&abandoned,1);
+        if(returned)*returned=8;
+    }
+    pthread_mutex_unlock(&wait_lock);return status;
+}
+nt_status NT_MS_ABI nt_NtReleaseMutant(uintptr_t h,int32_t *previous)
+{
+    pthread_mutex_lock(&wait_lock);
+    struct waitable *e=find_waitable(h);
+    nt_status status=NT_STATUS_SUCCESS;
+    if(!e)status=NT_STATUS_INVALID_HANDLE;
+    else if(e->kind!=MUTANT)status=NT_STATUS_OBJECT_TYPE_MISMATCH;
+    else {
+        struct waitable *m=wait_state(e);
+        /* SYNCHRONIZE-only handles can release if caller owns the object. */
+        if(m->mutant_owner!=(uint32_t)gettid())status=(nt_status)UINT32_C(0xc0000046);
+        else{
+            if(previous)*previous=m->mutant_count;
+            if(++m->mutant_count==1){m->mutant_owner=0;notify_wait_changed();}
+        }
+    }
+    pthread_mutex_unlock(&wait_lock);return status;
+}
+/* Translate only the already supported bounded local ASCII namespace.
+ * Preserve object-name case; unlike existing event/semaphore wrappers,
+ * Win32 CreateMutex does not request OBJ_CASE_INSENSITIVE. */
+static nt_status mutant_win_name(const uint16_t *name,uint16_t native[128],
+    struct nt_guest_unicode_string *unicode)
+{
+    static const uint16_t prefix[]={92,'B','a','s','e','N','a','m','e','d','O','b','j','e','c','t','s',92};
+    if(!name||!*name)return NT_STATUS_SUCCESS;
+    struct nt_guest_unicode_string raw=win_event_string(name);
+    if(raw.length>=254)return NT_STATUS_INVALID_PARAMETER;
+    char normalized[128];
+    nt_status status=named_object_name(&raw,normalized);
+    if(status!=NT_STATUS_SUCCESS)return status;
+    size_t n=strlen(normalized);
+    if(n+18>=128)return NT_STATUS_INVALID_PARAMETER;
+    memcpy(native,prefix,sizeof(prefix));
+    for(size_t i=0;i<n;++i)native[18+i]=(uint16_t)(unsigned char)normalized[i];
+    native[18+n]=0;
+    *unicode=(struct nt_guest_unicode_string){(uint16_t)((18+n)*2),(uint16_t)((19+n)*2),native};
+    return NT_STATUS_SUCCESS;
+}
+uintptr_t NT_MS_ABI nt_CreateMutexW(const void *security,int32_t initial,const uint16_t *name)
+{
+    bool inherit=false;
+    if(security){
+        const struct nt_event_security_attributes *a=security;
+        if(a->length!=sizeof(*a)){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return 0;}
+        if(a->descriptor){nt_SetLastError(NT_ERROR_NOT_SUPPORTED);return 0;}
+        inherit=a->inherit!=0;
+    }
+    uint16_t native[128];struct nt_guest_unicode_string unicode={0};
+    nt_status status=mutant_win_name(name,native,&unicode);
+    uintptr_t h=0;
+    if(status==NT_STATUS_SUCCESS){
+        struct nt_object_attributes attrs={0};attrs.size=sizeof(attrs);
+        attrs.name=unicode.length?&unicode:NULL;attrs.attributes=0x80u|(inherit?2u:0u);
+        status=nt_NtCreateMutant(&h,0x1f0001u,&attrs,initial!=0);
+    }
+    nt_SetLastError(nt_runtime_nt_error(status));return h;
+}
+uintptr_t NT_MS_ABI nt_OpenMutexW(uint32_t access,int32_t inherit,const uint16_t *name)
+{
+    if(!name||!*name){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return 0;}
+    uint16_t native[128];struct nt_guest_unicode_string unicode={0};
+    nt_status status=mutant_win_name(name,native,&unicode);uintptr_t h=0;
+    if(status==NT_STATUS_SUCCESS){
+        struct nt_object_attributes attrs={0};attrs.size=sizeof(attrs);
+        attrs.name=&unicode;attrs.attributes=inherit?2u:0u;
+        status=nt_NtOpenMutant(&h,access,&attrs);
+    }
+    if(status!=NT_STATUS_SUCCESS)nt_SetLastError(nt_runtime_nt_error(status));
+    return h;
+}
+int32_t NT_MS_ABI nt_ReleaseMutex(uintptr_t h)
+{
+    nt_status status=nt_NtReleaseMutant(h,NULL);
+    if(status!=NT_STATUS_SUCCESS)
+        nt_SetLastError(status==(nt_status)UINT32_C(0xc0000046)?288u:nt_runtime_nt_error(status));
+    return status==NT_STATUS_SUCCESS;
+}
+
 struct nt_event_basic_information {
     uint32_t type;
     int32_t state;
@@ -2069,6 +2242,7 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
     if (gate && !nt_broker_lock(gate))
         return NT_STATUS_UNSUCCESSFUL;
     uint32_t first = count, signaled = 0;
+    const uint32_t owner=(uint32_t)gettid();
     nt_status result = NT_STATUS_TIMEOUT;
     for (uint32_t i = 0; i < count; ++i) {
         if (!objects[i]->handle) {
@@ -2078,7 +2252,7 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
         struct waitable *state = wait_state(objects[i]);
         bool ready = state->brokered ?
             ((struct nt_broker_sync_state *)state->broker.state)->count > 0 :
-            state->signaled;
+            state->kind == MUTANT ? (state->mutant_count==1 || state->mutant_owner==owner) : state->signaled;
         if (ready) {
             if (!signaled)
                 first = i;
@@ -2089,6 +2263,15 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
         goto finish;
     const uint32_t start = all ? 0 : first;
     const uint32_t end = all ? count : first + 1;
+    uint32_t abandoned=count;
+    /* Preflight recursion overflow before consuming any other object. */
+    for(uint32_t i=start;i<end;++i){
+        struct waitable *state=wait_state(objects[i]);
+        if(state->kind==MUTANT && state->mutant_count==INT32_MIN){
+            result=(nt_status)UINT32_C(0xc0000191); /* STATUS_MUTANT_LIMIT_EXCEEDED */
+            goto finish;
+        }
+    }
     for (uint32_t i = start; i < end; ++i) {
         struct waitable *state = wait_state(objects[i]);
         if (state->brokered) {
@@ -2097,6 +2280,12 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
                 (objects[i]->kind == EVENT && !shared->manual))
                 --shared->count;
         } else {
+            if (objects[i]->kind == MUTANT) {
+                if(state->mutant_abandoned && abandoned==count) abandoned=i;
+                state->mutant_abandoned=false;
+                state->mutant_owner=owner;
+                --state->mutant_count;
+            }
             if (objects[i]->kind == EVENT && !state->manual)
                 state->signaled = false;
             if (objects[i]->kind == SEMAPHORE) {
@@ -2105,7 +2294,8 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
             }
         }
     }
-    result = all ? NT_STATUS_SUCCESS : (nt_status)first;
+    result = abandoned!=count ? (nt_status)(0x80u+abandoned) :
+             all ? NT_STATUS_SUCCESS : (nt_status)first;
 finish:
     if (gate)
         nt_broker_unlock(gate);
@@ -2962,6 +3152,16 @@ static void finish_thread(struct nt_guest_thread *guest, bool attached)
     running_thread->teb_base = 0; /* stack-allocated TEB is no longer live */
     clear_apcs_locked(&running_thread->apcs);
     clear_apcs_locked(&running_thread->special_apcs);
+    /* A guest thread's normal/controlled exit abandons its owned mutants
+     * before the thread object becomes signaled. Both changes are atomic
+     * with respect to WaitAll and NtQueryMutant. */
+    const uint32_t owner=(uint32_t)gettid();
+    for(size_t i=0;i<WAITABLE_COUNT;++i){
+        struct waitable *m=&waitables[i];
+        if(m->kind==MUTANT && !m->shared && (m->refs||m->links) && m->mutant_owner==owner){
+            m->mutant_owner=0;m->mutant_count=1;m->mutant_abandoned=true;
+        }
+    }
     running_thread->signaled = true;
     release_waitable(running_thread);
     notify_wait_changed();

@@ -24,3 +24,7 @@ EXPORTS
     NtResumeThread
     NtGetContextThread
     NtSetContextThread
+    NtCreateMutant
+    NtOpenMutant
+    NtQueryMutant
+    NtReleaseMutant

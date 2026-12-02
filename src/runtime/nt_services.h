@@ -118,6 +118,10 @@ nt_status NT_MS_ABI nt_NtOpenSemaphore(uintptr_t *handle, uint32_t access,
 nt_status NT_MS_ABI nt_NtQuerySemaphore(uintptr_t handle, uint32_t information_class,
                                         void *buffer, uint32_t length, uint32_t *returned_length);
 nt_status NT_MS_ABI nt_NtReleaseSemaphore(uintptr_t handle, int32_t count, int32_t *previous);
+nt_status NT_MS_ABI nt_NtCreateMutant(uintptr_t *, uint32_t, const struct nt_object_attributes *, uint8_t);
+nt_status NT_MS_ABI nt_NtOpenMutant(uintptr_t *, uint32_t, const struct nt_object_attributes *);
+nt_status NT_MS_ABI nt_NtQueryMutant(uintptr_t, uint32_t, void *, uint32_t, uint32_t *);
+nt_status NT_MS_ABI nt_NtReleaseMutant(uintptr_t, int32_t *);
 struct nt_client_id;
 nt_status NT_MS_ABI nt_NtTerminateProcess(uintptr_t process, nt_status exit_code);
 struct nt_client_id;
