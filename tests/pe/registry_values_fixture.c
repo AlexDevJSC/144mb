@@ -30,6 +30,28 @@ int import_fixture_entry(void)
     if(RegGetValueW(HKEY_CURRENT_USER,sub,L"Number",RRF_RT_REG_DWORD,&type,&number,&size)||number!=42||type!=REG_DWORD)return 8;
     HKEY read_only=NULL;
     if(RegOpenKeyExW(HKEY_CURRENT_USER,sub,0,KEY_QUERY_VALUE,&read_only))return 9;
+    /* Observed on Windows build 26300, both privilege contexts.
+     * Verify the full payload/guard, not only the API return code. */
+    size=0;type=0;
+    if(RegQueryValueExW(read_only,L"Number",NULL,&type,NULL,&size)||type!=REG_DWORD||size!=4)return 14;
+    for(DWORD cap=0;cap<=8;++cap){
+        BYTE probe[9];for(unsigned j=0;j<sizeof(probe);++j)probe[j]=0xa5;
+        size=cap;type=0;
+        if(RegQueryValueExW(read_only,L"Number",NULL,&type,probe,&size)!=(cap<4?ERROR_MORE_DATA:ERROR_SUCCESS)||
+           size!=4||type!=REG_DWORD)return 15;
+        for(unsigned j=0;j<sizeof(probe);++j)
+            if(probe[j]!=(cap>=4&&j<4?(j==0?42:0):0xa5))return 16;
+    }
+    const DWORD masks[]={RRF_RT_REG_DWORD,RRF_RT_REG_SZ,RRF_RT_REG_SZ|RRF_ZEROONFAILURE,RRF_RT_ANY};
+    for(unsigned i=0;i<4;++i){
+        DWORD probe[2]={0xa5a5a5a5,0xa5a5a5a5};size=4;type=0;
+        LONG expected=(i==1||i==2)?ERROR_UNSUPPORTED_TYPE:ERROR_SUCCESS;
+        if(RegGetValueW(read_only,NULL,L"Number",masks[i],&type,probe,&size)!=expected||
+           type!=REG_DWORD||size!=4||probe[0]!=(i==2?0:42)||probe[1]!=0xa5a5a5a5)return 17;
+        probe[0]=0xa5a5a5a5;size=4;type=0;
+        if(RegGetValueA(read_only,NULL,"Number",masks[i],&type,probe,&size)!=expected||
+           type!=REG_DWORD||size!=4||probe[0]!=(i==2?0:42)||probe[1]!=0xa5a5a5a5)return 18;
+    }
     if(RegDeleteKeyValueW(read_only,NULL,L"Number")!=ERROR_ACCESS_DENIED||RegCloseKey(read_only))return 10;
     if(RegDeleteKeyValueA(HKEY_CURRENT_USER,"Software\\M73Fixture","Number")||
        RegGetValueW(HKEY_CURRENT_USER,sub,L"Number",RRF_RT_ANY,NULL,NULL,NULL)!=ERROR_FILE_NOT_FOUND)return 11;
