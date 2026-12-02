@@ -153,16 +153,19 @@ int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32
         if(n<0) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
         length=(uint32_t)n;
     } else if(type==REG_SZ || type==REG_EXPAND_SZ) {
-        /* Legacy hive stores UTF-8 text with no embedded NUL. Require a
-         * canonical terminated UTF-16 string rather than lose bytes. */
+        /* Build 26300 probe 1.1: REG_SZ without its final NUL is
+         * accepted and read back terminated, even by QueryValueEx.
+         * Retain the canonical UTF-8 hive and reject embedded NULs. */
         if(size<2 || size%2) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
-        uint16_t *w=malloc(size);
+        uint16_t *w=malloc((size_t)size+2);
         if(!w) {free(encoded);return NT_ERROR_NOT_ENOUGH_MEMORY;}
         memcpy(w,data,size);
         size_t units=size/2;
-        if(w[units-1] || nt_runtime_wide_length(w,units)!=units-1) {
+        size_t used=nt_runtime_wide_length(w,units);
+        if((used<units && used!=units-1) || (used==units && type!=REG_SZ)) {
             free(w);free(encoded);return NT_ERROR_INVALID_PARAMETER;
         }
+        w[units]=0;
         int n=nt_WideCharToMultiByte(65001,0x80,w,-1,(char*)encoded,MAX_VALUE+1,NULL,NULL);
         free(w);
         if(!n) {free(encoded);return NT_ERROR_INVALID_PARAMETER;}
