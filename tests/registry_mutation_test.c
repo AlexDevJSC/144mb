@@ -65,7 +65,12 @@ int main(void)
     size=sizeof(ansi_data);
     assert(nt_RegQueryValueExA(key,"Caf\xe9",NULL,&type,ansi_data,&size)==0 &&
            size==5 && !memcmp(ansi_data,latin,5));
-    assert(nt_RegSetValueExA(ansi,"Bad",0,1,latin,4)==87);
+    /* Probe 1.1: missing final NUL in REG_SZ is accepted, canonicalized. */
+    assert(nt_RegSetValueExA(ansi,"Bad",0,1,latin,4)==0);
+    size=sizeof(ansi_data);
+    assert(nt_RegQueryValueExA(ansi,"Bad",NULL,&type,ansi_data,&size)==0 &&
+           size==5 && !memcmp(ansi_data,latin,5));
+    assert(nt_RegDeleteValueA(ansi,"Bad")==0);
     assert(nt_RegCreateKeyExA(hklm,"Denied",0,NULL,0,3,NULL,&child,&disp)==5);
     assert(nt_RegCreateKeyExA(ansi,"Ansi",0,NULL,0,1,NULL,&child,&disp)==0 && disp==1);
     assert(nt_RegSetValueExA(child,"X",0,4,(const unsigned char*)&v,4)==5);
@@ -135,10 +140,84 @@ int main(void)
     memset(expanded,0x55,sizeof(expanded));size=4;
     assert(nt_RegGetValueW(key,u"Child",u"Env",0x20000002,&type,expanded,&size)==234&&
            size==sizeof(u"expanded/%M73_UNKNOWN%")&&expanded[0]==0&&expanded[1]==0&&expanded[2]==0x5555);
+    /* Differential contracts: NT-Windows-Probe 1.0, build 26300.
+     * QueryValueEx preserves the whole buffer on ERROR_MORE_DATA and
+     * only writes the actual DWORD on success. */
+    uint32_t probe_value=42;
+    assert(nt_RegSetKeyValueW(key,u"Child",u"ProbeNumber",4,&probe_value,4)==0);
+    uintptr_t probe_key=0;
+    assert(nt_RegOpenKeyExW(key,u"Child",0,1,&probe_key)==0);
+    size=0;type=0;
+    assert(nt_RegQueryValueExW(probe_key,u"ProbeNumber",NULL,&type,NULL,&size)==0&&type==4&&size==4);
+    for(uint32_t cap=0;cap<=8;++cap){
+        unsigned char probe[9];memset(probe,0xa5,sizeof(probe));
+        size=cap;type=0;
+        assert(nt_RegQueryValueExW(probe_key,u"ProbeNumber",NULL,&type,probe,&size)==(cap<4?234:0));
+        assert(type==4&&size==4);
+        for(unsigned j=0;j<sizeof(probe);++j)
+            assert(probe[j]==(cap>=4&&j<4?(j==0?42:0):0xa5));
+    }
+    assert(nt_RegCloseKey(probe_key)==0);
+    const uint32_t probe_masks[]={16,2,0x20000002,0xffff};
+    for(unsigned i=0;i<4;++i){
+        uint32_t probe[2]={0xa5a5a5a5,0xa5a5a5a5};size=4;type=0;
+        int32_t expected=(i==1||i==2)?1630:0;
+        assert(nt_RegGetValueW(key,u"Child",u"ProbeNumber",probe_masks[i],&type,probe,&size)==expected);
+        assert(type==4&&size==4&&probe[0]==(i==2?0:42)&&probe[1]==0xa5a5a5a5);
+        probe[0]=0xa5a5a5a5;size=4;type=0;
+        assert(nt_RegGetValueA(key,"Child","ProbeNumber",probe_masks[i],&type,probe,&size)==expected);
+        assert(type==4&&size==4&&probe[0]==(i==2?0:42)&&probe[1]==0xa5a5a5a5);
+    }
+    assert(nt_RegDeleteKeyValueW(key,u"Child",u"ProbeNumber")==0);
+    /* Exact probe 1.1 plain REG_SZ cases, both APIs and encodings. */
+    const uint16_t probe_w[]=u"NTProbe";
+    const char probe_a[]="NTProbe";
+    for(unsigned a=0;a<2;++a)for(unsigned term=0;term<2;++term){
+        uint32_t len=a?sizeof(probe_a):sizeof(probe_w);
+        uint32_t unit=a?1:2;
+        const void *payload=a?(const void *)probe_a:(const void *)probe_w;
+        assert((a?nt_RegSetValueExA(key,"ProbeString",0,1,payload,len-(term?0:unit)):
+                  nt_RegSetValueExW(key,u"ProbeString",0,1,payload,len-(term?0:unit)))==0);
+        for(unsigned get=0;get<2;++get){
+            size=0;type=0;
+            int32_t rc=get?(a?nt_RegGetValueA(key,NULL,"ProbeString",2,&type,NULL,&size):
+                             nt_RegGetValueW(key,NULL,u"ProbeString",2,&type,NULL,&size)):
+                            (a?nt_RegQueryValueExA(key,"ProbeString",NULL,&type,NULL,&size):
+                             nt_RegQueryValueExW(key,u"ProbeString",NULL,&type,NULL,&size));
+            assert(rc==0&&type==1&&size==len+(get?unit:0));
+            for(uint32_t cap=0;cap<=(a?10u:20u);++cap){
+                unsigned char buf[32];memset(buf,0xa5,sizeof(buf));size=cap;type=0;
+                rc=get?(a?nt_RegGetValueA(key,NULL,"ProbeString",2,&type,buf,&size):
+                          nt_RegGetValueW(key,NULL,u"ProbeString",2,&type,buf,&size)):
+                         (a?nt_RegQueryValueExA(key,"ProbeString",NULL,&type,buf,&size):
+                          nt_RegQueryValueExW(key,u"ProbeString",NULL,&type,buf,&size));
+                assert(rc==(cap<len?234:0)&&type==1&&size==len+(get&&cap<len?unit:0));
+                for(unsigned j=0;j<sizeof(buf);++j)
+                    assert(buf[j]==(cap>=len&&j<len?((const unsigned char*)payload)[j]:0xa5));
+            }
+        }
+        assert(nt_RegDeleteValueW(key,u"ProbeString")==0);
+    }
+    const unsigned char probe_bin[]={1,2,3,4,5,6,7,8};
+    const uint32_t probe_lens[]={3,4,8},probe_types[]={24,72,8,2};
+    for(unsigned i=0;i<3;++i){
+        uint32_t len=probe_lens[i];
+        assert(nt_RegSetValueExW(key,u"ProbeBinary",0,3,probe_bin,len)==0);
+        for(unsigned j=0;j<4;++j){
+            unsigned char buf[12];memset(buf,0xa5,sizeof(buf));size=8;type=0;
+            int32_t expected=j==3?1630:(i==2&&j==0?1629:0);
+            assert(nt_RegGetValueW(key,NULL,u"ProbeBinary",probe_types[j],&type,buf,&size)==expected);
+            assert(type==3&&size==len&&!memcmp(buf,probe_bin,len));
+            for(unsigned k=len;k<sizeof(buf);++k)assert(buf[k]==0xa5);
+        }
+    }
+    assert(nt_RegDeleteValueW(key,u"ProbeBinary")==0);
+
     assert(nt_RegSetKeyValueA(key,"Child","Binary",3,big,4)==0);
     size=sizeof(ansi_data);
     assert(nt_RegGetValueA(key,"Child","Binary",24,&type,ansi_data,&size)==0&&type==3&&size==4&&!memcmp(ansi_data,big,4));
-    assert(nt_RegGetValueA(key,"Child","Binary",72,&type,ansi_data,&size)==1629);
+    /* Probe 1.1: binary four bytes under RRF_RT_DWORD and QWORD accepted. */
+    assert(nt_RegGetValueA(key,"Child","Binary",72,&type,ansi_data,&size)==0 && size==4);
     assert(nt_RegGetValueA(key,"Child","Binary",2,&type,ansi_data,&size)==1630);
     assert(nt_RegDeleteKeyValueA(key,"Child","Binary")==0);
     assert(nt_RegGetValueA(key,"Child","Binary",0xffff,NULL,NULL,NULL)==2);

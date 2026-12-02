@@ -44,6 +44,54 @@ static uintptr_t gs_pointer(unsigned int offset)
     return address;
 }
 
+/* Exact reserve/commit matrix from NT-Windows-Probe 1.0, AMD64
+ * Windows build 26300. Each commit starts with a fresh reservation. */
+static int test_observed_memory(HANDLE process)
+{
+    static const SIZE_T requests[]={0,1,4095,4096,4097,8193};
+    static const SIZE_T rounded[]={0,4096,4096,4096,8192,12288};
+    static const SIZE_T offsets[]={0,1,4095,4096,4097};
+    static const SIZE_T lengths[]={1,2,4096,4097};
+    MEMORY_BASIC_INFORMATION info={0};
+    for(unsigned i=0;i<sizeof(requests)/sizeof(requests[0]);++i){
+        void *base=NULL;SIZE_T size=requests[i];
+        LONG status=NtAllocateVirtualMemory(process,&base,0,&size,MEM_RESERVE,PAGE_READWRITE);
+        if(!requests[i]){
+            if(status!=NT_INVALID_PARAMETER||size!=0)return 30;
+            continue;
+        }
+        if(status!=NT_OK||!base||size!=rounded[i]||(uintptr_t)base%65536||
+           VirtualQuery(base,&info,sizeof(info))!=sizeof(info)||info.State!=MEM_RESERVE)return 31;
+        size=0;
+        if(NtFreeVirtualMemory(process,&base,&size,MEM_RELEASE)!=NT_OK)return 32;
+    }
+    for(unsigned i=0;i<sizeof(offsets)/sizeof(offsets[0]);++i)
+        for(unsigned j=0;j<sizeof(lengths)/sizeof(lengths[0]);++j){
+            void *base=NULL;SIZE_T size=16384;
+            if(NtAllocateVirtualMemory(process,&base,0,&size,MEM_RESERVE,PAGE_READWRITE)!=NT_OK||
+               !base||size!=16384)return 33;
+            void *portion=(BYTE *)base+offsets[i];SIZE_T length=lengths[j];
+            SIZE_T start=offsets[i]&~(SIZE_T)4095;
+            SIZE_T span=((offsets[i]-start+lengths[j]+4095)&~(SIZE_T)4095);
+            if(NtAllocateVirtualMemory(process,&portion,0,&length,MEM_COMMIT,PAGE_READWRITE)!=NT_OK||
+               portion!=(BYTE *)base+start||length!=span||
+               VirtualQuery(portion,&info,sizeof(info))!=sizeof(info)||
+               info.State!=MEM_COMMIT||info.Protect!=PAGE_READWRITE||info.RegionSize!=span)return 34;
+            size=0;
+            if(NtFreeVirtualMemory(process,&base,&size,MEM_RELEASE)!=NT_OK)return 35;
+        }
+    void *base=NULL;SIZE_T size=3*4096;
+    if(NtAllocateVirtualMemory(process,&base,0,&size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)!=NT_OK)return 36;
+    void *portion=(BYTE *)base+4095;SIZE_T length=2;
+    if(NtFreeVirtualMemory(process,&portion,&length,MEM_DECOMMIT)!=NT_OK||portion!=base||length!=8192)return 37;
+    for(unsigned i=0;i<3;++i)
+        if(VirtualQuery((BYTE *)base+i*4096,&info,sizeof(info))!=sizeof(info)||
+           info.State!=(i<2?MEM_RESERVE:MEM_COMMIT))return 38;
+    size=0;
+    if(NtFreeVirtualMemory(process,&base,&size,MEM_RELEASE)!=NT_OK)return 39;
+    return 0;
+}
+
 int import_fixture_entry(void)
 {
     const HANDLE process = GetCurrentProcess();
@@ -166,5 +214,5 @@ int import_fixture_entry(void)
         return 18;
     if (NtQueryVirtualMemory(process, base, 0, &info, sizeof(info), NULL) != NT_CONFLICTING_ADDRESSES)
         return 19;
-    return 0;
+    return test_observed_memory(process);
 }

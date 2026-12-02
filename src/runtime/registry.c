@@ -292,7 +292,8 @@ int32_t NT_MS_ABI nt_RegSetValueExA(uintptr_t handle,const char *name,uint32_t r
     uint16_t wide[512];
     if(!registry_ansi_name(name,wide,512)) return NT_ERROR_INVALID_NAME;
     if(type!=REG_SZ && type!=REG_EXPAND_SZ && type!=REG_MULTI_SZ) return nt_RegSetValueExW(handle,name?wide:NULL,reserved,type,data,size);
-    if(reserved || !data || !size || size>MAX_VALUE/2 || data[size-1] ||
+    if(reserved || !data || !size || size>MAX_VALUE/2 ||
+       (type!=REG_SZ && data[size-1]) ||
        (type!=REG_MULTI_SZ && memchr(data,0,size-1))) return NT_ERROR_INVALID_PARAMETER;
     uint16_t *converted=malloc((size_t)size*sizeof(*converted));
     if(!converted) return NT_ERROR_NOT_ENOUGH_MEMORY;
@@ -475,6 +476,7 @@ static int32_t get_value(uintptr_t base,const uint16_t *subkey,const uint16_t *n
         else status=nt_RegQueryValueExW(key,name,NULL,&kind,value,&length);
     }
     if(opened)(void)nt_RegCloseKey(key);
+    const bool plain_string=kind==REG_SZ;
     if(!status&&kind==REG_EXPAND_SZ&&!(flags&0x10000000u)){
         uint16_t *expanded=NULL;
         status=expand_registry_string((const uint16_t *)value,&expanded,&length);
@@ -493,11 +495,18 @@ static int32_t get_value(uintptr_t base,const uint16_t *subkey,const uint16_t *n
     }
     if(!status){
         if(type)*type=kind;
-        if(size)*size=length;
-        if(!(mask&type_mask(kind)))status=1630; /* ERROR_UNSUPPORTED_TYPE */
-        else if(kind==REG_BINARY&&((mask==24&&length!=4)||(mask==72&&length!=8)))status=1629;
+        /* Plain REG_SZ size-only and insufficient-buffer results reserve
+         * one extra code unit on build 26300; success reports actual bytes. */
+        if(size)*size=length+(plain_string&&(!data||capacity<length)?(ansi?1u:2u):0u);
+        if(!(mask&type_mask(kind)))status=1630;
+        else if(kind==REG_BINARY&&((mask==24&&length>4)||(mask==72&&length>8)))status=1629;
         else if(data&&capacity<length)status=234;
-        else if(data&&length)memcpy(data,value,length);
+        /* Fitting DWORD and binary payloads survive type/size restriction
+         * errors. ZEROONFAILURE below overrides this for the whole capacity. */
+        if(data&&capacity>=length&&length&&(!status||
+           ((kind==REG_DWORD||kind==REG_BINARY)&&status==1630)||
+           (kind==REG_BINARY&&status==1629)))
+            memcpy(data,value,length);
     }
     if(status&&data&&(flags&0x20000000u)&&capacity)memset(data,0,capacity);
     free(value);return status;
