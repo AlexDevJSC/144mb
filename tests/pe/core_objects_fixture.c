@@ -360,10 +360,48 @@ static int test_file_handle_flags(void)
     return 0;
 }
 
+/* Windows Probe 1.0, build 26300: wait consumption and handle lifetime. */
+static int test_observed_waits(void)
+{
+    for(unsigned manual=0;manual<2;++manual)for(unsigned initial=0;initial<2;++initial){
+        HANDLE event=CreateEventW(NULL,manual,initial,NULL);
+        if(!event||WaitForSingleObject(event,0)!=(initial?WAIT_OBJECT_0:WAIT_TIMEOUT))return 80;
+        if(!SetEvent(event)||WaitForSingleObject(event,0)!=WAIT_OBJECT_0||
+           WaitForSingleObject(event,0)!=(manual?WAIT_OBJECT_0:WAIT_TIMEOUT)||
+           !ResetEvent(event)||WaitForSingleObject(event,0)!=WAIT_TIMEOUT||
+           !CloseHandle(event))return 81;
+    }
+    HANDLE events[2]={CreateEventW(NULL,FALSE,TRUE,NULL),CreateEventW(NULL,FALSE,FALSE,NULL)};
+    if(!events[0]||!events[1]||WaitForMultipleObjects(2,events,TRUE,0)!=WAIT_TIMEOUT||
+       WaitForMultipleObjects(2,events,FALSE,0)!=WAIT_OBJECT_0||
+       !SetEvent(events[0])||!SetEvent(events[1])||
+       WaitForMultipleObjects(2,events,TRUE,0)!=WAIT_OBJECT_0||
+       WaitForMultipleObjects(2,events,FALSE,0)!=WAIT_TIMEOUT||
+       !CloseHandle(events[0])||!CloseHandle(events[1]))return 82;
+    HANDLE sem=CreateSemaphoreW(NULL,1,2,NULL);
+    LONG previous=-1;
+    if(!sem||WaitForSingleObject(sem,0)!=WAIT_OBJECT_0||WaitForSingleObject(sem,0)!=WAIT_TIMEOUT||
+       !ReleaseSemaphore(sem,2,&previous)||previous!=0||
+       ReleaseSemaphore(sem,1,NULL)||GetLastError()!=ERROR_TOO_MANY_POSTS||
+       WaitForSingleObject(sem,0)!=WAIT_OBJECT_0||WaitForSingleObject(sem,0)!=WAIT_OBJECT_0||
+       WaitForSingleObject(sem,0)!=WAIT_TIMEOUT||!CloseHandle(sem))return 83;
+    HANDLE mutex=CreateMutexW(NULL,FALSE,NULL);
+    if(!mutex||WaitForSingleObject(mutex,0)!=WAIT_OBJECT_0||
+       WaitForSingleObject(mutex,0)!=WAIT_OBJECT_0||!ReleaseMutex(mutex)||!ReleaseMutex(mutex)||
+       ReleaseMutex(mutex)||GetLastError()!=ERROR_NOT_OWNER||!CloseHandle(mutex))return 84;
+    HANDLE event=CreateEventW(NULL,TRUE,TRUE,NULL),copy=NULL;
+    if(!event||!DuplicateHandle(GetCurrentProcess(),event,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS)||
+       !copy||copy==event||!CloseHandle(event)||WaitForSingleObject(copy,0)!=WAIT_OBJECT_0||
+       !CloseHandle(copy))return 85;
+    return 0;
+}
+
 int import_fixture_entry(void)
 {
     int result = test_semaphores();
     if (result == 0)
         result = test_thread_handles();
-    return result ? result : test_file_handle_flags();
+    if (result == 0)
+        result = test_file_handle_flags();
+    return result ? result : test_observed_waits();
 }
