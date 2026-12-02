@@ -26,7 +26,20 @@ static int run_udp(void)
     if(WSAConnect(a,(struct sockaddr *)&addr,len,NULL,NULL,NULL,NULL))return 7;
     if(WSASend(a,sendbuf,2,&done,0,NULL,NULL)||done!=7)return 8;
     recvbuf[0].len=2;
-    if(WSARecv(b,recvbuf,1,&done,&flags,NULL,NULL)!=SOCKET_ERROR||WSAGetLastError()!=WSAEMSGSIZE)return 9;
+    if(WSARecv(b,recvbuf,1,&done,&flags,NULL,NULL)!=SOCKET_ERROR||WSAGetLastError()!=WSAEMSGSIZE||
+       done!=2||flags!=0||x[0]!='a'||x[1]!='b')return 9;
+    /* Windows Probe: 5-byte UDP packet into a 2-byte buffer. The
+     * datagram is consumed, the two copied bytes and flags survive
+     * WSAEMSGSIZE. Check the guard byte and readiness as well. */
+    char trunc_payload[5]={'A','B','C','D','E'},trunc_out[3]={0,0,'X'};
+    WSABUF trunc_send={5,trunc_payload},trunc_recv={2,trunc_out};
+    done=0;flags=0;
+    if(WSASend(a,&trunc_send,1,&done,0,NULL,NULL)||done!=5)return 18;
+    if(WSAPoll(&p,1,1000)!=1||p.revents!=POLLRDNORM)return 19;
+    done=0;
+    if(WSARecv(b,&trunc_recv,1,&done,&flags,NULL,NULL)!=SOCKET_ERROR||
+       WSAGetLastError()!=WSAEMSGSIZE||done!=2||flags!=0||
+       trunc_out[0]!='A'||trunc_out[1]!='B'||trunc_out[2]!='X')return 20;
     if(WSAPoll(&p,1,0)!=0)return 10;
     OVERLAPPED ov={0};
     if(WSASend(a,sendbuf,2,&done,0,&ov,NULL)!=SOCKET_ERROR||WSAGetLastError()!=WSAEOPNOTSUPP)return 11;
