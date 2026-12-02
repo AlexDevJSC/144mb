@@ -173,9 +173,26 @@ class Dependencies(unittest.TestCase):
 
     def test_https_pinned_download_and_downgrade(self):
         cert, key = self.root / "cert.pem", self.root / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-                        "-keyout", key, "-out", cert], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # This certificate is a disposable localhost test fixture, not a
+        # system identity. Do not depend on distro-specific req/DN sections
+        # (which may not be mounted inside the lab sandbox). Global provider
+        # initialization and host crypto restrictions remain in force.
+        config = self.root / "localhost-req.cnf"
+        config.write_text("[req]\nprompt = no\ndistinguished_name = dn\n"
+                          "[dn]\nCN = localhost\n", encoding="ascii")
+        command = ["openssl", "req", "-config", str(config), "-x509", "-newkey", "rsa:2048",
+                   "-nodes", "-days", "1", "-sha256", "-subj", "/CN=localhost",
+                   "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert]
+        result = subprocess.run(command, text=True, capture_output=True, timeout=30)
+        if result.returncode:
+            version = subprocess.run(["openssl", "version", "-a"], text=True,
+                                     capture_output=True, timeout=10)
+            # Do not publish host paths/config contents or private key material.
+            diagnostic = result.stderr.replace(str(self.root), "<fixture>")
+            self.fail(f"localhost RSA/SHA256 certificate generation failed ({result.returncode}): "
+                      f"{diagnostic[-3000:]}\n"
+                      f"OpenSSL: {version.stdout.splitlines()[0] if version.stdout else 'unknown'}")
+        self.assertTrue(cert.is_file() and key.is_file())
         payload = self.payload
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):

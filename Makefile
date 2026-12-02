@@ -31,7 +31,7 @@ DOS83_FUSE_TARGET = $(BUILD_DIR)/nt-dos83-fuse
 else
 DOS83_FUSE_TARGET =
 endif
-RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint directinput_guest exceptions exception_callbacks \
+RUNTIME_PARTS = guest_boundary guest_hardware_fault guest_async_apc exports system global_memory unicode crt crt_stdio guest_files fs4_remote nt_acl_engine nt_acl_storage nt_acl_policy guest_security user_folders process virtual_memory section_memory object_broker nt_core_information dynamic_tls environment sync threads fluid crypto winsock nls registry automation raw_input xinput_guest waveout_guest audio_endpoint directinput_guest exceptions exception_callbacks \
                 gdi_memory printer menus menu_view messages desktop desktop_resources controls \
                 dialogs file_dialogs clipboard guest_thread display_config child_process thread_broker_auth thread_broker_registry thread_broker_ipc thread_supervisor_control_server shell console
 RUNTIME_OBJECTS = $(addprefix $(BUILD_DIR)/runtime-,$(addsuffix .o,$(RUNTIME_PARTS))) $(BUILD_DIR)/runtime-context.o $(BUILD_DIR)/counter.o $(BUILD_DIR)/runtime-thread-supervisor-core.o $(BUILD_DIR)/runtime-guest_boundary_import.o $(BUILD_DIR)/runtime-thread-supervisor-nt-bridge.o
@@ -1588,7 +1588,20 @@ check-nt-application: $(BUILD_DIR)/ntnative-open
 # NT-Application (Winetricks-inspired): explicit recipe provisioning and native PE regression.
 .PHONY: check-nt-dependencies check-nt-dependencies-pe
 all: $(BUILD_DIR)/ntnative-deps
-check: check-nt-dependencies
+# Run both P0 diagnostics even if either fails. Preserve nonzero results.
+# The same mutant assertions are used by check-pe-core-objects.
+.PHONY: check-pe-mutants check-m7-stabilization
+$(BUILD_DIR)/mutant-contract-fixture.exe: tests/pe/mutant_contract_fixture.c tests/pe/core_objects_fixture.c $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" $(BUILD_DIR)/fixture-nt_core.a -lkernel32
+check-pe-mutants: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-contract-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-contract-fixture.exe
+check-m7-stabilization: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-contract-fixture.exe $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open
+	@tls=0; mutant=0; \
+	    $(MAKE) --no-print-directory check-nt-dependencies || tls=$$?; \
+	    $(MAKE) --no-print-directory check-pe-mutants || mutant=$$?; \
+	    printf 'M7 stabilization: TLS=%s MUTANT=%s\n' "$$tls" "$$mutant"; \
+	    test "$$tls" = 0 && test "$$mutant" = 0
+check: check-m7-stabilization
 $(BUILD_DIR)/ntnative-deps: integration/nt-packages/packages/NT-Application/integration/ntnative-deps | $(BUILD_DIR)
 	install -m 0755 "$<" "$@"
 check-nt-dependencies: $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-open
@@ -1823,6 +1836,16 @@ $(BUILD_DIR)/registry-values-fixture.exe: tests/pe/registry_values_fixture.c $(B
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ladvapi32 -lkernel32
 check-pe-registry-values: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe
+
+# M7.3.2: Win64 token and ACL contract using imported advapi32 functions.
+$(BUILD_DIR)/runtime-guest_security.o: src/runtime/guest_security.h src/runtime/nt_acl_engine.h src/runtime/sync.h src/runtime/nt_services.h src/runtime/winbase.h
+$(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-guest_files.o: src/runtime/guest_security.h
+.PHONY: check-pe-guest-security
+$(BUILD_DIR)/guest-security-fixture.exe: tests/pe/guest_security_fixture.c | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" -ladvapi32 -lkernel32
+check-pe-guest-security: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-security-fixture.exe
+	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-security-fixture.exe
+check: check-pe-guest-security
 
 # M7.3 differential observations, controlled PE only.
 .PHONY: check-nt-differential check-pe-mutant-differential

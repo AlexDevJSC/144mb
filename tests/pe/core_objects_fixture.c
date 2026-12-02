@@ -517,6 +517,10 @@ static int test_mutants(void)
 
 int import_fixture_entry(void)
 {
+#ifdef NT_MUTANT_ONLY
+    /* Keep one source of truth for the independent and full fixtures. */
+    if (1) return test_mutants();
+#endif
     int result = test_semaphores();
     if (result == 0)
         result = test_thread_handles();
