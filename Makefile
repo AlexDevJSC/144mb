@@ -1846,3 +1846,13 @@ $(BUILD_DIR)/guest-security-fixture.exe: tests/pe/guest_security_fixture.c | $(B
 check-pe-guest-security: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-security-fixture.exe
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/guest-security-fixture.exe
 check: check-pe-guest-security
+
+# M7.3 differential observations, controlled PE only.
+.PHONY: check-nt-differential check-pe-mutant-differential
+check-nt-differential:
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/test_nt_differential.py
+$(BUILD_DIR)/mutant-differential-fixture.exe: tests/pe/mutant_differential_fixture.c $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" $(BUILD_DIR)/fixture-nt_core.a -lkernel32
+check-pe-mutant-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-differential-fixture.exe
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/mutant-differential-fixture.exe" tests/reference/windows-26300-mutant-query.jsonl "$(BUILD_DIR)/mutant-differential" --require-all
+check: check-pe-mutant-differential
