@@ -6,10 +6,10 @@ static void observe_hklm(void)
     for(unsigned i=0;i<2;++i){
         HKEY k=NULL;DWORD mask=i?KEY_SET_VALUE:KEY_QUERY_VALUE;
         LONG status=RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"SOFTWARE",0,mask,&k);
-        /* The existing trusted host starts with an empty private hive.
-         * Do not fabricate an existing HKLM key or write it from the guest. */
-        const char *observation=(!i&&status==ERROR_FILE_NOT_FOUND)?"SKIP":"OBSERVED";
-        diff_begin("security.hklm_open_only",i,observation);
+        /* The controlled host explicitly provisions an empty existing
+         * HKLM SOFTWARE. Report every actual result, including unexpected
+         * absence; never create the machine key from the guest. */
+        diff_begin("security.hklm_open_only",i,"OBSERVED");
         diff_field("requested_access",mask);diff_field("api_status",(DWORD)status);diff_end();
         if(!status&&RegCloseKey(k))diff_failed=1;
     }
