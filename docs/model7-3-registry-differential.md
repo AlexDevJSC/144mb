@@ -25,3 +25,17 @@ altering the reference or weakening the comparator.
 
 The new fixture uses the existing runtime and Windows ABI, no external
 Wine/Proton and no change to registry implementation or security.
+
+## P0 loader repair
+The original Fedora run of 0a2a976 stopped at unresolved RegDeleteKeyW.
+RegDeleteKeyW/A now remove a closed empty HKCU leaf through the existing
+FS4 RemoveDirectory gate; no second registry authority. Local handle
+admission and deletion share registry_lock. A nonempty leaf, subkeys,
+open target handles, HKLM, path traversal and remote FS4 are denied.
+Windows deletion of populated keys and deleted-but-open handle lifetime
+are NOT implemented; cross-process path-only handles need a durable
+identity and lifetime design. This subset suffices for cleanup of the
+controlled 188-case fixture, which deletes its values first.
+Native regression covers creation, removal, recreation, missing key,
+value preservation on denial and rights. Actual Windows parity of
+RegDeleteKey is not yet asserted beyond the supported empty cleanup.
