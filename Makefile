@@ -1707,6 +1707,11 @@ check-nt-msi-payload:
 check-nt-msi-payload-required:
 	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools
 
+# Independent toolchain probe; no installer code or guest privilege changes.
+.PHONY: diagnose-nt-msi-generator
+diagnose-nt-msi-generator:
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py diagnose
+
 
 # Model 6 direct presentation capability test. Explicitly separate from
 # the guest's DXGI fixture and from the CPU readback diagnostics.
