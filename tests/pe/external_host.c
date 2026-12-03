@@ -73,10 +73,32 @@ static bool read_file(const char *path, unsigned char **bytes, size_t *size)
     return false;
 }
 
+/* Test-only setup of an existing machine hive. Never touch the real
+ * system registry or provision arbitrary paths supplied by the PE. */
+static bool seed_security_hive(const char *root)
+{
+    int fd=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return false;
+    bool ok=mkdirat(fd,"Registry",0700)==0 &&
+            mkdirat(fd,"Registry/HKLM",0700)==0 &&
+            mkdirat(fd,"Registry/HKLM/SOFTWARE",0700)==0;
+    close(fd);return ok;
+}
+static bool remove_security_hive(const char *root)
+{
+    int fd=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return false;
+    /* rmdir only, never recursively delete unexpected guest files. */
+    bool ok=unlinkat(fd,"Registry/HKLM/SOFTWARE",AT_REMOVEDIR)==0 &&
+            unlinkat(fd,"Registry/HKLM",AT_REMOVEDIR)==0 &&
+            unlinkat(fd,"Registry",AT_REMOVEDIR)==0;
+    close(fd);return ok;
+}
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fputs("Needs exactly one build-generated PE fixture\n", stderr);
+    const bool seed=argc==3 && strcmp(argv[2],"--seed-hklm-software")==0;
+    if (argc != 2 && !seed) {
+        fputs("Needs exactly one build-generated PE fixture [--seed-hklm-software]\n", stderr);
         return 2;
     }
     unsigned char *file = NULL;
@@ -137,7 +159,8 @@ int main(int argc, char **argv)
     char temp[] = "/tmp/pe-fixture-XXXXXX";
     const char *root = mkdtemp(temp);
     const char *guest_env[] = {"PATH=C:\\", NULL};
-    if (root == NULL || !nt_runtime_set_file_root(root) ||
+    if (root == NULL || (seed && !seed_security_hive(root)) ||
+        !nt_runtime_set_file_root(root) ||
         !nt_runtime_set_standard_streams(STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO) ||
         !nt_runtime_set_guest_image((uintptr_t)image.base,
                                     "C:\\fixture.exe", "\"C:\\fixture.exe\"")) {
@@ -212,7 +235,8 @@ int main(int argc, char **argv)
     if (status != 0)
         fprintf(stderr, "External PE fixture returned %d\n", status);
     if (!nt_runtime_set_file_root(NULL) ||
-        !nt_test_cleanup_share_registry(temp) || rmdir(temp) != 0) {
+        !nt_test_cleanup_share_registry(temp) ||
+        (seed && !remove_security_hive(temp)) || rmdir(temp) != 0) {
         perror("Temporary fixture directory");
         return 9;
     }
