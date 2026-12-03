@@ -31,6 +31,22 @@ def short_command(args):
     except (OSError,subprocess.TimeoutExpired) as e:
         return {'error':type(e).__name__}
 
+def provider_identity():
+    """Observe the actual fixed system paths and namespace view; no trust exception."""
+    report={'euid':os.geteuid(),'egid':os.getegid(),'paths':{}}
+    for path in ('/proc/self/uid_map','/proc/self/gid_map','/proc/sys/kernel/overflowuid'):
+        try: report[Path(path).name]=Path(path).read_text()[:4096].strip()
+        except OSError as e: report[Path(path).name]={'errno':e.errno}
+    for path in ('/','/usr','/usr/bin','/usr/bin/msiinfo','/usr/bin/msibuild','/usr/lib64','/lib64'):
+        try:
+            p=Path(path);s=p.stat();ls=p.lstat()
+            report['paths'][path]={'uid':s.st_uid,'gid':s.st_gid,
+                'mode':oct(s.st_mode),'symlink':p.is_symlink(),
+                'lstat_uid':ls.st_uid,'readonly':bool(os.statvfs(p).f_flag&os.ST_RDONLY),
+                'writable':os.access(p,os.W_OK)}
+        except OSError as e: report['paths'][path]={'errno':e.errno}
+    return report
+
 def diagnostics():
     # Report only selected process/cgroup memory fields; no environment,
     # credentials, mount paths or other users' process data.
@@ -200,6 +216,7 @@ def main():
         return reader_probe(load_bundle(args.reference_bundle))
     evidence=diagnostics()
     print('MSI_ENV '+json.dumps(evidence,ensure_ascii=True),flush=True)
+    print('MSI_PROVIDER_IDENTITY '+json.dumps(provider_identity(),ensure_ascii=True),flush=True)
     try:
         with tempfile.TemporaryDirectory(prefix='msi-generation-') as tmp:
             root=Path(tmp); home=root/'home';home.mkdir(mode=0o700)

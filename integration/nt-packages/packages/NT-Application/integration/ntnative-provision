@@ -216,22 +216,41 @@ def verified_msi(path,digest):
         yield target
 
 
+def validate_msiinfo_stat(info):
+    """Do not infer host-root ownership from an unmapped namespace UID."""
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or
+            info.st_mode&0o6022 or not info.st_mode&0o111):
+        raise ValueError(f'untrusted system msiinfo: uid={info.st_uid}, mode={info.st_mode:#o}')
+
+
+@contextmanager
+def trusted_msiinfo_fd():
+    """Pin the exact inode before validation, then execute that inode only.
+
+    An unmapped owner (often 65534) is not evidence of root ownership.
+    No alternative path, environment override or UID exception is accepted.
+    """
+    fd=os.open('/usr/bin/msiinfo',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    try:
+        validate_msiinfo_stat(os.fstat(fd))
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def msiinfo(package,*args,limit=MSI_TABLE_MAX):
     """Only call the distribution's msiinfo (libmsi/Wine-derived database
     parser), never Wine, msiexec, package-supplied code or shell commands."""
-    executable=Path('/usr/bin/msiinfo')
-    info=executable.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
-        raise ValueError('untrusted system msiinfo')
     def limits():
         resource.setrlimit(resource.RLIMIT_FSIZE,(limit,limit))
         resource.setrlimit(resource.RLIMIT_CPU,(20,20))
         resource.setrlimit(resource.RLIMIT_AS,(512*1024*1024,512*1024*1024))
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
-    with tempfile.TemporaryDirectory(prefix='ntnative-msi-reader-') as tmp:
+    with trusted_msiinfo_fd() as fd,tempfile.TemporaryDirectory(prefix='ntnative-msi-reader-') as tmp:
         with tempfile.TemporaryFile(dir=tmp) as out,tempfile.TemporaryFile(dir=tmp) as err:
-            cmd=[str(executable),args[0],str(package),*args[1:]]
-            result=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=out,stderr=err,
+            cmd=['/usr/bin/msiinfo',args[0],str(package),*args[1:]]
+            result=subprocess.run(cmd,executable=f'/proc/self/fd/{fd}',pass_fds=(fd,),
+                                  stdin=subprocess.DEVNULL,stdout=out,stderr=err,
                                   cwd=tmp,env={'PATH':'/usr/bin:/bin','LC_ALL':'C.UTF-8',
                                                'HOME':tmp,'TMPDIR':tmp},
                                   timeout=30,preexec_fn=limits)
