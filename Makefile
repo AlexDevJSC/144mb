@@ -1856,3 +1856,17 @@ $(BUILD_DIR)/mutant-differential-fixture.exe: tests/pe/mutant_differential_fixtu
 check-pe-mutant-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-differential-fixture.exe
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/mutant-differential-fixture.exe" tests/reference/windows-26300-mutant-query.jsonl "$(BUILD_DIR)/mutant-differential" --require-all
 check: check-pe-mutant-differential
+
+# Probe 1.1: original memory and normal token comparisons.
+.PHONY: check-pe-memory-differential report-pe-security-differential
+$(BUILD_DIR)/memory-differential-fixture.exe: tests/pe/memory_differential_fixture.c tests/pe/differential_emit.h $(BUILD_DIR)/fixture-memory.o $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" $(BUILD_DIR)/fixture-memory.o $(BUILD_DIR)/fixture-nt_core.a -lkernel32
+$(BUILD_DIR)/security-differential-fixture.exe: tests/pe/security_differential_fixture.c tests/pe/differential_emit.h $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" $(BUILD_DIR)/fixture-memory.o -ladvapi32 -lkernel32
+check-pe-memory-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/memory-differential-fixture.exe
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/memory-differential-fixture.exe" tests/reference/windows-26300-memory.jsonl "$(BUILD_DIR)/memory-differential" --require-all
+# This is a report, not a parity gate. The Default vs Limited token
+# difference is deliberately visible and must not be hidden or elevated.
+report-pe-security-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/security-differential-fixture.exe
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/security-differential-fixture.exe" tests/reference/windows-26300-security.jsonl "$(BUILD_DIR)/security-differential"
+check: check-pe-memory-differential report-pe-security-differential
