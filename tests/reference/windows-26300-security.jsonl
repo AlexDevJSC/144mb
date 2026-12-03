@@ -1,0 +1,22 @@
+{"kind":"header","schema":2,"tool":"NT-Windows-Probe","version":"1.1","architecture":"AMD64","windows_build":26300,"token_elevated":0,"source_sha256":"ab1f4f97686b90279cea679bc3a699e22ea8ffb1882c8c5f9ec0566420087a54","reference_scope":"20 original security observations","canonical_fnv1a64":"13d667b4cec5f49b"}
+{"kind":"case","id":"security.token","status":"OBSERVED","token_open_ok":1,"elevated":0,"elevation_type":3,"integrity_rid":8192}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeDebugPrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeBackupPrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeRestorePrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeSecurityPrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeTakeOwnershipPrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeChangeNotifyPrivilege","lookup_ok":1,"lookup_error":0,"present":1,"attributes":3,"enabled":1}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeImpersonatePrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.privilege","status":"OBSERVED","privilege":"SeCreateGlobalPrivilege","lookup_ok":1,"lookup_error":0,"present":0,"attributes":0,"enabled":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":0,"requested_mask":1,"api_ok":1,"last_error":0,"access_granted":1,"granted_mask":1}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":0,"requested_mask":2,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":0,"requested_mask":3,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":1,"requested_mask":1,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":1,"requested_mask":2,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":1,"requested_mask":3,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":2,"requested_mask":1,"api_ok":1,"last_error":0,"access_granted":1,"granted_mask":1}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":2,"requested_mask":2,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.access_check","status":"OBSERVED","descriptor_case":2,"requested_mask":3,"api_ok":1,"last_error":0,"access_granted":0,"granted_mask":0}
+{"kind":"case","id":"security.hklm_open_only","status":"OBSERVED","requested_access":1,"api_status":0}
+{"kind":"case","id":"security.hklm_open_only","status":"OBSERVED","requested_access":2,"api_status":5}
+{"kind":"summary","cases":20,"observed":20,"errors":0,"skips":0}
