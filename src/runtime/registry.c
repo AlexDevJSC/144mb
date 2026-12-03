@@ -346,6 +346,14 @@ int32_t NT_MS_ABI nt_RegQueryValueExA(uintptr_t handle,const char *name,uint32_t
     return registry_query_ansi(handle,name?wide:NULL,type,data,size);
 }
 
+int32_t NT_MS_ABI nt_RegDeleteKeyA(uintptr_t base,const char *subkey)
+{
+    uint16_t wide[PATH_MAX];
+    if(!subkey || !*subkey) return NT_ERROR_INVALID_PARAMETER;
+    if(!registry_ansi_name(subkey,wide,PATH_MAX)) return NT_ERROR_INVALID_NAME;
+    return nt_RegDeleteKeyW(base,wide);
+}
+
 int32_t NT_MS_ABI nt_RegDeleteValueA(uintptr_t handle,const char *name)
 {
     uint16_t wide[512];
