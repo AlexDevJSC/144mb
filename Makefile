@@ -1863,4 +1863,12 @@ $(BUILD_DIR)/registry-differential-fixture.exe: tests/pe/registry_differential_f
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ladvapi32 -lkernel32
 check-pe-registry-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-differential-fixture.exe
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/registry-differential-fixture.exe" tests/reference/windows-26300-registry-matrix.jsonl "$(BUILD_DIR)/registry-differential" --require-all
-check: check-pe-registry-differential
+# Preserve both exit statuses even if registry PE admission fails.
+.PHONY: check-m73-registry-priority
+check-m73-registry-priority: $(BUILD_DIR)/thread-affinity-test $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-differential-fixture.exe
+	@registry=0; priority=0; \
+	    $(MAKE) --no-print-directory check-pe-registry-differential || registry=$$?; \
+	    timeout 20s $(BUILD_DIR)/thread-affinity-test || priority=$$?; \
+	    printf 'M7.3 diagnostics: REGISTRY=%s PRIORITY=%s\n' "$$registry" "$$priority"; \
+	    test "$$registry" = 0 && test "$$priority" = 0
+check: check-m73-registry-priority
