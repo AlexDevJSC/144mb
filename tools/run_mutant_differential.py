@@ -51,6 +51,13 @@ def main():
     report=compare(args.reference,candidate)
     (out/"report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({k:v for k,v in report.items() if k!="cases"}))
+    # A report with divergences is not a PASS of the Windows contracts.
+    # Print bounded case details so the remote lab tail is actionable.
+    differences=[case for case in report["cases"] if case["result"]!="PASS"]
+    for case in differences[:12]:
+        print("DIFFERENTIAL "+json.dumps(case,ensure_ascii=False))
+    if len(differences)>12:
+        print(f"Additional non-PASS cases: {len(differences)-12} (see report.json)")
     return 1 if args.require_all and report["counts"]["PASS"]!=report["total"] else 0
 if __name__=="__main__":
     try:
