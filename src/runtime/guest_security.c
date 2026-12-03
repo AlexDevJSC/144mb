@@ -4,6 +4,9 @@
 #define _GNU_SOURCE
 #include "guest_security.h"
 #include "nt_acl_engine.h"
+#include "nt_uidm.h"
+#include <stdio.h>
+#include <sys/stat.h>
 #include "sync.h"
 #include "nt_services.h"
 #include "winbase.h"
@@ -16,7 +19,39 @@
 
 enum { TOKEN_DUPLICATE=2, TOKEN_QUERY=8, TOKEN_PRIMARY=1, TOKEN_IMPERSONATION=2,
        TOKEN_MAX=128, SD_MAX=65536 };
-struct guest_token { uintptr_t handle; uint32_t access,type,level,uid,gid; };
+struct guest_token {
+    uintptr_t handle; uint32_t access,type,level;
+    struct nt_uidm_identity identity;
+};
+/* Same-namespace proc reads describe the immediate parent only.
+ * Failure leaves metadata unknown; never authorize using parent IDs.
+ * Fixed paths, bounded complete reads, no environment override. */
+static bool read_identity_map(const char *path,struct nt_uidm_map *map)
+{
+    char buffer[16384];
+    FILE *f=fopen(path,"r");
+    if(!f)return false;
+    size_t n=fread(buffer,1,sizeof(buffer)-1,f);
+    bool complete=feof(f)&&!ferror(f);
+    fclose(f);
+    if(!complete||memchr(buffer,0,n))return false;
+    buffer[n]=0;
+    return nt_uidm_parse_map(buffer,map);
+}
+static void capture_identity(struct nt_uidm_identity *identity)
+{
+    struct nt_uidm_map uid_map={0},gid_map={0};
+    bool u=read_identity_map("/proc/self/uid_map",&uid_map);
+    bool g=read_identity_map("/proc/self/gid_map",&gid_map);
+    nt_uidm_init(identity,(uint32_t)geteuid(),(uint32_t)getegid(),
+                 u?&uid_map:NULL,g?&gid_map:NULL);
+    struct stat ns;
+    if(stat("/proc/self/ns/user",&ns)==0){
+        identity->namespace_known=true;
+        identity->namespace_device=(uint64_t)ns.st_dev;
+        identity->namespace_inode=(uint64_t)ns.st_ino;
+    }
+}
 static pthread_mutex_t token_lock=PTHREAD_MUTEX_INITIALIZER;
 static struct guest_token tokens[TOKEN_MAX];
 /* Distinct namespace from existing 32-bit file/waitable/section handles. */
@@ -61,7 +96,8 @@ int32_t NT_MS_ABI nt_OpenProcessToken(uintptr_t process,uint32_t access,uintptr_
     nt_status status=nt_runtime_check_self_process(process,0x1400u);
     if(status!=NT_STATUS_SUCCESS)return fail(nt_runtime_nt_error(status));
     if(access&~(TOKEN_QUERY|TOKEN_DUPLICATE))return fail(NT_ERROR_ACCESS_DENIED);
-    struct guest_token t={.access=access,.type=TOKEN_PRIMARY,.uid=(uint32_t)geteuid(),.gid=(uint32_t)getegid()};
+    struct guest_token t={.access=access,.type=TOKEN_PRIMARY};
+    capture_identity(&t.identity);
     return allocate(t,out);
 }
 int32_t NT_MS_ABI nt_DuplicateToken(uintptr_t h,uint32_t level,uintptr_t *out)
@@ -101,12 +137,12 @@ int32_t NT_MS_ABI nt_GetTokenInformation(uintptr_t h,uint32_t cls,void *out,uint
     if(!out||cap<n)return fail(NT_ERROR_INSUFFICIENT_BUFFER);
     memset(out,0,n);uint8_t *p=out;
     struct nt_acl_unix_token identity;
-    if(!nt_acl_unix_token_init(&identity,t.uid,t.gid))return fail(NT_ERROR_GEN_FAILURE);
+    if(!nt_acl_unix_token_init(&identity,t.identity.local_uid,t.identity.local_gid))return fail(NT_ERROR_GEN_FAILURE);
     if(cls==1){
-        struct sid_attr a={.sid=p+16};memcpy(p,&a,sizeof(a));memcpy(p+16,identity.token.sid[0],16);
+        struct sid_attr a={.sid=p+16};memcpy(p,&a,sizeof(a));memcpy(p+16,t.identity.user_sid,16);
     }else if(cls==2){
         struct token_groups g={.count=2,.groups={{.sid=p+40,.attrs=7},{.sid=p+56,.attrs=7}}};
-        memcpy(p,&g,sizeof(g));memcpy(p+40,identity.token.sid[1],16);memcpy(p+56,identity.token.sid[2],12);
+        memcpy(p,&g,sizeof(g));memcpy(p+40,t.identity.group_sid,16);memcpy(p+56,identity.token.sid[2],12);
     }else if(cls==3){
         /* Compatibility marker only; no bypass of host/FS4 traversal. */
         const struct token_priv v={.count=1,.luid={23,0},.attrs=3};memcpy(p,&v,sizeof(v));
@@ -188,7 +224,7 @@ int32_t NT_MS_ABI nt_AccessCheck(const void *sd,uintptr_t h,uint32_t desired,
     size_t bytes=0;uint8_t *copy=copy_descriptor(sd,&bytes);
     if(!copy)return fail(1338); /* ERROR_INVALID_SECURITY_DESCR */
     struct nt_acl_unix_token identity;
-    if(!nt_acl_unix_token_init(&identity,t.uid,t.gid)){free(copy);return fail(NT_ERROR_GEN_FAILURE);}
+    if(!nt_acl_unix_token_init(&identity,t.identity.local_uid,t.identity.local_gid)){free(copy);return fail(NT_ERROR_GEN_FAILURE);}
     const struct nt_acl_generic_mapping map={mapping->read,mapping->write,mapping->execute,mapping->all};
     uint32_t result=0;
     int checked=nt_acl_access_check_mapped(copy,bytes,&identity.token,desired,&map,&result);

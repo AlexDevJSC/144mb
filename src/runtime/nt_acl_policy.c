@@ -5,6 +5,7 @@
  */
 #define _GNU_SOURCE
 #include "nt_acl_policy.h"
+#include "nt_uidm.h"
 #include "nt_acl_storage.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -27,15 +28,10 @@ const struct nt_acl_generic_mapping nt_acl_directory_generic_mapping={
     .read=UINT32_C(0x00120089),.write=UINT32_C(0x00120116),
     .execute=UINT32_C(0x001200a0),.all=UINT32_C(0x001f01ff)
 };
-static void put32(uint8_t *p,uint32_t x) {
-    for (unsigned i=0;i<4;i++) p[i]=(uint8_t)(x>>(8u*i));
-}
 static void add_unix_sid(struct nt_acl_peer_token *out,size_t index,
                          uint32_t type,uint32_t value) {
     uint8_t *sid=out->sid_storage[index];
-    sid[0]=1;sid[1]=2;sid[7]=22;
-    put32(sid+8,type);
-    put32(sid+12,value);
+    nt_uidm_make_sid(sid,type,value);
     out->token.sid[index]=sid;
     out->token.length[index]=16;
 }

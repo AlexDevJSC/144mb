@@ -7,6 +7,8 @@ on:
       - 'src/runtime/nt_acl_*.c'
       - 'src/runtime/nt_acl_*.h'
       - 'tests/nt_acl_*.c'
+      - 'src/runtime/nt_uidm.h'
+      - 'tests/nt_uidm_test.c'
       - 'Makefile'
       - '.github/workflows/fs4-acl-fast.yml'
   pull_request:
@@ -14,6 +16,8 @@ on:
       - 'src/runtime/nt_acl_*.c'
       - 'src/runtime/nt_acl_*.h'
       - 'tests/nt_acl_*.c'
+      - 'src/runtime/nt_uidm.h'
+      - 'tests/nt_uidm_test.c'
       - 'Makefile'
       - '.github/workflows/fs4-acl-fast.yml'
 
@@ -32,4 +36,4 @@ jobs:
       - name: Compile and exercise canonical ACL parser, store and policy
         run: |
           set -euxo pipefail
-          make -j2 check-nt-acl-engine check-nt-acl-storage check-nt-acl-policy
+          make -j2 check-nt-acl-engine check-nt-acl-storage check-nt-acl-policy check-nt-uidm
