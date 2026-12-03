@@ -1890,5 +1890,5 @@ check-pe-memory-differential: check-nt-differential $(BUILD_DIR)/pe-external-hos
 # This is a report, not a parity gate. The Default vs Limited token
 # difference is deliberately visible and must not be hidden or elevated.
 report-pe-security-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/security-differential-fixture.exe
-	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/security-differential-fixture.exe" tests/reference/windows-26300-security.jsonl "$(BUILD_DIR)/security-differential"
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/security-differential-fixture.exe" tests/reference/windows-26300-security.jsonl "$(BUILD_DIR)/security-differential" --standalone-security
 check: check-pe-memory-differential report-pe-security-differential

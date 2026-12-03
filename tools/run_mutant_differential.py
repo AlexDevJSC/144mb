@@ -21,12 +21,18 @@ def main():
     p.add_argument("reference")
     p.add_argument("outdir")
     p.add_argument("--require-all",action="store_true")
+    p.add_argument("--standalone-security",action="store_true",
+                   help="seed private HKLM SOFTWARE and require all contracts except the documented UAC topology difference")
     args=p.parse_args()
     out=Path(args.outdir)
     out.mkdir(parents=True,exist_ok=True)
     env=dict(os.environ,SDL_VIDEODRIVER="offscreen",SDL_FRAMEBUFFER_ACCELERATION="0")
-    result=subprocess.run([str(Path(args.host).resolve()),str(Path(args.fixture).resolve())],
-                          env=env,capture_output=True,text=True,timeout=30)
+    command=[str(Path(args.host).resolve()),str(Path(args.fixture).resolve())]
+    if args.standalone_security:
+        if Path(args.fixture).name!="security-differential-fixture.exe":
+            raise ValueError("security fixture option requires the controlled security PE")
+        command.append("--seed-hklm-software")
+    result=subprocess.run(command,env=env,capture_output=True,text=True,timeout=30)
     (out/"host.stdout.txt").write_text(result.stdout,encoding="utf-8")
     (out/"host.stderr.txt").write_text(result.stderr,encoding="utf-8")
     if result.returncode:
@@ -58,6 +64,17 @@ def main():
         print("DIFFERENTIAL "+json.dumps(case,ensure_ascii=False))
     if len(differences)>12:
         print(f"Additional non-PASS cases: {len(differences)-12} (see report.json)")
+    if args.standalone_security:
+        # Keep the original Windows result FAIL, not normalized PASS.
+        # This gate tests the supported standalone policy against a
+        # limited UAC reference and rejects all other discrepancies.
+        expected={"id":"security.token","occurrence":0,"result":"FAIL",
+                  "differences":{"elevation_type":{"windows":3,"linux":1}},
+                  "missing_fields":[]}
+        if report["total"]!=20 or differences!=[expected] or report["counts"]["PASS"]!=19:
+            print("Unexpected standalone security divergence",file=sys.stderr)
+            return 1
+        print("PASS standalone non-elevated security policy; strict Windows parity 19/20")
     return 1 if args.require_all and report["counts"]["PASS"]!=report["total"] else 0
 if __name__=="__main__":
     try:

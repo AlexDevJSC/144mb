@@ -54,9 +54,25 @@ class MsiPayload(unittest.TestCase):
                          'Media\tDiskId\n'
                          '1\t1\t\t#payload.cab\t\t\n')
         self.package=self.root/'fixture.msi'
-        subprocess.run(['/usr/bin/msibuild',str(self.package),'-i',str(file),'-i',str(media),
-                        '-a','payload.cab',str(cab)],check=True,capture_output=True,timeout=30)
+        # Reopen the real database for each operation. Fedora's msibuild
+        # crashed during the combined import/import/stream invocation.
+        # Do not retry a partially modified database or skip acceptance.
+        self.build_msi('import File', '-i', file)
+        self.build_msi('import Media', '-i', media)
+        self.build_msi('embed cabinet', '-a', 'payload.cab', cab)
+        self.assertTrue(self.package.is_file())
+        self.assertEqual(self.package.read_bytes()[:8], bytes.fromhex('d0cf11e0a1b11ae1'))
         self.package_sha=hashlib.sha256(self.package.read_bytes()).hexdigest()
+
+    def build_msi(self, stage, *args):
+        command=['/usr/bin/msibuild', str(self.package), *map(str,args)]
+        result=subprocess.run(command, env=self.env, capture_output=True,
+                              text=True, errors='replace', timeout=30)
+        if result.returncode:
+            # Print the failed operation instead of an opaque CalledProcessError.
+            # Only fixture-generated paths/contents enter these messages.
+            detail=(result.stdout+'\n'+result.stderr).replace(str(self.root),'<fixture>')
+            self.fail(f'msibuild stage={stage!r} exit={result.returncode}: {detail[-3000:]}')
 
     def call(self,tool,*args,code=0):
         proc=subprocess.run([str(self.bin/('ntnative-'+tool)),*map(str,args)],
@@ -107,7 +123,7 @@ class MsiPayload(unittest.TestCase):
         }
         for name,(columns,types,keys,rows) in tables.items():
             path=self.root/(name+'.idt');path.write_text('\n'.join([columns,types,keys,*rows])+'\n')
-            subprocess.run(['/usr/bin/msibuild',str(self.package),'-i',str(path)],check=True,capture_output=True,timeout=30)
+            self.build_msi('import '+name, '-i', path)
         self.package_sha=hashlib.sha256(self.package.read_bytes()).hexdigest()
         plan=json.loads(self.call('provision','plan-msi-standard','demo',*self.args()))
         self.assertEqual(plan['paths'],{'Payload':'Program Files/Demo/payload.bin'})
@@ -122,8 +138,7 @@ class MsiPayload(unittest.TestCase):
         table=self.root/'CustomAction.idt'
         table.write_text('Action\tType\tSource\tTarget\ns72\ti2\tS72\tS255\nCustomAction\tAction\n'
                          'DoNotExecute\t51\tPROPERTY\tvalue\n')
-        subprocess.run(['/usr/bin/msibuild',str(self.package),'-i',str(table)],
-                       check=True,capture_output=True,timeout=30)
+        self.build_msi('import CustomAction', '-i', table)
         self.package_sha=hashlib.sha256(self.package.read_bytes()).hexdigest()
         info=json.loads(self.call('provision','inspect-msi','demo',*self.args()))
         self.assertIn('CustomAction',info['unsupported_tables'])
