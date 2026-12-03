@@ -1708,6 +1708,7 @@ check-nt-msi-payload:
 # failure independently; reader and all installer assertions remain required.
 MSI_REFERENCE_BUNDLE := tests/reference/msi-reference.json
 check-nt-msi-payload-required:
+	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/test_msi_provider_trust.py
 	@generator=0; reader=0; engine=0; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py diagnose || generator=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py read --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || reader=$$?; \
