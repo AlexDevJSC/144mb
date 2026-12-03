@@ -42,7 +42,7 @@ def provider_identity():
             p=Path(path);s=p.stat();ls=p.lstat()
             report['paths'][path]={'uid':s.st_uid,'gid':s.st_gid,
                 'mode':oct(s.st_mode),'symlink':p.is_symlink(),
-                'lstat_uid':ls.st_uid,'readonly':bool(p.statvfs().f_flag&os.ST_RDONLY),
+                'lstat_uid':ls.st_uid,'readonly':bool(os.statvfs(p).f_flag&os.ST_RDONLY),
                 'writable':os.access(p,os.W_OK)}
         except OSError as e: report['paths'][path]={'errno':e.errno}
     return report
