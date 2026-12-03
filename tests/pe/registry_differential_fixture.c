@@ -71,5 +71,11 @@ int import_fixture_entry(void)
     int rc=matrices(k);
     LONG close_status=RegCloseKey(k),delete_status=RegDeleteKeyW(HKEY_CURRENT_USER,sub);
     if(rc||close_status||delete_status||failed||cases!=188)return 12+rc;
+    /* This fixture runs only in the build-generated host's empty C:
+     * sandbox. RegDeleteKey removed the leaf; remove test-only parents
+     * so the host can verify its entire disposable root is empty. */
+    if(RegDeleteKeyA(HKEY_CURRENT_USER,"Software")||
+       !RemoveDirectoryW(L"C:\\Registry\\HKCU")||
+       !RemoveDirectoryW(L"C:\\Registry"))return 29;
     append("{\"kind\":\"summary\"");field("cases",cases);field("observed",cases);field("errors",0);field("skips",0);field("missing",0);append("}");emit();return failed?30:0;
 }
