@@ -63,7 +63,7 @@ def diagnostics():
         versions['rpm']=short_command(['rpm','-q','msitools','libmsi','libgsf','glib2'])
         for tool in ('msibuild','msiinfo'):
             versions[tool+'_owner']=short_command(['rpm','-qf','/usr/bin/'+tool])
-    elif shutil.which('dpkg-query'):
+    if shutil.which('dpkg-query'):
         versions['dpkg']=short_command(['dpkg-query','-W','msitools','libmsi*','libgsf*','libglib2.0*'])
     for tool in ('msibuild','msiinfo'):
         versions[tool]=short_command(['/usr/bin/'+tool,'--version'])
@@ -155,11 +155,49 @@ def load_bundle(path):
     for name in NAMES: unpack(bundle,name)
     return bundle
 
+def reader_probe(bundle):
+    # Independent provider check. The real runtime still enforces its own
+    # msiinfo limits and integrity/path restrictions. Do not execute MSI.
+    failures=[]
+    with tempfile.TemporaryDirectory(prefix='msi-reader-') as tmp:
+        root=Path(tmp);home=root/'home';home.mkdir(mode=0o700)
+        env={'HOME':str(home),'PATH':'/usr/bin:/bin','LC_ALL':'C.UTF-8'}
+        def run(*args):
+            p=subprocess.run(['/usr/bin/msiinfo',*map(str,args)],
+                             env=env,capture_output=True,timeout=20)
+            if p.returncode:
+                raise RuntimeError(f'msiinfo {args[0]} exit={p.returncode}: '
+                                   +p.stderr.decode('utf-8','replace')[-1000:])
+            if len(p.stdout)>MAX_MSI:
+                raise ValueError('reader output exceeds fixture bound')
+            return p.stdout
+        for variant in NAMES:
+            try:
+                path=root/(variant+'.msi');path.write_bytes(unpack(bundle,variant))
+                tables=set(run('tables',path).decode('utf-8').splitlines())
+                expected={'File','Media'}
+                if variant=='standard':
+                    expected.update(('Directory','Component','Feature','FeatureComponents','InstallExecuteSequence'))
+                elif variant=='custom': expected.add('CustomAction')
+                if not expected.issubset(tables): raise ValueError('missing expected MSI tables')
+                cab=run('extract',path,'payload.cab')
+                if not cab.startswith(b'MSCF') or DATA not in cab:
+                    raise ValueError('invalid extracted synthetic cabinet')
+                print('MSI_READER '+variant+' PASS',flush=True)
+            except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as e:
+                failures.append(variant)
+                print('MSI_READER '+variant+' FAIL '+str(e).replace(str(root),'<fixture>')[:1800],flush=True)
+    return 1 if failures else 0
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=('generate','diagnose'))
+    parser.add_argument('mode',choices=('generate','diagnose','read'))
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--reference-bundle',type=Path)
     args=parser.parse_args()
+    if args.mode=='read':
+        if not args.reference_bundle: parser.error('--reference-bundle required for read')
+        return reader_probe(load_bundle(args.reference_bundle))
     evidence=diagnostics()
     print('MSI_ENV '+json.dumps(evidence,ensure_ascii=True),flush=True)
     try:
