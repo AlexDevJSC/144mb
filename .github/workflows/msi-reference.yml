@@ -4,6 +4,7 @@ on:
     paths:
       - 'tests/msi_fixture_support.py'
       - 'tests/native_msi_fixture.py'
+      - 'tests/msibuild_recovery.py'
       - 'tests/test_native_msi.py'
       - 'integration/nt-packages/packages/NT-Application/integration/ntnative-provision'
       - 'tests/nt_msi_payload_test.py'
@@ -12,6 +13,7 @@ on:
     paths:
       - 'tests/msi_fixture_support.py'
       - 'tests/native_msi_fixture.py'
+      - 'tests/msibuild_recovery.py'
       - 'tests/test_native_msi.py'
       - 'integration/nt-packages/packages/NT-Application/integration/ntnative-provision'
       - 'tests/nt_msi_payload_test.py'
@@ -43,6 +45,11 @@ jobs:
           python3 tests/msi_fixture_support.py generate --backend native --output build/msi-native.json
           python3 tests/msi_fixture_support.py read --reference-bundle build/msi-native.json
           python3 -W error::ResourceWarning tests/nt_msi_payload_test.py build --require-msitools --native-fixtures
+      - name: Check external msibuild bootstrap repair
+        run: |
+          python3 tests/msibuild_recovery.py
+          python3 tests/msi_fixture_support.py generate --backend system-seeded --output build/msi-repaired.json
+          python3 -W error::ResourceWarning tests/nt_msi_payload_test.py build --require-msitools --reference-bundle build/msi-repaired.json
       - name: Print verified compact reference manifest
         run: |
           python3 -c 'from pathlib import Path; print("MSI_REFERENCE_JSON "+Path("build/msi-reference.json").read_text().strip())'
@@ -53,3 +60,16 @@ jobs:
           path: build/msi-reference.json
           if-no-files-found: error
           retention-days: 30
+
+  fedora-external-generator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: quay.io/fedora/fedora:45
+    steps:
+      - name: Install distribution tools
+        run: dnf -y install git python3 msitools
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Compare original and seeded external generation
+        run: PYTHONDONTWRITEBYTECODE=1 python3 tests/msibuild_recovery.py

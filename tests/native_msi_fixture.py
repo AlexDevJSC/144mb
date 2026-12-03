@@ -78,7 +78,7 @@ def database(idts,cabinets):
     return compound(streams)
 
 
-def compound(streams):
+def compound(streams,*,allow_empty=False):
     # All fixture streams fit mini sectors; one FAT and mini FAT suffice.
     # Directory sorted in CFB order, balanced tree with red deepest leaves.
     names=sorted(streams,key=lambda s:(len(s),s.upper()))
@@ -86,11 +86,13 @@ def compound(streams):
     mini=bytearray();mf=[];extents={}
     for name in names:
         data=streams[name]
+        if not data and allow_empty:
+            extents[name]=(END,0);continue
         if not 0<len(data)<4096:raise ValueError('fixture mini stream bound')
         first=len(mf);n=(len(data)+63)//64
         mf.extend([first+i+1 for i in range(n-1)]+[END])
         mini.extend(data.ljust(n*64,b'\0'));extents[name]=(first,len(data))
-    if len(mf)>128:raise ValueError('fixture mini FAT bound')
+    if not mf or len(mf)>128:raise ValueError('fixture mini FAT bound')
     children={};depths={}
     def tree(lo,hi,depth):
         if lo>=hi:return FREE
