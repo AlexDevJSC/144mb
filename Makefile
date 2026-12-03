@@ -1857,6 +1857,28 @@ check-pe-mutant-differential: check-nt-differential $(BUILD_DIR)/pe-external-hos
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/mutant-differential-fixture.exe" tests/reference/windows-26300-mutant-query.jsonl "$(BUILD_DIR)/mutant-differential" --require-all
 check: check-pe-mutant-differential
 
+# Probe 1.1: independent Registry differential gate, original input matrices.
+.PHONY: check-pe-registry-differential
+$(BUILD_DIR)/registry-differential-fixture.exe: tests/pe/registry_differential_fixture.c $(BUILD_DIR)/fixture-memory.o | $(BUILD_DIR)
+	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" $^ -ladvapi32 -lkernel32
+check-pe-registry-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-differential-fixture.exe
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/registry-differential-fixture.exe" tests/reference/windows-26300-registry-matrix.jsonl "$(BUILD_DIR)/registry-differential" --require-all
+# Preserve both exit statuses even if registry PE admission fails.
+.PHONY: check-m73-registry-priority
+check-m73-registry-priority: $(BUILD_DIR)/thread-affinity-test $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-differential-fixture.exe
+	@registry=0; priority=0; \
+	    $(MAKE) --no-print-directory check-pe-registry-differential || registry=$$?; \
+	    timeout 20s $(BUILD_DIR)/thread-affinity-test || priority=$$?; \
+	    printf 'M7.3 diagnostics: REGISTRY=%s PRIORITY=%s\n' "$$registry" "$$priority"; \
+	    test "$$registry" = 0 && test "$$priority" = 0
+check: check-m73-registry-priority
+
+# Reproduce the Fedora service's inherited nice without changing any
+# scheduler privileges. The fixture validates exact host TID state.
+.PHONY: check-thread-affinity-inherited
+check-thread-affinity-inherited: $(BUILD_DIR)/thread-affinity-test
+	nice -n 10 timeout 20s $(BUILD_DIR)/thread-affinity-test
+
 # Probe 1.1: original memory and normal token comparisons.
 .PHONY: check-pe-memory-differential report-pe-security-differential
 $(BUILD_DIR)/memory-differential-fixture.exe: tests/pe/memory_differential_fixture.c tests/pe/differential_emit.h $(BUILD_DIR)/fixture-memory.o $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
