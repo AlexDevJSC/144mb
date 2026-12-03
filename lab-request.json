@@ -1,6 +1,6 @@
 {
-  "id": "m73-integrated-cf29f70086de",
-  "branch": "feature/m7-3-memory-security-differential",
-  "sha": "cf29f70086de65c3eccba3237b2d477f14bc45f0",
+  "id": "m73-msi-security-ff82a4c6de2d",
+  "branch": "fix/m73-msi-security-fixtures",
+  "sha": "ff82a4c6de2d743a7b01bfc57551b6f8f81944c4",
   "profile": "full"
 }
