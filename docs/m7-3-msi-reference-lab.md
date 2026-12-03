@@ -24,7 +24,25 @@ the generation workflow actually passed. No custom action is executed.
 The reader still uses the real local msiinfo, so a parser failure in
 Fedora remains a real engine/provider failure, never masked by a reference.
 
-Until a verified manifest has been pinned to the repository, the original
-required test continues to generate its fixtures on the host. A pinned
-reference mode is available via --reference-bundle; use it for the
-physical lab only after obtaining verified CI output.
+## Verified reference
+
+CI run 47149978727, job 144408424044, generator revision
+f862ee28f104934687d2c9d4efbbd7d9e40ba5f7, passed generation and all
+three acceptance tests (1.550 s). The exact compact manifest printed
+after verification is committed as tests/reference/msi-reference.json.
+It contains 4608-byte payload, 5632-byte standard, and 4608-byte
+custom-action packages, with SHA256 of each original MSI. No generated
+fixture is altered on Fedora.
+
+The existing required application target now runs the live generator
+diagnostic, independent msiinfo table/stream reader, and all three real
+installer acceptance tests with the pinned packages. The summary records
+MSI_RESULT GENERATOR=<exit> READER=<exit> ENGINE=<exit>. Reader and
+engine must both pass; generator failure is explicitly non-gating for
+engine acceptance, not converted to a toolchain PASS. The separate
+diagnose-nt-msi-generator target still fails on generator error, and
+the independent MSI generation CI workflow still requires generation
+and all three tests to pass. The optional original live MSI tests also
+remain available. This separation is intentional so an external fixture
+generator crash cannot prevent actual installer testing. A local parser
+failure remains a hard failure. Physical validation is pending.
