@@ -1,6 +1,6 @@
 {
-  "id": "m73-msi-security-ff82a4c6de2d",
-  "branch": "fix/m73-msi-security-fixtures",
-  "sha": "ff82a4c6de2d743a7b01bfc57551b6f8f81944c4",
+  "id": "m73-msi-reference-ec17f50c981a",
+  "branch": "feature/m73-msi-reference-lab",
+  "sha": "ec17f50c981ae34c1243636b309d3678adbc2d5d",
   "profile": "full"
 }
