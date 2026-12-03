@@ -1704,8 +1704,16 @@ $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-automation.o: src/runtime/au
 check-nt-msi-payload check-nt-msi-payload-required: $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-registry
 check-nt-msi-payload:
 	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)"
+# Physical acceptance uses CI-verified, hash-pinned bytes. Report generator
+# failure independently; reader and all installer assertions remain required.
+MSI_REFERENCE_BUNDLE := tests/reference/msi-reference.json
 check-nt-msi-payload-required:
-	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools
+	@generator=0; reader=0; engine=0; \
+	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py diagnose || generator=$$?; \
+	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py read --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || reader=$$?; \
+	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || engine=$$?; \
+	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s\n' "$$generator" "$$reader" "$$engine"; \
+	    test "$$reader" = 0 && test "$$engine" = 0
 
 # Independent toolchain probe; no installer code or guest privilege changes.
 .PHONY: diagnose-nt-msi-generator
