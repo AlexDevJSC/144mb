@@ -117,14 +117,21 @@ int32_t NT_MS_ABI nt_RegOpenKeyExW(uintptr_t base, const uint16_t *subkey, uint3
         *result = base;
         return NT_ERROR_SUCCESS;
     }
+    /* Serialize local directory admission with RegDeleteKey. Do not
+     * publish a path-only handle after the deletion has committed. */
+    pthread_mutex_lock(&registry_lock);
     const int directory = nt_runtime_open_guest_directory(path, canonical, sizeof(canonical));
-    if (directory < 0)
-        return errno == ENOENT || errno == ENOTDIR ? NT_ERROR_FILE_NOT_FOUND : NT_ERROR_ACCESS_DENIED;
+    if (directory < 0) {
+        const int error=errno;
+        pthread_mutex_unlock(&registry_lock);
+        return error == ENOENT || error == ENOTDIR ? NT_ERROR_FILE_NOT_FOUND : NT_ERROR_ACCESS_DENIED;
+    }
     close(directory);
     char *name = strdup(canonical);
-    if (name == NULL)
+    if (name == NULL) {
+        pthread_mutex_unlock(&registry_lock);
         return NT_ERROR_NOT_ENOUGH_MEMORY;
-    pthread_mutex_lock(&registry_lock);
+    }
     struct key *entry = find_key(0);
     const bool ok = entry != NULL && next_handle != UINTPTR_MAX;
     if (ok) {
