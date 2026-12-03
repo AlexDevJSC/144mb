@@ -1725,9 +1725,9 @@ check-nt-msi-payload-required:
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py diagnose || generator=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py read --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || reader=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || engine=$$?; \
-	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --native-fixtures || native=$?; \
-	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s NATIVE_GENERATOR_ENGINE=%s\n' "$generator" "$reader" "$engine" "$native"; \
-	    test "$reader" = 0 && test "$engine" = 0 && test "$native" = 0
+	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --native-fixtures || native=$$?; \
+	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s NATIVE_GENERATOR_ENGINE=%s\n' "$$generator" "$$reader" "$$engine" "$$native"; \
+	    test "$$reader" = 0 && test "$$engine" = 0 && test "$$native" = 0
 
 # Independent toolchain probe; no installer code or guest privilege changes.
 .PHONY: diagnose-nt-msi-generator
