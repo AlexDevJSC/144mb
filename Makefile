@@ -1872,3 +1872,9 @@ check-m73-registry-priority: $(BUILD_DIR)/thread-affinity-test $(BUILD_DIR)/pe-e
 	    printf 'M7.3 diagnostics: REGISTRY=%s PRIORITY=%s\n' "$$registry" "$$priority"; \
 	    test "$$registry" = 0 && test "$$priority" = 0
 check: check-m73-registry-priority
+
+# Reproduce the Fedora service's inherited nice without changing any
+# scheduler privileges. The fixture validates exact host TID state.
+.PHONY: check-thread-affinity-inherited
+check-thread-affinity-inherited: $(BUILD_DIR)/thread-affinity-test
+	nice -n 10 timeout 20s $(BUILD_DIR)/thread-affinity-test
