@@ -729,7 +729,7 @@ check-fs4-ntfs-diff: $(BUILD_DIR)/fs4-ntfs-probe
 check: check-fs4-ntfs-diff
 
 # Native NT ACL descriptor engine: no POSIX chmod reinterpretation.
-$(BUILD_DIR)/nt-acl-engine-test: tests/nt_acl_engine_test.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_engine.h | $(BUILD_DIR)
+$(BUILD_DIR)/nt-acl-engine-test: tests/nt_acl_engine_test.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_engine.h src/runtime/nt_uidm.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) \
 	    tests/nt_acl_engine_test.c src/runtime/nt_acl_engine.c -o "$@"
 
@@ -739,8 +739,18 @@ check-nt-acl-engine: $(BUILD_DIR)/nt-acl-engine-test
 
 check: check-nt-acl-engine
 
+# M7.4: common UID/SID mapping and namespace coordinate regression.
+$(BUILD_DIR)/nt-uidm-test: tests/nt_uidm_test.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_engine.h src/runtime/nt_uidm.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) tests/nt_uidm_test.c src/runtime/nt_acl_engine.c -o "$@"
+
+.PHONY: check-nt-uidm
+check-nt-uidm: $(BUILD_DIR)/nt-uidm-test
+	"$(BUILD_DIR)/nt-uidm-test"
+
+check: check-nt-uidm
+
 # Trusted-only SD persistence using a pinned inode, not an ACL setter for PE.
-$(BUILD_DIR)/nt-acl-storage-test: tests/nt_acl_storage_test.c src/runtime/nt_acl_storage.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_storage.h src/runtime/nt_acl_engine.h | $(BUILD_DIR)
+$(BUILD_DIR)/nt-acl-storage-test: tests/nt_acl_storage_test.c src/runtime/nt_acl_storage.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_storage.h src/runtime/nt_acl_engine.h src/runtime/nt_uidm.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) \
 	    tests/nt_acl_storage_test.c src/runtime/nt_acl_storage.c src/runtime/nt_acl_engine.c -o "$@"
 
@@ -751,7 +761,7 @@ check-nt-acl-storage: $(BUILD_DIR)/nt-acl-storage-test
 check: check-nt-acl-storage
 
 # Common, read-only ACL gate compiled into the service UID runtime.
-$(BUILD_DIR)/nt-acl-policy-test: tests/nt_acl_policy_test.c src/runtime/nt_acl_policy.c src/runtime/nt_acl_storage.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_policy.h src/runtime/nt_acl_storage.h src/runtime/nt_acl_engine.h | $(BUILD_DIR)
+$(BUILD_DIR)/nt-acl-policy-test: tests/nt_acl_policy_test.c src/runtime/nt_acl_policy.c src/runtime/nt_acl_storage.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_policy.h src/runtime/nt_acl_storage.h src/runtime/nt_acl_engine.h src/runtime/nt_uidm.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) \
 	    tests/nt_acl_policy_test.c src/runtime/nt_acl_policy.c src/runtime/nt_acl_storage.c src/runtime/nt_acl_engine.c -o "$@"
 
@@ -1852,7 +1862,8 @@ check-pe-registry-values: $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-va
 	SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 timeout 20s $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/registry-values-fixture.exe
 
 # M7.3.2: Win64 token and ACL contract using imported advapi32 functions.
-$(BUILD_DIR)/runtime-guest_security.o: src/runtime/guest_security.h src/runtime/nt_acl_engine.h src/runtime/sync.h src/runtime/nt_services.h src/runtime/winbase.h
+$(BUILD_DIR)/runtime-nt_acl_engine.o $(BUILD_DIR)/runtime-nt_acl_policy.o: src/runtime/nt_uidm.h
+$(BUILD_DIR)/runtime-guest_security.o: src/runtime/nt_uidm.h src/runtime/guest_security.h src/runtime/nt_acl_engine.h src/runtime/sync.h src/runtime/nt_services.h src/runtime/winbase.h
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-guest_files.o: src/runtime/guest_security.h
 .PHONY: check-pe-guest-security
 $(BUILD_DIR)/guest-security-fixture.exe: tests/pe/guest_security_fixture.c | $(BUILD_DIR)

@@ -6,6 +6,7 @@
  * persisted xattr security descriptors are connected to the service UID.
  */
 #include "nt_acl_engine.h"
+#include "nt_uidm.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -668,13 +669,8 @@ bool nt_acl_unix_token_init(struct nt_acl_unix_token *out,
     /* S-1-22-1-uid and S-1-22-2-gid. */
     for (unsigned i=0;i<2;i++) {
         uint8_t *sid=out->sid_bytes[i];
-        sid[0]=1;sid[1]=2;sid[7]=22;
-        uint32_t kind=i==0 ? 1u : 2u;
-        uint32_t id=i==0 ? authenticated_uid : authenticated_gid;
-        for (unsigned k=0;k<4;k++) {
-            sid[8+k]=(uint8_t)(kind>>(k*8));
-            sid[12+k]=(uint8_t)(id>>(k*8));
-        }
+        nt_uidm_make_sid(sid,i==0?NT_UIDM_USER:NT_UIDM_GROUP,
+                         i==0?authenticated_uid:authenticated_gid);
         out->token.sid[i]=sid;
         out->token.length[i]=16;
     }
