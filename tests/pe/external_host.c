@@ -88,10 +88,15 @@ static bool remove_security_hive(const char *root)
 {
     int fd=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return false;
-    /* rmdir only, never recursively delete unexpected guest files. */
-    bool ok=unlinkat(fd,"Registry/HKLM/SOFTWARE",AT_REMOVEDIR)==0 &&
-            unlinkat(fd,"Registry/HKLM",AT_REMOVEDIR)==0 &&
+    /* Pin each parent without following symlinks. Remove only empty
+     * known directories, never recursively delete unexpected files. */
+    int registry=openat(fd,"Registry",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int hklm=registry>=0?openat(registry,"HKLM",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1;
+    bool ok=hklm>=0 && unlinkat(hklm,"SOFTWARE",AT_REMOVEDIR)==0 &&
+            unlinkat(registry,"HKLM",AT_REMOVEDIR)==0 &&
             unlinkat(fd,"Registry",AT_REMOVEDIR)==0;
+    if(hklm>=0)close(hklm);
+    if(registry>=0)close(registry);
     close(fd);return ok;
 }
 int main(int argc, char **argv)
