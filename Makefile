@@ -1726,9 +1726,9 @@ check-nt-msi-payload-required:
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py read --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || reader=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || engine=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --native-fixtures || native=$$?; \
-	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msibuild_recovery.py || recovery=$?; \
-	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s NATIVE_GENERATOR_ENGINE=%s EXTERNAL_RECOVERY=%s\n' "$generator" "$reader" "$engine" "$native" "$recovery"; \
-	    test "$reader" = 0 && test "$engine" = 0 && test "$native" = 0 && test "$recovery" = 0
+	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msibuild_recovery.py || recovery=$$?; \
+	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s NATIVE_GENERATOR_ENGINE=%s EXTERNAL_RECOVERY=%s\n' "$$generator" "$$reader" "$$engine" "$$native" "$$recovery"; \
+	    test "$$reader" = 0 && test "$$engine" = 0 && test "$$native" = 0 && test "$$recovery" = 0
 
 # Independent external-generator recovery gate, no privileged operations.
 .PHONY: check-msibuild-recovery
