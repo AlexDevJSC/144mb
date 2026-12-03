@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 import runpy
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,8 @@ ROOT=Path(__file__).resolve().parents[1]
 CODE=runpy.run_path(str(ROOT/'integration/nt-packages/packages/NT-Application/integration/ntnative-provision'))
 DB=CODE['NativeMsi']
 REF=load_bundle(ROOT/'tests/reference/msi-reference.json')
+CROSS='--cross-check-system' in sys.argv
+if CROSS:sys.argv.remove('--cross-check-system')
 
 class NativeReader(unittest.TestCase):
     def test_reference_and_independent_writer(self):
@@ -25,10 +29,23 @@ class NativeReader(unittest.TestCase):
                         return lines[0],sorted(lines[3:])
                     self.assertEqual(rows(a),rows(b),table)
                 self.assertEqual(a.get(False,'payload.cab'),b.get(False,'payload.cab'))
+                if CROSS:
+                    p=Path(tmp)/'fixture.msi'
+                    for raw,db in ((unpack(REF,name),a),(native,b)):
+                        p.write_bytes(raw)
+                        def call(*args):
+                            proc=subprocess.run(['/usr/bin/msiinfo',args[0],str(p),*args[1:]],capture_output=True,timeout=20,check=True)
+                            return proc.stdout
+                        system_tables=set(call('tables').decode().splitlines())
+                        self.assertTrue(set(db.tables)<=system_tables)
+                        for table in db.tables:
+                            lines=call('export',table).decode().splitlines()
+                            self.assertEqual((lines[0],sorted(lines[3:])),rows(db),table)
+                        self.assertEqual(call('extract','payload.cab'),db.get(False,'payload.cab'))
 
     def test_invalid_fat_and_header(self):
         raw=unpack(REF,'payload')
-        for offset,value in ((44,0),(48,0xfffffffe),(56,1),(60,0xfffffffd),(68,0),(76,0xffffffff)):
+        for offset,value in ((44,0),(44,0xffffffff),(48,0xfffffffe),(56,1),(60,0xfffffffd),(64,0xffffffff),(68,0),(72,0xffffffff),(76,0xffffffff)):
             with self.subTest(offset=offset):
                 bad=bytearray(raw);struct.pack_into('<I',bad,offset,value)
                 with self.assertRaises(ValueError):DB(bad)

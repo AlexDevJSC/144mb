@@ -123,9 +123,9 @@ def generate_fixture(root,variant,env,backend='system'):
                      'Media\tDiskId\n'
                      '1\t1\t\t#payload.cab\t\t\n')
     package=root/'fixture.msi'
-    # Reopen the real database for each operation. Fedora's msibuild
-    # crashed during the combined import/import/stream invocation.
-    # Do not retry a partially modified database or skip acceptance.
+    # The system backend opens the database per operation. The native
+    # backend records the same logical inputs for independent generation.
+    # Never retry a partially modified external database.
     build('import File', '-i', file)
     build('import Media', '-i', media)
     build('embed cabinet', '-a', 'payload.cab', cab)

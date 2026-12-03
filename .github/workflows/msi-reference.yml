@@ -39,7 +39,7 @@ jobs:
           python3 -W error::ResourceWarning tests/nt_msi_payload_test.py build --require-msitools --reference-bundle build/msi-reference.json
       - name: Cross-check independently generated native fixtures
         run: |
-          python3 -W error::ResourceWarning tests/test_native_msi.py
+          python3 -W error::ResourceWarning tests/test_native_msi.py --cross-check-system
           python3 tests/msi_fixture_support.py generate --backend native --output build/msi-native.json
           python3 tests/msi_fixture_support.py read --reference-bundle build/msi-native.json
           python3 -W error::ResourceWarning tests/nt_msi_payload_test.py build --require-msitools --native-fixtures

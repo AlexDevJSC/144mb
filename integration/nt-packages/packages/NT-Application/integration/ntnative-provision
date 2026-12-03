@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Explicit, declarative NT application provisioning; explicit verified EXE installation; no shell or MSI engine."""
+"""Explicit declarative NT provisioning, verified EXE and bounded MSI data installation."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import hashlib
@@ -315,7 +315,12 @@ class NativeMsi:
             return raw[(i+1)*ss:(i+2)*ss]
         fat_count=_cfb_u32(raw,44)
         dif_count=_cfb_u32(raw,72)
-        require(0<fat_count<=sectors and dif_count<=sectors,'invalid FAT size')
+        # Bound table allocation even when a malicious header claims every
+        # sector is FAT. A small allowance covers reserved FAT capacity.
+        needed=(sectors+ss//4-1)//(ss//4)
+        require(0<fat_count<=min(sectors,needed+16),'invalid FAT size')
+        needed_dif=(max(0,fat_count-109)+ss//4-2)//(ss//4-1)
+        require(dif_count==needed_dif,'invalid DIFAT size')
         dif=list(_cfb_words(raw[76:512]))
         dif_ids=set()
         nxt=_cfb_u32(raw,68)
@@ -360,7 +365,8 @@ class NativeMsi:
         require(ml%64==0,'invalid mini stream size')
         mini_data=chain(ms,fat,ss,sector,used,sectors,ml)
         mf_count=_cfb_u32(raw,64)
-        require(mf_count<=sectors,'invalid mini FAT size')
+        needed_mf=(ml//64+ss//4-1)//(ss//4)
+        require(mf_count<=min(sectors,needed_mf+16),'invalid mini FAT size')
         mf=_cfb_words(chain(_cfb_u32(raw,60),fat,ss,sector,used,sectors,mf_count*ss))
         mini_used=set()
         def mini_sector(i):
