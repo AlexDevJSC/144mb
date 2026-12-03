@@ -21,6 +21,8 @@ enum { THREAD_SET_INFORMATION = 0x20, THREAD_QUERY_LIMITED_INFORMATION = 0x800,
 
 static cpu_set_t expected;
 static int failures;
+static int expected_worker_nice;
+static int32_t expected_worker_priority;
 
 static void check(int value, const char *label)
 {
@@ -50,11 +52,26 @@ static uint32_t NT_MS_ABI low_priority_worker(void *unused)
     (void)unused;
     errno = 0;
     int value = getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid));
-    return errno == 0 && value == 2 ? 0x144u : 0x1441u;
+    return errno == 0 && value == expected_worker_nice &&
+           nt_GetThreadPriority(nt_GetCurrentThread()) == expected_worker_priority ?
+           0x144u : 0x1441u;
 }
 
 int main(void)
 {
+    /* Diagnostic only: do not change the service nice, host permissions or
+     * scheduling assertions. This reports the inherited environment. */
+    errno = 0;
+    const int initial_nice = getpriority(PRIO_PROCESS, 0);
+    const int initial_errno = errno;
+    if(initial_errno || initial_nice < -20 || initial_nice > 19)return EXIT_FAILURE;
+    const bool priority_representable=initial_nice<=17;
+    expected_worker_nice=initial_nice+(priority_representable?2:0);
+    expected_worker_priority=priority_representable?-1:0;
+    struct rlimit nice_limit = {0,0};
+    const int limit_status = getrlimit(RLIMIT_NICE, &nice_limit);
+    fprintf(stderr, "priority diagnostic: inherited_nice=%d errno=%d rlimit_status=%d rlimit_nice_soft=%llu\n",
+            initial_nice, initial_errno, limit_status, (unsigned long long)nice_limit.rlim_cur);
     cpu_set_t original;
     if (sched_getaffinity(0, sizeof(original), &original) != 0)
         return EXIT_FAILURE;
@@ -162,15 +179,39 @@ int main(void)
     thread = nt_CreateThread(NULL, 0, low_priority_worker, NULL, 4, &id);
     check(thread && id, "create priority test worker");
     if (thread) {
-        check(nt_GetThreadPriority(thread) == 0,
-              "fresh worker inherits host nice=0 and Win32 NORMAL");
+        errno = 0;
+        const int before_nice = getpriority(PRIO_PROCESS, (id_t)id);
+        const int before_errno = errno;
+        nt_SetLastError(0);
+        const int32_t before_priority = nt_GetThreadPriority(thread);
+        const uint32_t before_error = nt_GetLastError();
+        fprintf(stderr, "priority diagnostic: worker_before_nice=%d errno=%d win32_priority=%d last_error=%u\n",
+                before_nice, before_errno, (int)before_priority, before_error);
+        check(before_errno==0 && before_nice==initial_nice && before_priority==0,
+              "fresh worker inherits actual host baseline and Win32 NORMAL");
         query_only = nt_OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, id);
         nt_SetLastError(0);
         check(query_only && !nt_SetThreadPriority(query_only, -1) &&
               nt_GetLastError() == NT_ERROR_ACCESS_DENIED,
               "query-only thread handle cannot change scheduling");
-        check(nt_SetThreadPriority(thread, -1), "set BELOW_NORMAL via Linux nice=2");
-        check(nt_GetThreadPriority(thread) == -1, "read real Linux priority mapping");
+        nt_SetLastError(0);
+        const int set_ok = nt_SetThreadPriority(thread, -1);
+        const uint32_t set_error = nt_GetLastError();
+        errno = 0;
+        const int after_nice = getpriority(PRIO_PROCESS, (id_t)id);
+        const int after_errno = errno;
+        nt_SetLastError(0);
+        const int32_t after_priority = nt_GetThreadPriority(thread);
+        const uint32_t after_error = nt_GetLastError();
+        fprintf(stderr, "priority diagnostic: set_ok=%d set_error=%u worker_after_nice=%d errno=%d win32_priority=%d last_error=%u\n",
+                set_ok, set_error, after_nice, after_errno, (int)after_priority, after_error);
+        if(priority_representable)
+            check(set_ok, "set BELOW_NORMAL via inherited Linux nice + 2");
+        else
+            check(!set_ok && set_error==NT_ERROR_NOT_SUPPORTED,
+                  "unrepresentable nice above 19 rejected without change");
+        check(after_errno==0 && after_nice==expected_worker_nice &&
+              after_priority==expected_worker_priority, "read real Linux relative priority mapping");
         nt_SetLastError(0);
         check(!nt_SetThreadPriority(thread, 3) &&
               nt_GetLastError() == NT_ERROR_INVALID_PARAMETER,
@@ -185,7 +226,7 @@ int main(void)
               "release priority-test worker");
         uint32_t low_code = 0;
         check(nt_GetExitCodeThread(thread, &low_code) && low_code == 0x144u,
-              "worker observes real nice=2 on its own Linux TID");
+              "worker observes exact inherited-relative nice and priority on its own Linux TID");
         check(nt_GetThreadTimes(thread, &t_created, &t_exited, &t_kernel, &t_user) &&
               filetime_value(&t_exited) >= filetime_value(&t_created) &&
               filetime_value(&t_exited) != 0,

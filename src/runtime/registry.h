@@ -13,6 +13,8 @@ int32_t NT_MS_ABI nt_RegCreateKeyExW(uintptr_t base,const uint16_t *subkey,uint3
 int32_t NT_MS_ABI nt_RegSetValueExW(uintptr_t handle,const uint16_t *name,uint32_t reserved,
     uint32_t type,const unsigned char *data,uint32_t size);
 int32_t NT_MS_ABI nt_RegDeleteValueW(uintptr_t handle,const uint16_t *name);
+int32_t NT_MS_ABI nt_RegDeleteKeyW(uintptr_t base,const uint16_t *subkey);
+int32_t NT_MS_ABI nt_RegDeleteKeyA(uintptr_t base,const char *subkey);
 int32_t NT_MS_ABI nt_RegEnumKeyExW(uintptr_t handle,uint32_t index,uint16_t *name,uint32_t *size,
     uint32_t *reserved,uint16_t *class_name,uint32_t *class_size,struct nt_file_time *last_write);
 int32_t NT_MS_ABI nt_RegEnumValueW(uintptr_t handle,uint32_t index,uint16_t *name,uint32_t *name_size,

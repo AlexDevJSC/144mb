@@ -306,7 +306,23 @@ void NT_MS_ABI nt_GetCurrentProcessorNumberEx(struct nt_processor_number *result
  * It is never a permission to change Linux threads in another process. */
 static uint32_t process_priority_class = 0x20u; /* NORMAL_PRIORITY_CLASS */
 static int process_priority_nice_base;
+static int process_priority_nice_origin;
+static bool process_priority_origin_initialized;
 static int32_t process_priority_nt_base = 8;
+/* NORMAL is relative to the inherited Linux scheduling policy, not an
+ * entitlement to nice=0. Capture the leader's real initial nice once,
+ * under wait_lock, before guest scheduling changes or wake boosts. */
+static bool scheduler_origin_locked(void)
+{
+    if(process_priority_origin_initialized) return true;
+    errno=0;
+    int inherited=getpriority(PRIO_PROCESS,(id_t)getpid());
+    if(errno || inherited < -20 || inherited > 19) return false;
+    process_priority_nice_origin=inherited;
+    process_priority_nice_base=inherited;
+    process_priority_origin_initialized=true;
+    return true;
+}
 /* Windows FILETIME counts 100 ns intervals since 1601-01-01 UTC. */
 static uint64_t windows_ticks(struct timespec clock)
 {
@@ -3228,6 +3244,7 @@ uintptr_t NT_MS_ABI nt_CreateThread(const void *security, size_t stack, nt_threa
         error = pthread_attr_setstacksize(&attr, stack < minimum ? minimum : stack);
     }
     pthread_mutex_lock(&wait_lock);
+    (void)scheduler_origin_locked();
     struct waitable *thread = error == 0 ? new_waitable(THREAD) : NULL;
     uintptr_t handle = 0;
     if (thread != NULL) {
@@ -4673,6 +4690,7 @@ int32_t NT_MS_ABI nt_SetProcessAffinityMask(uintptr_t process, uintptr_t request
 int32_t nt_runtime_current_process_base_priority(void)
 {
     pthread_mutex_lock(&wait_lock);
+    (void)scheduler_origin_locked();
     const int32_t result = process_priority_nt_base;
     pthread_mutex_unlock(&wait_lock);
     return result;
@@ -4686,6 +4704,11 @@ uint32_t NT_MS_ABI nt_GetPriorityClass(uintptr_t process)
         return 0;
     }
     pthread_mutex_lock(&wait_lock);
+    if (!scheduler_origin_locked()) {
+        pthread_mutex_unlock(&wait_lock);
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
+        return 0;
+    }
     const uint32_t klass = process_priority_class;
     const int base = process_priority_nice_base;
     errno = 0;
@@ -4806,6 +4829,17 @@ int32_t NT_MS_ABI nt_SetPriorityClass(uintptr_t process, uint32_t klass)
         return 0;
     }
     pthread_mutex_lock(&wait_lock);
+    if (!scheduler_origin_locked()) {
+        pthread_mutex_unlock(&wait_lock);
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    new_base += process_priority_nice_origin;
+    if (new_base < -20 || new_base > 19) {
+        pthread_mutex_unlock(&wait_lock);
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
+        return 0;
+    }
     if (scheduler_has_active_boosts_locked()) {
         pthread_mutex_unlock(&wait_lock);
         nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
@@ -5088,7 +5122,7 @@ static bool scheduler_has_active_boosts_locked(void)
  * completed successfully; no boost for timeout, polling, or failed waits. */
 static void scheduler_guest_wait_woke_locked(void)
 {
-    if (!ensure_dynamic_boost_monitor_locked() ||
+    if (!scheduler_origin_locked() || !ensure_dynamic_boost_monitor_locked() ||
         process_dynamic_boost_disabled || boost_rollback_failed)
         return;
     struct guest_dynamic_boost *boost =
@@ -5277,7 +5311,8 @@ nt_status nt_runtime_query_thread_scheduling(uintptr_t handle, uintptr_t *affini
             }
         }
         int32_t relative = 0;
-        if (!valid || mask == 0 || !host_nice_priority(nice - process_priority_nice_base, &relative))
+        if (!scheduler_origin_locked() || !valid || mask == 0 ||
+            !host_nice_priority(nice - process_priority_nice_base, &relative))
             status = NT_STATUS_NOT_SUPPORTED;
         else {
             *affinity = mask;
@@ -5296,17 +5331,22 @@ int32_t NT_MS_ABI nt_SetThreadPriority(uintptr_t handle, int32_t priority)
         return 0;
     }
     pthread_mutex_lock(&wait_lock);
-    const int requested = relative + process_priority_nice_base;
-    if (requested < -20 || requested > 19) {
-        pthread_mutex_unlock(&wait_lock);
-        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
-        return 0;
-    }
     pid_t tid = 0;
     const nt_status status = priority_thread_tid_locked(handle, THREAD_SET_INFORMATION, &tid);
     if (status != NT_STATUS_SUCCESS) {
         pthread_mutex_unlock(&wait_lock);
         nt_SetLastError(nt_runtime_nt_error(status));
+        return 0;
+    }
+    if (!scheduler_origin_locked()) {
+        pthread_mutex_unlock(&wait_lock);
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    const int requested = relative + process_priority_nice_base;
+    if (requested < -20 || requested > 19) {
+        pthread_mutex_unlock(&wait_lock);
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
         return 0;
     }
     struct guest_dynamic_boost *boost = dynamic_boost_for_thread_locked(handle);
@@ -5364,6 +5404,11 @@ int32_t NT_MS_ABI nt_GetThreadPriority(uintptr_t handle)
     errno = 0;
     const int actual = getpriority(PRIO_PROCESS, (id_t)tid);
     const int failure = errno;
+    if (!scheduler_origin_locked()) {
+        pthread_mutex_unlock(&wait_lock);
+        nt_SetLastError(NT_ERROR_NOT_SUPPORTED);
+        return INT32_MAX;
+    }
     const int nice_base = process_priority_nice_base;
     const struct guest_dynamic_boost *boost = dynamic_boost_for_thread_locked(handle);
     int stable = actual;

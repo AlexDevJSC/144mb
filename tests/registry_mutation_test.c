@@ -228,6 +228,30 @@ int main(void)
     assert(nt_RegCloseKey(read_only)==0);
     assert(nt_RegDeleteKeyValueW(key,u"Child",u"Env")==0);
     assert(nt_SetEnvironmentVariableW(u"M73_TEST",NULL));
+    /* Deleting a closed empty key uses the same hive and preserves
+     * unrelated values, parent keys and the restricted HKLM boundary. */
+    uintptr_t leaf_key=0,stale=0;
+    assert(nt_RegCreateKeyExW(key,u"DeleteLeaf",0,NULL,0,15,NULL,&leaf_key,&disp)==0 && disp==1);
+    assert(nt_RegDeleteKeyW(key,u"DeleteLeaf")==50); /* live handle */
+    assert(nt_RegCloseKey(leaf_key)==0);
+    assert(nt_RegDeleteKeyA(key,"DeleteLeaf")==0);
+    assert(nt_RegOpenKeyExW(key,u"DeleteLeaf",0,1,&stale)==2);
+    assert(nt_RegDeleteKeyW(key,u"DeleteLeaf")==2);
+    assert(nt_RegCreateKeyExA(key,"DeleteLeaf",0,NULL,0,15,NULL,&leaf_key,&disp)==0 && disp==1);
+    assert(nt_RegSetValueExW(leaf_key,u"Keep",0,4,(const unsigned char*)&v,4)==0);
+    assert(nt_RegCloseKey(leaf_key)==0);
+    assert(nt_RegDeleteKeyW(key,u"DeleteLeaf")==5); /* not empty */
+    assert(nt_RegOpenKeyExW(key,u"DeleteLeaf",0,3,&leaf_key)==0);
+    assert(nt_RegQueryValueExW(leaf_key,u"Keep",NULL,NULL,NULL,NULL)==0);
+    assert(nt_RegDeleteValueW(leaf_key,u"Keep")==0);
+    assert(nt_RegCloseKey(leaf_key)==0);
+    assert(nt_RegOpenKeyExW(hkcu,u"Software\\Demo",0,1,&read_only)==0);
+    assert(nt_RegDeleteKeyW(read_only,u"DeleteLeaf")==5);
+    assert(nt_RegCloseKey(read_only)==0);
+    assert(nt_RegDeleteKeyW(key,u"DeleteLeaf")==0);
+    assert(nt_RegDeleteKeyW(hklm,u"Software")==5);
+    assert(nt_RegDeleteKeyW(hkcu,u"..\\Escape")==123);
+    assert(nt_RegDeleteKeyA(key,"")==87);
     assert(nt_RegFlushKey(ansi)==0);
     assert(nt_RegCloseKey(ansi)==0);
     assert(nt_RegDeleteValueW(key,u"Number")==0);

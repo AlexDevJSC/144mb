@@ -223,6 +223,50 @@ int32_t NT_MS_ABI nt_RegDeleteValueW(uintptr_t handle,const uint16_t *name)
     return status;
 }
 
+
+/* Closed empty leaf keys only. Keep the existing confined FS4 directory
+ * deletion gate, including its nonblocking inode lock and WAL checks.
+ * Nonempty keys are rejected without deleting values or children.
+ * Path-based legacy handles cannot safely model deleted-but-open keys. */
+int32_t NT_MS_ABI nt_RegDeleteKeyW(uintptr_t base,const uint16_t *subkey)
+{
+    if(!subkey || !*subkey) return NT_ERROR_INVALID_PARAMETER;
+    if(nt_fs4_remote_mode()) return NT_ERROR_NOT_SUPPORTED;
+    char path[PATH_MAX];
+    uint16_t wide[PATH_MAX];
+    int32_t status=copy_key(base,4u,path);
+    if(status) return status;
+    size_t n=strlen(path);
+    if(strncasecmp(path,"C:\\Registry\\HKCU",16)!=0 ||
+       (path[16] && path[16]!='\\')) return NT_ERROR_ACCESS_DENIED;
+    if(n>=sizeof(path)-2 || nt_runtime_wide_length(subkey,PATH_MAX)==PATH_MAX ||
+       !nt_WideCharToMultiByte(65001,0x80,subkey,-1,path+n+1,
+                              (int32_t)(sizeof(path)-n-1),NULL,NULL) ||
+       !registry_subpath(path+n+1)) return NT_ERROR_INVALID_NAME;
+    path[n]='\\';
+    if(!registry_wide(path,wide)) return NT_ERROR_INVALID_NAME;
+    pthread_mutex_lock(&registry_mutation_lock);
+    pthread_mutex_lock(&registry_lock);
+    /* Do not invalidate an existing local key handle by removing its
+     * path. Deny rather than let a stale handle target a recreated key. */
+    for(size_t i=0;i<MAX_KEYS;++i) {
+        if(keys[i].handle && keys[i].path &&
+           !strncasecmp(keys[i].path,path,strlen(path)) &&
+           (keys[i].path[strlen(path)]==0 || keys[i].path[strlen(path)]=='\\')) {
+            status=NT_ERROR_NOT_SUPPORTED;
+            break;
+        }
+    }
+    if(!status && !nt_RemoveDirectoryW(wide)) {
+        uint32_t error=nt_GetLastError();
+        status=error==NT_ERROR_DIR_NOT_EMPTY?NT_ERROR_ACCESS_DENIED:
+               error==NT_ERROR_PATH_NOT_FOUND?NT_ERROR_FILE_NOT_FOUND:(int32_t)error;
+    }
+    pthread_mutex_unlock(&registry_lock);
+    pthread_mutex_unlock(&registry_mutation_lock);
+    return status;
+}
+
 /* Enumerate the existing hive rather than invent a parallel cache. Ordering
  * follows directory enumeration; concurrent modifications invalidate indices. */
 static int32_t registry_enum(uintptr_t handle,uint32_t index,bool keys_only,
