@@ -1,0 +1,22 @@
+name: M753 NT-SDL 2.5 retrocompatibility
+on:
+  pull_request:
+    paths:
+      - 'scripts/check-nt-sdl25.sh'
+      - 'tests/sdl_wheel_abi*'
+      - '.github/workflows/m753-nt-sdl25.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fedora-private-sdl:
+    runs-on: ubuntu-24.04
+    container: quay.io/fedora/fedora:45
+    timeout-minutes: 20
+    steps:
+      - run: dnf -y install git gcc make cmake python3 pkgconf-pkg-config coreutils glibc-common 'pkgconfig(sdl2)' 'pkgconfig(sdl3)' libX11-devel libXext-devel libXrandr-devel mesa-libGL-devel
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Compare system, pristine upstream and private corrected compatibility library
+        run: bash scripts/check-nt-sdl25.sh
