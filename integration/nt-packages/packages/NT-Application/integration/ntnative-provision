@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Explicit, declarative NT application provisioning; explicit verified EXE installation; no shell or MSI engine."""
+"""Explicit declarative NT provisioning, verified EXE and bounded MSI data installation."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import hashlib
@@ -238,7 +238,7 @@ def trusted_msiinfo_fd():
         os.close(fd)
 
 
-def msiinfo(package,*args,limit=MSI_TABLE_MAX):
+def system_msiinfo(package,*args,limit=MSI_TABLE_MAX):
     """Only call the distribution's msiinfo (libmsi/Wine-derived database
     parser), never Wine, msiexec, package-supplied code or shell commands."""
     def limits():
@@ -259,6 +259,232 @@ def msiinfo(package,*args,limit=MSI_TABLE_MAX):
             if result.returncode or len(data)>limit:
                 raise ValueError('msiinfo failed or exceeded its output limit: '+args[0])
             return data
+
+
+
+# Native, read-only CFB/MSI reader. No executable provider, guest token,
+# UID claim, DLL, shell or custom action is required. The staged MSI is
+# still hash-verified and all existing planner/publisher checks apply.
+_CFB_END=0xfffffffe
+_CFB_FREE=0xffffffff
+_CFB_FAT=0xfffffffd
+_CFB_DIF=0xfffffffc
+_MSI_ALPHABET='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._'
+_MSI_CLSID=bytes.fromhex('84100c0000000000c000000000000046')
+
+
+def _msi_require(ok,message):
+    if not ok: raise ValueError('native MSI: '+message)
+
+
+def _cfb_u32(raw,at):
+    return struct.unpack_from('<I',raw,at)[0]
+
+
+def _cfb_words(raw):
+    return tuple(v[0] for v in struct.iter_unpack('<I',raw))
+
+
+def _msi_stream_name(name):
+    result=[]
+    table=name.startswith('\u4840')
+    for ch in name[int(table):]:
+        n=ord(ch)
+        if 0x3800<=n<0x4800:
+            n-=0x3800
+            result.extend((_MSI_ALPHABET[n&63],_MSI_ALPHABET[n>>6]))
+        elif 0x4800<=n<0x4840:
+            result.append(_MSI_ALPHABET[n-0x4800])
+        else: result.append(ch)
+    return table,''.join(result)
+
+
+class NativeMsi:
+    """Bounded flat MSI database, CFB v3/v4. Unsupported encodings and
+    storage constructs fail closed; this is not a general OLE API."""
+    def __init__(self,raw):
+        require=_msi_require
+        require(512<=len(raw)<=MSI_MAX and raw[:8]==bytes.fromhex('d0cf11e0a1b11ae1'),'invalid CFB header')
+        major,order,shift,mini=struct.unpack_from('<4H',raw,26)
+        require((major,shift) in ((3,9),(4,12)) and order==0xfffe and mini==6,'unsupported CFB geometry')
+        ss=1<<shift
+        require(len(raw)%ss==0 and len(raw)>=2*ss and _cfb_u32(raw,56)==4096,'invalid CFB size')
+        sectors=len(raw)//ss-1
+        def sector(i):
+            require(0<=i<sectors,'sector outside file')
+            return raw[(i+1)*ss:(i+2)*ss]
+        fat_count=_cfb_u32(raw,44)
+        dif_count=_cfb_u32(raw,72)
+        # Bound table allocation even when a malicious header claims every
+        # sector is FAT. A small allowance covers reserved FAT capacity.
+        needed=(sectors+ss//4-1)//(ss//4)
+        require(0<fat_count<=min(sectors,needed+16),'invalid FAT size')
+        needed_dif=(max(0,fat_count-109)+ss//4-2)//(ss//4-1)
+        require(dif_count==needed_dif,'invalid DIFAT size')
+        dif=list(_cfb_words(raw[76:512]))
+        dif_ids=set()
+        nxt=_cfb_u32(raw,68)
+        for _ in range(dif_count):
+            require(nxt not in dif_ids,'DIFAT loop')
+            words=_cfb_words(sector(nxt));dif_ids.add(nxt)
+            dif.extend(words[:-1]);nxt=words[-1]
+        require(nxt==_CFB_END,'invalid DIFAT terminator')
+        fat_ids=[i for i in dif if i!=_CFB_FREE]
+        require(len(fat_ids)==fat_count and len(set(fat_ids))==fat_count and not set(fat_ids)&dif_ids,'invalid DIFAT entries')
+        fat=[]
+        for i in fat_ids: fat.extend(_cfb_words(sector(i)))
+        require(len(fat)>=sectors,'FAT does not cover file')
+        require(all(fat[i]==_CFB_FAT for i in fat_ids) and all(fat[i]==_CFB_DIF for i in dif_ids),'invalid reserved FAT entries')
+        used=set(fat_ids)|dif_ids
+        def chain(start,table,unit,read,claimed,limit,size=None):
+            data=[];n=start
+            expected=None if size is None else (size+unit-1)//unit
+            require(expected is None or expected<=limit,'stream exceeds bound')
+            while n!=_CFB_END:
+                require(0<=n<len(table) and n not in claimed and len(data)<limit,'invalid or shared stream chain')
+                if expected is not None: require(len(data)<expected,'long stream chain')
+                piece=read(n)
+                require(len(piece)==unit,'truncated sector')
+                claimed.add(n);data.append(piece);n=table[n]
+            require(expected is None or len(data)==expected,'short stream chain')
+            joined=b''.join(data)
+            return joined if size is None else joined[:size]
+        dir_count=_cfb_u32(raw,40)
+        require(major!=3 or dir_count==0,'invalid v3 directory count')
+        directory=chain(_cfb_u32(raw,48),fat,ss,sector,used,1024*1024//ss,
+                        dir_count*ss if major==4 else None)
+        require(128<=len(directory)<=1024*1024,'invalid directory size')
+        entries=[directory[i:i+128] for i in range(0,len(directory),128)]
+        root=entries[0]
+        require(root[66]==5 and root[80:96]==_MSI_CLSID and _cfb_u32(root,68)==_CFB_FREE and _cfb_u32(root,72)==_CFB_FREE,'not a flat MSI database')
+        def extent(e):
+            start,size=struct.unpack_from('<IQ',e,116)
+            require(size<=MSI_MAX,'oversized stream')
+            return start,size
+        ms,ml=extent(root)
+        require(ml%64==0,'invalid mini stream size')
+        mini_data=chain(ms,fat,ss,sector,used,sectors,ml)
+        mf_count=_cfb_u32(raw,64)
+        needed_mf=(ml//64+ss//4-1)//(ss//4)
+        require(mf_count<=min(sectors,needed_mf+16),'invalid mini FAT size')
+        mf=_cfb_words(chain(_cfb_u32(raw,60),fat,ss,sector,used,sectors,mf_count*ss))
+        mini_used=set()
+        def mini_sector(i):
+            require(i*64+64<=len(mini_data),'mini sector outside root')
+            return mini_data[i*64:i*64+64]
+        pending=[_cfb_u32(root,76)];seen=set()
+        self.streams={};names=set()
+        while pending:
+            i=pending.pop()
+            if i==_CFB_FREE: continue
+            require(0<i<len(entries) and i not in seen and len(seen)<512,'invalid directory tree')
+            seen.add(i);e=entries[i]
+            require(e[66]==2 and _cfb_u32(e,76)==_CFB_FREE,'nested storage or nonstream entry')
+            pending.extend((_cfb_u32(e,68),_cfb_u32(e,72)))
+            length=struct.unpack_from('<H',e,64)[0]
+            require(2<=length<=64 and length%2==0 and e[length-2:length]==b'\0\0','invalid stream name')
+            name=e[:length-2].decode('utf-16le')
+            require(name and '\0' not in name,'invalid stream name')
+            key=_msi_stream_name(name)
+            folded=(key[0],key[1].casefold())
+            require(folded not in names,'duplicate stream name')
+            names.add(folded)
+            start,size=extent(e)
+            if size==0:
+                require(start in (_CFB_END,_CFB_FREE),'invalid empty stream')
+                data=b''
+            elif size<4096:
+                data=chain(start,mf,64,mini_sector,mini_used,len(mf),size)
+            else:
+                data=chain(start,fat,ss,sector,used,sectors,size)
+            self.streams[key]=data
+        require(all(e[66]==0 or i==0 or i in seen for i,e in enumerate(entries)),'orphan directory entry')
+        pool=self.get(True,'_StringPool')
+        strings=self.get(True,'_StringData')
+        require(4<=len(pool)<=MSI_TABLE_MAX and len(pool)%4==0 and len(strings)<=MSI_TABLE_MAX,'invalid string pool')
+        codepage,flags=struct.unpack_from('<HH',pool)
+        require(flags==0 and codepage in (0,1252,65001),'unsupported MSI string encoding/reference width')
+        encoding={0:'ascii',1252:'cp1252',65001:'utf-8'}[codepage]
+        self.strings=[''];at=0
+        for length,refs in struct.iter_unpack('<HH',pool[4:]):
+            require(length!=0 or refs==0,'unsupported long MSI string')
+            require(at+length<=len(strings),'truncated string data')
+            value=strings[at:at+length].decode(encoding);at+=length
+            require(not any(c in value for c in ('\x00','\r','\n','\t')),'unsupported control character in MSI string')
+            self.strings.append(value if length else None)
+        require(at==len(strings),'unreferenced string data')
+        table_data=self.get(True,'_Tables')
+        require(len(table_data)%2==0 and len(table_data)<=512,'invalid table catalogue')
+        self.tables=[self.string(v[0]) for v in struct.iter_unpack('<H',table_data)]
+        require(all(MSI_ID.fullmatch(t) for t in self.tables) and len({t.casefold() for t in self.tables})==len(self.tables),'invalid table names')
+        self.schema={t:{} for t in self.tables}
+        columns=self.get(True,'_Columns')
+        require(len(columns)%8==0 and len(columns)<=65536,'invalid column catalogue')
+        count=len(columns)//8
+        for i in range(count):
+            tid,num,nid,typ=(struct.unpack_from('<H',columns,2*(i+j*count))[0] for j in range(4))
+            table,name=self.string(tid),self.string(nid)
+            num-=0x8000;typ-=0x8000
+            require(table in self.schema and MSI_ID.fullmatch(name) and 1<=num<=128 and num not in self.schema[table] and 0<=typ<0x8000,'invalid column definition')
+            self.schema[table][num]=(name,typ)
+        for table,cols in self.schema.items():
+            require(cols and set(cols)==set(range(1,len(cols)+1)) and len({n.casefold() for n,_ in cols.values()})==len(cols),'invalid table schema')
+        require(all(not is_table or name in self.schema or name in ('_Tables','_Columns','_StringPool','_StringData') for is_table,name in self.streams),'unlisted table stream')
+
+    def get(self,table,name):
+        _msi_require((table,name) in self.streams,'missing stream '+name)
+        return self.streams[table,name]
+
+    def string(self,index):
+        _msi_require(0<=index<len(self.strings) and self.strings[index] is not None,'invalid string reference')
+        return self.strings[index]
+
+    def export(self,table):
+        _msi_require(table in self.schema,'unknown table')
+        cols=[self.schema[table][i] for i in range(1,len(self.schema[table])+1)]
+        widths=[]
+        for _,typ in cols:
+            if typ&0x800:
+                _msi_require((typ&0xefff)!=0x900,'binary/object table column unsupported')
+                widths.append(2)
+            else:
+                width=typ&0xff
+                _msi_require(width in (2,4),'unsupported integer column')
+                widths.append(width)
+        data=self.streams.get((True,table),b'')
+        row_width=sum(widths)
+        _msi_require(len(data)<=MSI_TABLE_MAX and len(data)%row_width==0,'invalid table extent')
+        count=len(data)//row_width
+        _msi_require(count<=4096,'table row limit')
+        output=['\t'.join(n for n,_ in cols),'\t'.join('s' if t&0x800 else 'i' for _,t in cols),table]
+        offsets=[];offset=0
+        for w in widths: offsets.append(offset);offset+=w*count
+        total=sum(len(line)+1 for line in output)
+        for row in range(count):
+            values=[]
+            for (_,typ),w,off in zip(cols,widths,offsets):
+                v=int.from_bytes(data[off+w*row:off+w*(row+1)],'little')
+                value=self.string(v) if typ&0x800 else (str(v-(1<<(8*w-1))) if v else '')
+                values.append(value)
+            line='\t'.join(values)
+            total+=len(line.encode('utf-8'))+1
+            _msi_require(total<=MSI_TABLE_MAX,'table output bound')
+            output.append(line)
+        return ('\n'.join(output)+'\n').encode('utf-8')
+
+
+def msiinfo(package,*args,limit=MSI_TABLE_MAX):
+    """Native provider. Retain the strict external-provider admission
+    separately; an unmapped UID is never converted into host authority."""
+    with open(package,'rb') as stream:
+        raw=stream.read(MSI_MAX+1)
+    db=NativeMsi(raw)
+    if args==('tables',): data=('\n'.join(db.tables)+'\n').encode('utf-8')
+    elif len(args)==2 and args[0]=='export': data=db.export(args[1])
+    elif len(args)==2 and args[0]=='extract': data=db.get(False,args[1])
+    else: raise ValueError('unsupported native MSI operation')
+    _msi_require(len(data)<=limit,'output limit')
+    return data
 
 
 def msi_table(reader,package,name):
@@ -341,7 +567,7 @@ def msi_file_map(items,metadata):
 
 
 def msi_standard_plan(package,metadata,reader=msiinfo):
-    """Compile the supported declarative MSI install sequence using libmsi.
+    """Compile the supported declarative MSI install sequence using the native reader.
     No custom actions, conditions, external sources or arbitrary properties.
     Fail closed on any unsupported required action rather than skip it."""
     required={'Directory','Component','Feature','FeatureComponents','InstallExecuteSequence'}

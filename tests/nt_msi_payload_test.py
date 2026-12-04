@@ -16,12 +16,14 @@ TOOLS=Path(sys.argv.pop(1)).resolve()
 REQUIRE='--require-msitools' in sys.argv
 if REQUIRE: sys.argv.remove('--require-msitools')
 REFERENCE=None
+NATIVE='--native-fixtures' in sys.argv
+if NATIVE: sys.argv.remove('--native-fixtures')
 if '--reference-bundle' in sys.argv:
     i=sys.argv.index('--reference-bundle')
     if i+1>=len(sys.argv): raise SystemExit('missing reference bundle path')
     REFERENCE=load_bundle(sys.argv[i+1])
     del sys.argv[i:i+2]
-AVAILABLE=all(Path('/usr/bin',n).is_file() for n in
+AVAILABLE=NATIVE or all(Path('/usr/bin',n).is_file() for n in
               (('msiinfo',) if REFERENCE is not None else ('msiinfo','msibuild')))
 if REQUIRE and not AVAILABLE: raise SystemExit('msitools is required for MSI acceptance')
 if REQUIRE and os.geteuid()==0: raise SystemExit('run MSI acceptance as non-root')
@@ -47,7 +49,7 @@ class MsiPayload(unittest.TestCase):
     def select_fixture(self,variant):
         self.package=self.root/'fixture.msi'
         if REFERENCE is None:
-            data=generate_fixture(self.root/'generated',variant,self.env)
+            data=generate_fixture(self.root/'generated',variant,self.env,'native' if NATIVE else 'system')
         else:
             data=unpack(REFERENCE,variant)
         self.package.write_bytes(data)

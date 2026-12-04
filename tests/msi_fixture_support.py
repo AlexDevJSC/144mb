@@ -76,7 +76,7 @@ def diagnostics():
     except (OSError,StopIteration,ValueError): pass
     versions={}
     if shutil.which('rpm'):
-        versions['rpm']=short_command(['rpm','-q','msitools','libmsi','libgsf','glib2'])
+        versions['rpm']=short_command(['rpm','-q','msitools','libmsi1','libgsf','glib2'])
         for tool in ('msibuild','msiinfo'):
             versions[tool+'_owner']=short_command(['rpm','-qf','/usr/bin/'+tool])
     if shutil.which('dpkg-query'):
@@ -87,13 +87,20 @@ def diagnostics():
         versions['msibuild_libraries']=short_command(['ldd','/usr/bin/msibuild'])
     return {'kernel':platform.release(),'limits':limits,'memory':proc,'cgroup_memory':cgroup,'versions':versions}
 
-def generate_fixture(root,variant,env):
+def generate_fixture(root,variant,env,backend='system'):
     if variant not in NAMES: raise ValueError('unknown MSI fixture variant')
     root=Path(root)
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
     package=root/'fixture.msi'
     if package.exists(): raise ValueError('refuse to overwrite existing fixture')
+    idts=[];cabinets={}
+    if backend not in ('system','native','system-seeded'): raise ValueError('unknown fixture generator')
     def build(stage,*args):
+        if backend=='native':
+            if args[0]=='-i': idts.append(args[1])
+            elif args[0]=='-a': cabinets[args[1]]=args[2].read_bytes()
+            else: raise ValueError('unsupported native fixture operation')
+            return
         p=subprocess.run(['/usr/bin/msibuild',str(package),*map(str,args)],
                          env=env,capture_output=True,text=True,errors='replace',timeout=30)
         if p.returncode:
@@ -116,9 +123,19 @@ def generate_fixture(root,variant,env):
                      'Media\tDiskId\n'
                      '1\t1\t\t#payload.cab\t\t\n')
     package=root/'fixture.msi'
-    # Reopen the real database for each operation. Fedora's msibuild
-    # crashed during the combined import/import/stream invocation.
-    # Do not retry a partially modified database or skip acceptance.
+    # The system backend opens the database per operation. The native
+    # backend records the same logical inputs for independent generation.
+    # Never retry a partially modified external database.
+    if backend=='system-seeded':
+        # Avoid msibuild's initial commit of an empty database. Seed ONLY
+        # a distinguishable File row; msibuild must replace it and create
+        # every other table and CAB itself. Never seed final payload data.
+        from native_msi_fixture import database
+        seed=root/'seed';seed.mkdir(mode=0o700)
+        placeholder=seed/'File.idt'
+        placeholder.write_text('\n'.join(file.read_text().splitlines()[:3])+\
+                               '\nSeedOnly\tSeedOnly\tseed.bin\t1\t\t\t16384\t1\n')
+        package.write_bytes(database([placeholder],{}))
     build('import File', '-i', file)
     build('import Media', '-i', media)
     build('embed cabinet', '-a', 'payload.cab', cab)
@@ -143,6 +160,9 @@ def generate_fixture(root,variant,env):
         table.write_text('Action\tType\tSource\tTarget\ns72\ti2\tS72\tS255\nCustomAction\tAction\n'
                          'DoNotExecute\t51\tPROPERTY\tvalue\n')
         build('import CustomAction', '-i', table)
+    if backend=='native':
+        from native_msi_fixture import database
+        package.write_bytes(database(idts,cabinets))
     data=package.read_bytes()
     if not MAGIC==data[:8] or not 512<=len(data)<=MAX_MSI:
         raise ValueError('invalid synthetic CFB/MSI fixture')
@@ -209,6 +229,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=('generate','diagnose','read'))
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--backend',choices=('system','native','system-seeded'),default='system')
     parser.add_argument('--reference-bundle',type=Path)
     args=parser.parse_args()
     if args.mode=='read':
@@ -224,18 +245,18 @@ def main():
             variants=NAMES if args.mode=='generate' else ('payload',)
             fixtures={}
             for name in variants:
-                data=generate_fixture(root/name,name,env)
+                data=generate_fixture(root/name,name,env,args.backend)
                 fixtures[name]={'bytes':len(data),'sha256':digest(data),
                                 'zlib_base64':base64.b64encode(zlib.compress(data,9)).decode('ascii')}
             if args.mode=='generate':
                 if not args.output: raise ValueError('--output required for generate')
                 rev=subprocess.check_output(['git','rev-parse','HEAD'],text=True,timeout=10).strip()
                 bundle={'schema':1,'payload_sha256':digest(DATA),'generator_commit':rev,
-                        'generator_environment':evidence,'fixtures':fixtures}
+                        'generator_environment':evidence,'generator_backend':args.backend,'fixtures':fixtures}
                 args.output.parent.mkdir(parents=True,exist_ok=True)
                 args.output.write_text(json.dumps(bundle,sort_keys=True,separators=(',',':'))+'\n',encoding='ascii')
                 load_bundle(args.output)
-            print('MSI_GENERATOR=PASS',flush=True)
+            print('MSI_GENERATOR=PASS backend='+args.backend,flush=True)
             return 0
     except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as e:
         print('MSI_GENERATOR=FAIL '+str(e)[:3200],flush=True)

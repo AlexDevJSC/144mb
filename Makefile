@@ -1708,23 +1708,32 @@ check-fs4-snapshot:
 $(BUILD_DIR)/runtime-exports.o $(BUILD_DIR)/runtime-automation.o: src/runtime/automation.h
 
 
-# Actual CFB/MSI fixture via distribution msitools. Optional in local
-# builds, required by the dedicated non-root CI job.
+# Native CFB/MSI fixtures and installer assertions. The distribution
+# msitools generator/reader remains an independent differential probe.
 .PHONY: check-nt-msi-payload check-nt-msi-payload-required
 check-nt-msi-payload check-nt-msi-payload-required: $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-registry
 check-nt-msi-payload:
-	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)"
-# Physical acceptance uses CI-verified, hash-pinned bytes. Report generator
-# failure independently; reader and all installer assertions remain required.
+	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/test_native_msi.py
+	python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --native-fixtures
+# Physical acceptance uses pinned and independently generated native bytes.
+# External generator failure remains visible; reader and both engine runs gate.
 MSI_REFERENCE_BUNDLE := tests/reference/msi-reference.json
 check-nt-msi-payload-required:
 	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/test_msi_provider_trust.py
-	@generator=0; reader=0; engine=0; \
+	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/test_native_msi.py
+	@generator=0; reader=0; engine=0; native=0; recovery=0; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py diagnose || generator=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msi_fixture_support.py read --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || reader=$$?; \
 	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --reference-bundle "$(MSI_REFERENCE_BUNDLE)" || engine=$$?; \
-	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s\n' "$$generator" "$$reader" "$$engine"; \
-	    test "$$reader" = 0 && test "$$engine" = 0
+	    PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/nt_msi_payload_test.py "$(BUILD_DIR)" --require-msitools --native-fixtures || native=$$?; \
+	    PYTHONDONTWRITEBYTECODE=1 python3 tests/msibuild_recovery.py || recovery=$$?; \
+	    printf 'MSI_RESULT GENERATOR=%s READER=%s ENGINE=%s NATIVE_GENERATOR_ENGINE=%s EXTERNAL_RECOVERY=%s\n' "$$generator" "$$reader" "$$engine" "$$native" "$$recovery"; \
+	    test "$$reader" = 0 && test "$$engine" = 0 && test "$$native" = 0 && test "$$recovery" = 0
+
+# Independent external-generator recovery gate, no privileged operations.
+.PHONY: check-msibuild-recovery
+check-msibuild-recovery:
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/msibuild_recovery.py
 
 # Independent toolchain probe; no installer code or guest privilege changes.
 .PHONY: diagnose-nt-msi-generator
