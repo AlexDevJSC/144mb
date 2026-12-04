@@ -331,6 +331,7 @@ def install_new(api,src,ident,expected=None,*,native_metadata=True):
                     result=scan(src,df,native_metadata=native_metadata)
                     if expected is not None: need(result==expected,'snapshot integrity mismatch')
                     need(scan(src,native_metadata=native_metadata)==result,'source changed after copy')
+                    need(scan(df,native_metadata=native_metadata)==result,'destination metadata or data mismatch')
                 finally: os.close(df)
                 os.fsync(with_fd)
             finally: os.close(with_fd)
@@ -354,7 +355,9 @@ def main(argv=None):
         if a.action=='backup':
             with profile_source(api,app) as src, api['directory'](state,('nt-native-snapshots',),True) as parent, stage(parent,snapshot) as dest:
                 os.mkdir('C:',0o700,dir_fd=dest); df=os.open('C:',DIR,dir_fd=dest)
-                try: result=scan(src,df); need(scan(src)==result,'source changed after copy')
+                try:
+                    result=scan(src,df); need(scan(src)==result,'source changed after copy')
+                    need(scan(df)==result,'snapshot metadata or data mismatch')
                 finally: os.close(df)
                 manifest_write(dest,result)
         elif a.action in ('verify','restore-new'):

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #define _GNU_SOURCE
 #include "sync.h"
+#include "nt_mutant_state.h"
+#include "nt_mutant_acl.h"
 #include "child_process.h"
 #include "thread_broker_registry.h"
 #include "thread_broker_ipc.h"
@@ -103,9 +105,7 @@ struct waitable {
     bool child_guest, remote_guest, terminate_at_start, self_process;
     uint64_t remote_broker_capability, remote_broker_generation;
     int32_t semaphore_count, semaphore_maximum;
-    int32_t mutant_count; /* 1 free, 0 first acquisition, negative recursive */
-    uint32_t mutant_owner; /* live host TID, never a guest supplied value */
-    bool mutant_abandoned;
+    struct nt_mutant_state mutant; /* canonical state under wait_lock */
     bool brokered;
     struct nt_broker_resource broker;
     uintptr_t teb_base;
@@ -1390,11 +1390,11 @@ static struct waitable *open_named_alias(struct waitable *state, uint32_t access
 
 static uint32_t mutant_access(uint32_t access)
 {
-    uint32_t rights=access & ~UINT32_C(0xf2000000);
-    if(access & UINT32_C(0x80000000)) rights|=READ_CONTROL|1u;
-    if(access & UINT32_C(0x40000000)) rights|=READ_CONTROL;
-    if(access & UINT32_C(0x20000000)) rights|=READ_CONTROL|SYNCHRONIZE;
-    if(access & UINT32_C(0x12000000)) rights|=0x1f0001u;
+    /* Preserve historical local no-descriptor MAXIMUM_ALLOWED policy.
+     * The separate ACL admission helper rejects that request pending
+     * an authenticated maximum-grant contract. */
+    uint32_t rights=nt_mutant_map_generic(access&~UINT32_C(0x02000000));
+    if(access&UINT32_C(0x02000000))rights|=NT_MUTANT_ALL_ACCESS;
     return rights;
 }
 
@@ -1962,8 +1962,7 @@ static nt_status mutant_open_create(uintptr_t *out,uint32_t access,
         if(!m)status=NT_STATUS_NO_MEMORY;
         else{
             m->access=rights;m->handle_flags=inherit?1u:0u;
-            m->mutant_count=initial?0:1;
-            m->mutant_owner=initial?(uint32_t)gettid():0;
+            nt_mutant_init(&m->mutant,initial?(uint32_t)gettid():0);
             if(normalized[0])memcpy(m->object_name,normalized,strlen(normalized)+1);
             status=NT_STATUS_SUCCESS;
         }
@@ -1993,8 +1992,8 @@ nt_status NT_MS_ABI nt_NtQueryMutant(uintptr_t h,uint32_t cls,void *buf,uint32_t
     else if(!(e->access&1u))status=NT_STATUS_ACCESS_DENIED;
     else{
         const struct waitable *m=wait_state(e);
-        int32_t count=m->mutant_count;
-        uint8_t owned=m->mutant_owner==(uint32_t)gettid(),abandoned=m->mutant_abandoned;
+        int32_t count=m->mutant.count;
+        uint8_t owned=m->mutant.owner==(uint32_t)gettid(),abandoned=m->mutant.abandoned;
         /* Windows writes the six fields' bytes only; two padding bytes
          * retain the caller's sentinel. ReturnLength is success-only. */
         memcpy(buf,&count,4);memcpy((uint8_t *)buf+4,&owned,1);
@@ -2013,11 +2012,10 @@ nt_status NT_MS_ABI nt_NtReleaseMutant(uintptr_t h,int32_t *previous)
     else {
         struct waitable *m=wait_state(e);
         /* SYNCHRONIZE-only handles can release if caller owns the object. */
-        if(m->mutant_owner!=(uint32_t)gettid())status=(nt_status)UINT32_C(0xc0000046);
-        else{
-            if(previous)*previous=m->mutant_count;
-            if(++m->mutant_count==1){m->mutant_owner=0;notify_wait_changed();}
-        }
+        const enum nt_mutant_transition r=nt_mutant_release(&m->mutant,(uint32_t)gettid(),previous);
+        if(r==NT_MUTANT_NOT_OWNER)status=(nt_status)UINT32_C(0xc0000046);
+        else if(r!=NT_MUTANT_OK)status=NT_STATUS_UNSUCCESSFUL;
+        else if(m->mutant.count==1)notify_wait_changed();
     }
     pthread_mutex_unlock(&wait_lock);return status;
 }
@@ -2293,7 +2291,7 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
         struct waitable *state = wait_state(objects[i]);
         bool ready = state->brokered ?
             ((struct nt_broker_sync_state *)state->broker.state)->count > 0 :
-            state->kind == MUTANT ? (state->mutant_count==1 || state->mutant_owner==owner) : state->signaled;
+            state->kind == MUTANT ? nt_mutant_preflight(&state->mutant,owner)!=NT_MUTANT_BUSY : state->signaled;
         if (ready) {
             if (!signaled)
                 first = i;
@@ -2308,9 +2306,16 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
     /* Preflight recursion overflow before consuming any other object. */
     for(uint32_t i=start;i<end;++i){
         struct waitable *state=wait_state(objects[i]);
-        if(state->kind==MUTANT && state->mutant_count==INT32_MIN){
-            result=(nt_status)UINT32_C(0xc0000191); /* STATUS_MUTANT_LIMIT_EXCEEDED */
-            goto finish;
+        if(state->kind==MUTANT){
+            const enum nt_mutant_transition r=nt_mutant_preflight(&state->mutant,owner);
+            if(r==NT_MUTANT_LIMIT){
+                result=(nt_status)UINT32_C(0xc0000191); /* STATUS_MUTANT_LIMIT_EXCEEDED */
+                goto finish;
+            }
+            if(r!=NT_MUTANT_OK && r!=NT_MUTANT_ABANDONED){
+                result=NT_STATUS_UNSUCCESSFUL;
+                goto finish;
+            }
         }
     }
     for (uint32_t i = start; i < end; ++i) {
@@ -2322,10 +2327,9 @@ static nt_status check_wait_objects(struct waitable *const *objects, uint32_t co
                 --shared->count;
         } else {
             if (objects[i]->kind == MUTANT) {
-                if(state->mutant_abandoned && abandoned==count) abandoned=i;
-                state->mutant_abandoned=false;
-                state->mutant_owner=owner;
-                --state->mutant_count;
+                /* Distinct canonical objects, all preflighted while locked. */
+                if(nt_mutant_acquire(&state->mutant,owner)==NT_MUTANT_ABANDONED && abandoned==count)
+                    abandoned=i;
             }
             if (objects[i]->kind == EVENT && !state->manual)
                 state->signaled = false;
@@ -3199,9 +3203,8 @@ static void finish_thread(struct nt_guest_thread *guest, bool attached)
     const uint32_t owner=(uint32_t)gettid();
     for(size_t i=0;i<WAITABLE_COUNT;++i){
         struct waitable *m=&waitables[i];
-        if(m->kind==MUTANT && !m->shared && (m->refs||m->links) && m->mutant_owner==owner){
-            m->mutant_owner=0;m->mutant_count=1;m->mutant_abandoned=true;
-        }
+        if(m->kind==MUTANT && !m->shared && (m->refs||m->links))
+            (void)nt_mutant_abandon(&m->mutant,owner);
     }
     running_thread->signaled = true;
     release_waitable(running_thread);

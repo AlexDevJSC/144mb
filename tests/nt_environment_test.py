@@ -155,7 +155,7 @@ class Environment(unittest.TestCase):
         self.reg('apply','demo','--offline-confirm')
         leases=self.drive('demo')/':ntnative-file-leases';leases.mkdir(mode=0o700)
         gate=leases/'1-2';gate.touch(mode=0o600)
-        script='import fcntl,sys; f=open(sys.argv[1],"r+b"); fcntl.lockf(f,fcntl.LOCK_EX,1,4096); print("locked",flush=True); sys.stdin.read()'
+        script='import fcntl,struct,sys; f=open(sys.argv[1],"r+b"); fcntl.fcntl(f,fcntl.F_OFD_SETLK,struct.pack("@hhqqi",fcntl.F_WRLCK,0,4096,1,0)); print("locked",flush=True); sys.stdin.read()'
         with subprocess.Popen([sys.executable,'-c',script,str(gate)],stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE,text=True) as child:
             try:

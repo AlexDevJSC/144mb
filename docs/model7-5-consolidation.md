@@ -26,6 +26,21 @@ This increment implements a bounded offline native FS4 snapshot adapter:
   trust and offline tests retained. This is artifact SHA256, not SPKI
   pinning and not a Schannel implementation.
 
+## Additional functional foundations
+
+The existing local MUTANT now uses the common transition core in
+nt_mutant_state.h (preflight, acquire, recursive release, abandon,
+limit and invalid-state checks). The core accepts 64-bit owner identities
+but current local owner remains host TID; this is not remote identity
+registration. The same wait_lock and atomic wait preflight are retained.
+The generic rights mapping is reused by local access and a separately
+tested ACL admission helper. That helper accepts only a caller-authenticated
+token, rejects MAXIMUM_ALLOWED rather than guessing, and is not wired to
+a guest or broker IPC entrypoint. make check-nt-mutant-state exercises
+owner generation distinction, recursion, abandonment, denial and malformed
+SD. No cross-process MUTANT is exposed. Source and destination manifests
+are compared after each metadata copy; live OFD leases tested directly.
+
 ## Remaining contracts (not implemented by this increment)
 
 M75-SYNC: complete Windows 88-case differential (13 existing emitter
