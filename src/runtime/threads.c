@@ -2029,6 +2029,7 @@ static nt_status mutant_win_name(const uint16_t *name,uint16_t native[128],
 {
     static const uint16_t prefix[]={92,'B','a','s','e','N','a','m','e','d','O','b','j','e','c','t','s',92};
     if(!name||!*name)return NT_STATUS_SUCCESS;
+    if(nt_runtime_wide_length(name,128)>=127)return NT_STATUS_INVALID_PARAMETER;
     struct nt_guest_unicode_string raw=win_event_string(name);
     if(raw.length>=254)return NT_STATUS_INVALID_PARAMETER;
     char normalized[128];
@@ -2074,6 +2075,30 @@ uintptr_t NT_MS_ABI nt_OpenMutexW(uint32_t access,int32_t inherit,const uint16_t
     if(status!=NT_STATUS_SUCCESS)nt_SetLastError(nt_runtime_nt_error(status));
     return h;
 }
+
+/* ANSI wrappers use the established process ACP, then the same local
+ * object namespace and rights as W. Non-ASCII names remain explicitly
+ * unsupported by named_object_name until the Unicode contract is ready. */
+static bool mutant_ansi_name(const char *name,uint16_t wide[128])
+{
+    const size_t n=strnlen(name,128);
+    if(n>=127){nt_SetLastError(NT_ERROR_INVALID_PARAMETER);return false;}
+    return nt_MultiByteToWideChar(0,0,name,(int32_t)n+1,wide,128)>0;
+}
+uintptr_t NT_MS_ABI nt_CreateMutexA(const void *security,int32_t initial,const char *name)
+{
+    uint16_t wide[128];
+    if(name&&!mutant_ansi_name(name,wide))return 0;
+    return nt_CreateMutexW(security,initial,name?wide:NULL);
+}
+uintptr_t NT_MS_ABI nt_OpenMutexA(uint32_t access,int32_t inherit,const char *name)
+{
+    uint16_t wide[128];
+    if(!name)return nt_OpenMutexW(access,inherit,NULL);
+    if(!mutant_ansi_name(name,wide))return 0;
+    return nt_OpenMutexW(access,inherit,wide);
+}
+
 int32_t NT_MS_ABI nt_ReleaseMutex(uintptr_t h)
 {
     nt_status status=nt_NtReleaseMutant(h,NULL);

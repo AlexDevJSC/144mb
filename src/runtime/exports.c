@@ -451,7 +451,7 @@ static const struct runtime_export kernel32_exports[] = {
     WIN_EXPORT(CreateSemaphoreW),
     WIN_EXPORT(OpenSemaphoreW),
     WIN_EXPORT(ReleaseSemaphore),
-    WIN_EXPORT(CreateMutexW), WIN_EXPORT(OpenMutexW), WIN_EXPORT(ReleaseMutex),
+    WIN_EXPORT(CreateMutexW), WIN_EXPORT(CreateMutexA), WIN_EXPORT(OpenMutexW), WIN_EXPORT(OpenMutexA), WIN_EXPORT(ReleaseMutex),
     WIN_EXPORT(CreateFile2),
     WIN_EXPORT(CreateFileW),
     WIN_EXPORT(CreateHardLinkW),
