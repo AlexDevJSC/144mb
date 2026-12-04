@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 import json, os, shutil, struct, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
+import runpy
+from unittest.mock import patch
 SRC=Path(sys.argv.pop(1)).resolve()
 class Lifecycle(unittest.TestCase):
     def setUp(self):
@@ -24,6 +26,33 @@ class Lifecycle(unittest.TestCase):
             if json.loads(self.call('session','status','demo'))['running']: return
             time.sleep(.03)
         self.fail('session not running')
+    def test_atomic_publication_single_link_and_no_replace(self):
+        api=runpy.run_path(str(self.bin/'ntnative-profile'))
+        fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY)
+        self.addCleanup(os.close,fd)
+        real_fsync=os.fsync
+        observed=[]
+        def inspect_sync(target):
+            if target == fd and (self.root/'record').exists():
+                info=os.stat('record',dir_fd=fd,follow_symlinks=False)
+                observed.append(info.st_nlink)
+                self.assertEqual(api['read'](fd,'record'),b'first')
+            return real_fsync(target)
+        # Observe the exact publication window before the directory sync.
+        # Old link/unlink publication exposes st_nlink=2 here.
+        with patch.object(os,'fsync',side_effect=inspect_sync):
+            api['publish'](fd,'record',b'first')
+        self.assertEqual(observed,[1])
+        with self.assertRaises(FileExistsError):
+            api['publish'](fd,'record',b'second')
+        self.assertEqual(api['read'](fd,'record'),b'first')
+        self.assertFalse(any(x.name.startswith('.tmp-') for x in self.root.iterdir()))
+        os.link(self.root/'record',self.root/'alias')
+        with self.assertRaises(ValueError):
+            api['read'](fd,'record')
+        (self.root/'alias').unlink()
+        api['publish'](fd,'record',b'updated',replace=True)
+        self.assertEqual(api['read'](fd,'record'),b'updated')
     def test_stats_and_queue(self):
         p=self.start(); self.wait_active(); self.call('session','run','demo',code=2)
         q=self.start('--queue-timeout','4'); self.assertEqual(p.wait(timeout=6),0); self.assertEqual(q.wait(timeout=6),0)
