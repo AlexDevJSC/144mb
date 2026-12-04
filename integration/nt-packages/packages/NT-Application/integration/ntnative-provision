@@ -138,7 +138,8 @@ def check_postconditions(manifest,expected):
 
 def install_new_profile(env,deps,launch,cfg,target,arguments,new_id,expected,*,steps=None):
     """Run on a disposable copy, publish a new app only after successful
-    exit and explicit file hashes. Managed FS4 metadata is not copied.
+    exit and explicit file hashes. Offline snapshots transfer only validated
+    local FS4 data metadata; supervised/security metadata remains rejected.
     Never mutate the original or replace an existing destination."""
     ident=cfg['app_id']
     if new_id==ident: raise ValueError('destination must be a different app')

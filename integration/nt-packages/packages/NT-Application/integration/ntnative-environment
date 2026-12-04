@@ -7,6 +7,8 @@ import fcntl
 import hashlib
 import json
 import os
+import re
+import struct
 from pathlib import Path
 import runpy
 import secrets
@@ -14,7 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
 MAX_ENTRIES = 20000
 MAX_BYTES = 2 * 1024**3
@@ -43,11 +45,12 @@ def mount(fd):
     raise ValueError('mount identity unavailable')
 
 
-def check_node(fd, mount_id, directory):
+def check_node(fd, mount_id, directory, *, data_metadata=False):
     s = os.fstat(fd)
     need(mount(fd) == mount_id, 'nested mount forbidden')
     need(s.st_uid == os.geteuid() and not s.st_mode & 0o7022, 'unsafe owner or mode')
-    need(not (set(os.listxattr(fd)) - {'security.selinux'}), 'extended metadata present: use storage authority')
+    if not data_metadata:
+        need(not (set(os.listxattr(fd)) - {'security.selinux'}), 'extended metadata present: use storage authority')
     if directory:
         need(stat.S_ISDIR(s.st_mode) and s.st_mode & 0o700 == 0o700, 'directory must be owner rwx')
     else:
@@ -59,40 +62,157 @@ def unchanged(a,b):
     return (a.st_dev,a.st_ino,a.st_mode,a.st_uid,a.st_gid,a.st_nlink,a.st_size,a.st_mtime_ns,a.st_ctime_ns) == (b.st_dev,b.st_ino,b.st_mode,b.st_uid,b.st_gid,b.st_nlink,b.st_size,b.st_mtime_ns,b.st_ctime_ns)
 
 
-def scan(src, dst=None):
-    """Scan or copy pinned directories; never follow links, mounts or NT metadata."""
+
+# Native offline snapshot adapter for the existing FS4 local backing.
+# No permission metadata is imported. FS4 supervised profiles still fail
+# offline(). Only these explicitly understood data attributes are portable.
+LEASE_DIR=':ntnative-file-leases'
+DOS83='user.ntnative.dos83'
+WINATTR='user.ntnative.winattrs'
+BIRTHTIME='user.ntnative.birthtime'
+LEASE_NAME=re.compile(r'[0-9a-f]{1,16}-[0-9a-f]{1,16}\Z')
+ALIAS=re.compile(rb'[A-Z0-9_$-]+~[0-9]+(?:\.[A-Z0-9_$-]{1,3})?\x00\Z')
+
+def dos83_key(parent,name):
+    # Existing local FS4 directory-entry key in dos83_alias.inc.
+    # Rebase only the parent inode fields; do not copy raw keys.
+    h1=0xcbf29ce484222325;h2=0x84222325cbf29ce4
+    for v in os.fsencode(name):
+        c=v+32 if 65<=v<=90 else v
+        h1=((h1^c)*0x100000001b3)&0xffffffffffffffff
+        h2=((h2^(c^0xa5))*0x100000001b3)&0xffffffffffffffff
+    s=os.fstat(parent)
+    return f'{DOS83}.{s.st_dev:016x}.{s.st_ino:016x}.{h1:016x}.{h2:016x}'
+
+def metadata(fd,parent,name):
+    names=set(os.listxattr(fd))-{'security.selinux'}
+    key=dos83_key(parent,name)
+    need(names<={key,DOS83,WINATTR,BIRTHTIME},'unsupported extended metadata: use storage authority')
+    result={}
+    if key in names:
+        alias=os.getxattr(fd,key)
+        need(3<=len(alias)<=13 and ALIAS.fullmatch(alias) and
+             len(alias[:-1].split(b'.')[0])<=8,'invalid DOS83 alias')
+        result['dos83']=alias.hex()
+    if DOS83 in names:
+        legacy=os.getxattr(fd,DOS83)
+        need('dos83' in result and legacy.hex()==result['dos83'] and
+             stat.S_ISREG(os.fstat(fd).st_mode),'unbound legacy DOS83 alias')
+        result['dos83_legacy']=True
+    if WINATTR in names:
+        raw=os.getxattr(fd,WINATTR)
+        need(len(raw)==4 and not int.from_bytes(raw,'little')&~0x26,'invalid Windows attributes')
+        result['winattrs']=raw.hex()
+    if BIRTHTIME in names:
+        raw=os.getxattr(fd,BIRTHTIME)
+        need(len(raw)==8 and int.from_bytes(raw,'little')!=0,'invalid Windows birthtime')
+        result['birthtime']=raw.hex()
+    return result
+
+def write_metadata(fd,parent,name,values):
+    if 'dos83' in values:
+        raw=bytes.fromhex(values['dos83'])
+        os.setxattr(fd,dos83_key(parent,name),raw,os.XATTR_CREATE)
+        if values.get('dos83_legacy'):
+            os.setxattr(fd,DOS83,raw,os.XATTR_CREATE)
+    for field,key in (('winattrs',WINATTR),('birthtime',BIRTHTIME)):
+        if field in values:os.setxattr(fd,key,bytes.fromhex(values[field]),os.XATTR_CREATE)
+
+def lease_registry(root,mnt,locks):
+    """Verify quiescent inode-bound coordination state, not guest data.
+    Retain gate + record locks through the scan. Never unlink the source.
+    Only the exact private root directory is recognized. New destination
+    creates its own leases and WAL on first use."""
+    fd=os.open(LEASE_DIR,DIR,dir_fd=root)
+    locks.callback(os.close,fd)
+    before=check_node(fd,mnt,True)
+    need(not before.st_mode&0o077,'unsafe lease directory permissions')
+    names=os.listdir(fd)
+    need(len(names)<=256,'lease registry exceeds offline snapshot bound')
+    for name in sorted(names):
+        wal=name=='dos83-rename-v1.wal'
+        need(wal or LEASE_NAME.fullmatch(name),'unknown internal lease metadata')
+        gate=os.open(name,os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
+        locks.callback(os.close,gate)
+        s=check_node(gate,mnt,False)
+        need(not s.st_mode&0o077,'unsafe lease record permissions')
+        # flock serializes FS4 gate mutations. POSIX record locks conflict
+        # with the runtime's OFD leases, including beyond EOF.
+        fcntl.flock(gate,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.lockf(gate,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        s=check_node(gate,mnt,False)
+        if wal:
+            need(s.st_size==0,'pending DOS83 WAL: recover through FS4')
+        else:
+            need(s.st_size<=4096 and s.st_size%8==0,
+                 'pending or unsupported lease metadata: recover through FS4')
+            # Runtime writes 8-byte access/share slots below offset 4096.
+            # No durable pending disposition is admitted by this adapter.
+        os.fsync(gate)
+        need(unchanged(s,check_node(gate,mnt,False)),'lease record changed')
+    os.fsync(fd)
+    need(unchanged(before,check_node(fd,mnt,True)),'lease registry changed')
+    return fd,before
+
+
+def scan(src, dst=None, *, native_metadata=True):
+    """Copy pinned data and bounded native metadata; never follow links or mounts."""
     mnt = mount(src)
     entries = []
     total = 0
+    with ExitStack() as locks:
+        return scan_tree(src,dst,mnt,entries,total,native_metadata,locks)
+
+
+def scan_tree(src,dst,mnt,entries,total,native_metadata,locks):
     def walk(sfd, dfd, prefix, depth):
         nonlocal total
         need(depth <= 64, 'tree too deep')
-        start = check_node(sfd, mnt, True)
+        start = check_node(sfd, mnt, True, data_metadata=native_metadata and depth>0)
         with os.scandir(sfd) as it:
             names = []
             for item in it:
                 need(len(names) < MAX_ENTRIES, 'too many directory entries')
                 names.append(item.name)
+        aliases=set()
+        real_names={n.casefold() for n in names}
         folded = set()
+        registry=None
         for name in sorted(names):
+            if native_metadata and depth==0 and name==LEASE_DIR:
+                registry=lease_registry(sfd,mnt,locks)
+                continue
             key = name.casefold()
             need(key not in folded, 'case-fold collision')
             folded.add(key)
-            need(name not in ('.','..') and not key.startswith(('dos83-','.ntdep-','.ntnative','.reg-','.stage-')) and not any(ord(c)<32 or c in '\\:*?"<>|' for c in name), 'unsupported NT name or internal metadata')
+            need(name not in ('.','..') and not key.startswith(('dos83-','.ntdep-','.ntnative','.reg-','.stage-')), 'reserved internal metadata name')
+            need(not any(ord(c)<32 or c in '\\:*?"<>|' for c in name), 'unsupported NT name syntax')
             path = prefix + name
             need(len(path.encode('utf-8')) <= 4096 and len(entries) < MAX_ENTRIES, 'tree bound exceeded')
             info = os.stat(name, dir_fd=sfd, follow_symlinks=False)
+            def capture(fd):
+                values=metadata(fd,sfd,name) if native_metadata else {}
+                if 'dos83' in values:
+                    alias=bytes.fromhex(values['dos83'])[:-1].decode('ascii').casefold()
+                    need(alias not in real_names and alias not in aliases,'DOS83 alias collision')
+                    aliases.add(alias)
+                return values
             if stat.S_ISDIR(info.st_mode):
                 sf = os.open(name, DIR, dir_fd=sfd)
                 df = None
                 try:
-                    before = check_node(sf,mnt,True)
+                    before = check_node(sf,mnt,True,data_metadata=native_metadata)
                     need(unchanged(info,before), 'source changed')
-                    entries.append([path,'dir',stat.S_IMODE(before.st_mode)])
+                    values=capture(sf)
+                    row=[path,'dir',stat.S_IMODE(before.st_mode)]
+                    if values:row.append(values)
+                    entries.append(row)
                     if dfd is not None:
                         os.mkdir(name,0o700,dir_fd=dfd); df=os.open(name,DIR,dir_fd=dfd)
                     walk(sf,df,path+'/',depth+1)
+                    need(unchanged(before,check_node(sf,mnt,True,data_metadata=native_metadata)), 'source directory changed')
                     if df is not None:
+                        if values:write_metadata(df,dfd,name,values)
                         os.fchmod(df,stat.S_IMODE(before.st_mode)); os.fsync(df)
                 finally:
                     if df is not None: os.close(df)
@@ -101,8 +221,9 @@ def scan(src, dst=None):
                 sf = os.open(name,FILE,dir_fd=sfd)
                 df = None
                 try:
-                    before=check_node(sf,mnt,False)
+                    before=check_node(sf,mnt,False,data_metadata=native_metadata)
                     need(unchanged(info,before), 'source changed')
+                    values=capture(sf)
                     total += before.st_size; need(total <= MAX_BYTES, 'snapshot exceeds 2 GiB')
                     if dfd is not None:
                         df=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=dfd)
@@ -116,16 +237,22 @@ def scan(src, dst=None):
                             view=memoryview(chunk)
                             while view:
                                 n=os.write(df,view); need(n>0,'short write'); view=view[n:]
-                    need(count==before.st_size and unchanged(before,check_node(sf,mnt,False)),'source changed while copying')
-                    entries.append([path,'file',stat.S_IMODE(before.st_mode),count,h.hexdigest()])
+                    need(count==before.st_size and unchanged(before,check_node(sf,mnt,False,data_metadata=native_metadata)),'source changed while copying')
+                    row=[path,'file',stat.S_IMODE(before.st_mode),count,h.hexdigest()]
+                    if values:row.append(values)
+                    entries.append(row)
                     if df is not None:
+                        if values:write_metadata(df,dfd,name,values)
                         os.fchmod(df,stat.S_IMODE(before.st_mode)); os.fsync(df)
                 finally:
                     if df is not None: os.close(df)
                     os.close(sf)
             else:
                 raise ValueError('links and special files are unsupported: ' + path)
-        need(unchanged(start,check_node(sfd,mnt,True)), 'source directory changed')
+        if registry is not None:
+            rfd,prior=registry
+            need(unchanged(prior,check_node(rfd,mnt,True)),'lease registry changed during copy')
+        need(unchanged(start,check_node(sfd,mnt,True,data_metadata=native_metadata and depth>0)), 'source directory changed')
         if dfd is not None: os.fsync(dfd)
     walk(src,dst,'',0)
     return {'schema':1,'entries':entries,'bytes':total}
@@ -192,7 +319,7 @@ def profile_source(api, ident):
         yield fd
 
 
-def install_new(api,src,ident,expected=None):
+def install_new(api,src,ident,expected=None,*,native_metadata=True):
     with api['directory'](api['xdg']('XDG_STATE_HOME','.local/state'),('nt-native-apps',),True) as parent:
         with stage(parent,ident) as app:
             os.mkdir('nt-native-linux',0o700,dir_fd=app)
@@ -201,9 +328,10 @@ def install_new(api,src,ident,expected=None):
                 os.mkdir('C:',0o700,dir_fd=with_fd)
                 df=os.open('C:',DIR,dir_fd=with_fd)
                 try:
-                    result=scan(src,df)
+                    result=scan(src,df,native_metadata=native_metadata)
                     if expected is not None: need(result==expected,'snapshot integrity mismatch')
-                    need(scan(src)==result,'source changed after copy')
+                    need(scan(src,native_metadata=native_metadata)==result,'source changed after copy')
+                    need(scan(df,native_metadata=native_metadata)==result,'destination metadata or data mismatch')
                 finally: os.close(df)
                 os.fsync(with_fd)
             finally: os.close(with_fd)
@@ -227,7 +355,9 @@ def main(argv=None):
         if a.action=='backup':
             with profile_source(api,app) as src, api['directory'](state,('nt-native-snapshots',),True) as parent, stage(parent,snapshot) as dest:
                 os.mkdir('C:',0o700,dir_fd=dest); df=os.open('C:',DIR,dir_fd=dest)
-                try: result=scan(src,df); need(scan(src)==result,'source changed after copy')
+                try:
+                    result=scan(src,df); need(scan(src)==result,'source changed after copy')
+                    need(scan(df)==result,'snapshot metadata or data mismatch')
                 finally: os.close(df)
                 manifest_write(dest,result)
         elif a.action in ('verify','restore-new'):
@@ -244,9 +374,9 @@ def main(argv=None):
             with api['directory'](root,(),False) as src:
                 c=os.open('drive_c',DIR,dir_fd=src)
                 try:
-                    if a.action=='inspect-wine': result=scan(c)
+                    if a.action=='inspect-wine': result=scan(c,native_metadata=False)
                     else:
-                        with idle_guard(app): result=install_new(api,c,app)
+                        with idle_guard(app): result=install_new(api,c,app,native_metadata=False)
                 finally: os.close(c)
             result=dict(result,wine_registry_imported=False,dosdevices_imported=False,compatibility_verified=False)
         print(json.dumps({k:v for k,v in result.items() if k!='entries'}|{'entry_count':len(result['entries'])})); return 0

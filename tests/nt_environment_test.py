@@ -102,6 +102,67 @@ class Environment(unittest.TestCase):
         self.assertFalse((source/'installed.bin').exists())
         self.call('provision',*cmd,'--new-app','installed','--expect-file','installed.bin='+digest,code=2)
 
+
+    def test_native_snapshot_metadata_and_quiescent_leases(self):
+        import runpy
+        api=runpy.run_path(str(self.bin/'ntnative-environment'))
+        self.reg('apply','demo','--offline-confirm')
+        drive=self.drive('demo')
+        target=drive/'Long file name.dat';target.write_bytes(b'payload')
+        rootfd=os.open(drive,os.O_RDONLY|os.O_DIRECTORY)
+        try:key=api['dos83_key'](rootfd,target.name)
+        finally:os.close(rootfd)
+        alias=b'LONGFI~1.DAT\0'
+        os.setxattr(target,key,alias)
+        os.setxattr(target,'user.ntnative.dos83',alias)
+        os.setxattr(target,'user.ntnative.winattrs',struct.pack('<I',0x22))
+        os.setxattr(target,'user.ntnative.birthtime',struct.pack('<Q',123456))
+        leases=drive/':ntnative-file-leases';leases.mkdir(mode=0o700)
+        wal=leases/'dos83-rename-v1.wal';wal.touch(mode=0o600)
+        gate=leases/'1-2';gate.write_bytes(struct.pack('<II',1,7));gate.chmod(0o600)
+        self.call('environment','backup','demo','native','--offline-confirm')
+        self.call('environment','verify','native')
+        self.call('environment','restore-new','native','restored','--offline-confirm')
+        dst=self.drive('restored');copy=dst/target.name
+        self.assertEqual(copy.read_bytes(),b'payload')
+        self.assertFalse((dst/leases.name).exists())
+        self.assertTrue(leases.is_dir())
+        dfd=os.open(dst,os.O_RDONLY|os.O_DIRECTORY)
+        try:newkey=api['dos83_key'](dfd,copy.name)
+        finally:os.close(dfd)
+        self.assertNotEqual(key,newkey)
+        self.assertEqual(os.getxattr(copy,newkey),alias)
+        self.assertEqual(os.getxattr(copy,'user.ntnative.winattrs'),struct.pack('<I',0x22))
+        self.assertEqual(os.getxattr(copy,'user.ntnative.birthtime'),struct.pack('<Q',123456))
+        wal.write_bytes(b'pending')
+        self.call('environment','backup','demo','pending','--offline-confirm',code=2)
+        self.assertEqual(wal.read_bytes(),b'pending')
+        wal.write_bytes(b'')
+        gate.write_bytes(b'X'*8193)
+        self.call('environment','backup','demo','disposition','--offline-confirm',code=2)
+        gate.write_bytes(b'')
+        extra=leases/'unexpected';extra.touch(mode=0o600)
+        self.call('environment','backup','demo','unknown','--offline-confirm',code=2)
+        extra.unlink()
+        (drive/'data').mkdir(mode=0o700)
+        (drive/'data'/leases.name).mkdir(mode=0o700)
+        self.call('environment','backup','demo','nested','--offline-confirm',code=2)
+        (drive/'data'/leases.name).rmdir()
+        os.setxattr(target,'user.ntnative.security.sd',b'fake')
+        self.call('environment','backup','demo','security','--offline-confirm',code=2)
+
+    def test_native_snapshot_rejects_live_lease(self):
+        self.reg('apply','demo','--offline-confirm')
+        leases=self.drive('demo')/':ntnative-file-leases';leases.mkdir(mode=0o700)
+        gate=leases/'1-2';gate.touch(mode=0o600)
+        script='import fcntl,struct,sys; f=open(sys.argv[1],"r+b"); fcntl.fcntl(f,fcntl.F_OFD_SETLK,struct.pack("@hhqqi",fcntl.F_WRLCK,0,4096,1,0)); print("locked",flush=True); sys.stdin.read()'
+        with subprocess.Popen([sys.executable,'-c',script,str(gate)],stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,text=True) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(),'locked')
+                self.call('environment','backup','demo','live','--offline-confirm',code=2)
+            finally:child.stdin.close();child.wait(timeout=5)
+
     def test_backup_restore_and_integrity(self):
         self.reg('apply','demo','--offline-confirm'); drive=self.drive('demo'); (drive/'data').mkdir(mode=0o700); (drive/'data/save').write_bytes(b'1234')
         self.call('environment','backup','demo','snap','--offline-confirm'); self.call('environment','verify','snap')

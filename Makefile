@@ -739,6 +739,15 @@ check-nt-acl-engine: $(BUILD_DIR)/nt-acl-engine-test
 
 check: check-nt-acl-engine
 
+# M7.5: canonical mutant transitions + ACL admission foundation.
+$(BUILD_DIR)/nt-mutant-state-test: tests/nt_mutant_state_test.c src/runtime/nt_mutant_state.h src/runtime/nt_mutant_acl.h src/runtime/nt_acl_engine.c src/runtime/nt_acl_engine.h src/runtime/nt_uidm.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) tests/nt_mutant_state_test.c src/runtime/nt_acl_engine.c -o "$@"
+.PHONY: check-nt-mutant-state
+check-nt-mutant-state: $(BUILD_DIR)/nt-mutant-state-test
+	"$(BUILD_DIR)/nt-mutant-state-test"
+$(BUILD_DIR)/runtime-threads.o: src/runtime/nt_mutant_state.h src/runtime/nt_mutant_acl.h src/runtime/nt_acl_engine.h
+check: check-nt-mutant-state
+
 # M7.4: common UID/SID mapping and namespace coordinate regression.
 $(BUILD_DIR)/nt-uidm-test: tests/nt_uidm_test.c src/runtime/nt_acl_engine.c src/runtime/nt_acl_engine.h src/runtime/nt_uidm.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) tests/nt_uidm_test.c src/runtime/nt_acl_engine.c -o "$@"

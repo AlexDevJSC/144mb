@@ -512,6 +512,27 @@ static int test_mutants(void)
     const struct win_object_attributes invalid={sizeof(invalid),0,&win_string,0,NULL,NULL};
     if(NtOpenMutant(&native,SYNCHRONIZE,&invalid)!=(LONG)0xc000003bu||native)return 113;
     if(!CloseHandle(h)||!CloseHandle(same)||!CloseHandle(different))return 109;
+
+    /* A/W routes must use the same local named object and ownership. */
+    h=CreateMutexA(NULL,TRUE,"Local\\NtMutantAnsiFixture");
+    same=OpenMutexW(SYNCHRONIZE,FALSE,L"Local\\NtMutantAnsiFixture");
+    if(!h||!same||!mutant_state(h,0,1,0)||WaitForSingleObject(same,0)||
+       !mutant_state(h,-1,1,0))return 114;
+    opened=OpenMutexA(SYNCHRONIZE,FALSE,"Local\\NtMutantAnsiFixture");
+    if(!opened||!ReleaseMutex(opened)||!ReleaseMutex(same)||
+       !mutant_state(h,1,0,0)||!CloseHandle(opened)||!CloseHandle(same)||!CloseHandle(h))return 115;
+    if(OpenMutexA(SYNCHRONIZE,FALSE,"Local\\NtMutantAnsiFixture")||
+       GetLastError()!=ERROR_FILE_NOT_FOUND)return 116;
+    h=CreateMutexA(NULL,FALSE,NULL);
+    if(!h||!mutant_state(h,1,0,0)||!CloseHandle(h))return 117;
+    /* This runtime deliberately rejects global and hierarchical names
+     * until a real authenticated session namespace exists. */
+    if(CreateMutexW(NULL,FALSE,L"Global\\NtMutantAnsiFixture")||
+       CreateMutexA(NULL,FALSE,"Local\\dir\\NtMutantAnsiFixture"))return 118;
+    char long_name[129];
+    for(unsigned i=0;i<128;i++)long_name[i]='a';
+    long_name[128]=0;
+    if(CreateMutexA(NULL,FALSE,long_name))return 119;
     return 0;
 }
 

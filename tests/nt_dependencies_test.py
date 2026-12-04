@@ -212,6 +212,18 @@ class Dependencies(unittest.TestCase):
             self.assertFalse(self.cache.exists())
             self.recipe(self.entry(source=f'url="{base}/payload"'))
             self.run_deps("fetch", expected=2, env=self.env, extra=("--online",))
+            self.assertFalse(self.cache.exists())
+            # Trusted CA but mismatched server identity (DNS SAN localhost).
+            self.recipe(self.entry(source=f'url="https://127.0.0.1:{server.server_port}/payload"'))
+            self.run_deps("fetch", expected=2, env=env, extra=("--online",))
+            self.assertFalse(self.cache.exists())
+            # Trusted server, wrong artifact digest: no publication under either key.
+            wrong='0'*64
+            self.recipe(self.entry(source=f'url="{base}/payload"',h=wrong))
+            self.run_deps("fetch", expected=2, env=env, extra=("--online",))
+            self.assertFalse((self.cache.parent/wrong).exists())
+            self.assertFalse(self.cache.exists())
+            self.recipe(self.entry(source=f'url="{base}/payload"'))
             self.run_deps("fetch", env=env, extra=("--online",))
             self.assertEqual(self.cache.read_bytes(), self.payload)
             self.run_deps("install")  # offline from cache
