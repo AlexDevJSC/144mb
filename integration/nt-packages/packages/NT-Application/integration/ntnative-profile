@@ -85,13 +85,19 @@ def catalog(root, create=False):
 
 
 def read(fd, name):
-    with os.fdopen(os.open(name, FILE, dir_fd=fd), 'rb') as f:
-        s = os.fstat(f.fileno())
-        need(stat.S_ISREG(s.st_mode) and s.st_nlink == 1, 'not a single regular configuration file')
-        safe(s)
-        data = f.read(MAX_CONFIG + 1)
-    need(len(data) <= MAX_CONFIG, 'configuration too large')
-    return data
+    # Atomic replacement can unlink the old inode between open and fstat.
+    # Reopen the named file, never read an unlinked inode or accept nlink>1.
+    for _ in range(4):
+        with os.fdopen(os.open(name, FILE, dir_fd=fd), 'rb') as f:
+            s = os.fstat(f.fileno())
+            need(stat.S_ISREG(s.st_mode) and s.st_nlink <= 1, 'not a single regular configuration file')
+            safe(s)
+            if s.st_nlink == 0:
+                continue
+            data = f.read(MAX_CONFIG + 1)
+        need(len(data) <= MAX_CONFIG, 'configuration too large')
+        return data
+    raise ValueError('configuration changed repeatedly during open')
 
 
 def rename_noreplace(fd, source, destination):
