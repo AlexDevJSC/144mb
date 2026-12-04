@@ -1,6 +1,6 @@
 {
-  "id": "m741-msibuild-recovery-0c9ed054a202",
-  "branch": "feature/m741-native-msi",
-  "sha": "0c9ed054a20297f780c71603e925a3655f505b01",
+  "id": "m742-bwrap-preflight-c8a498ea716a",
+  "branch": "feature/m742-bwrap-preflight",
+  "sha": "c8a498ea716a4d79582589a848203cb4cd157fea",
   "profile": "full"
 }
