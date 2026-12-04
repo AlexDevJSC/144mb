@@ -53,6 +53,16 @@ class Lifecycle(unittest.TestCase):
         (self.root/'alias').unlink()
         api['publish'](fd,'record',b'updated',replace=True)
         self.assertEqual(api['read'](fd,'record'),b'updated')
+        real_fstat=os.fstat
+        seen=[]
+        def replace_before_fstat(opened):
+            if not seen:
+                api['publish'](fd,'record',b'new-inode',replace=True)
+                seen.append(real_fstat(opened).st_nlink)
+            return real_fstat(opened)
+        with patch.object(os,'fstat',side_effect=replace_before_fstat):
+            self.assertEqual(api['read'](fd,'record'),b'new-inode')
+        self.assertEqual(seen,[0])
     def test_stats_and_queue(self):
         p=self.start(); self.wait_active(); self.call('session','run','demo',code=2)
         q=self.start('--queue-timeout','4'); self.assertEqual(p.wait(timeout=6),0); self.assertEqual(q.wait(timeout=6),0)
