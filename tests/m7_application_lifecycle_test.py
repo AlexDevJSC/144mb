@@ -10,16 +10,66 @@ import subprocess
 import sys
 import tempfile
 
+
+# Match the fixed executable used by pe_isolated_run.c. The legacy smoke
+# check must provide both source and destination for --ro-bind.
+BWRAP="/usr/bin/bwrap"
+
+def preflight_commands():
+    smoke=[BWRAP,"--unshare-all","--ro-bind","/","/","--","/bin/true"]
+    # Independent diagnostic of the launcher's core mount configuration.
+    # No PE, host profile, GPU, external shares or guest code in this probe.
+    launcher=[BWRAP,"--die-with-parent","--unshare-all","--new-session","--as-pid-1",
+              "--clearenv","--setenv","PATH","/usr/bin:/bin",
+              "--ro-bind","/usr","/usr"]
+    for path in ("/lib","/lib64"):
+        if os.path.exists(path):
+            launcher.extend(("--ro-bind",path,path))
+    launcher.extend(("--ro-bind-try","/etc/fonts","/etc/fonts",
+                     "--proc","/proc","--dev","/dev","--tmpfs","/tmp",
+                     "--tmpfs","/game","--setenv","HOME","/game",
+                     "--chdir","/game","--","/usr/bin/true"))
+    return smoke,launcher
+
+def probe(command):
+    # Only fixed system paths and trusted /bin/true. Do not dump the
+    # environment or guest output; redact home and cwd and control bytes.
+    try:
+        p=subprocess.run(command,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                         timeout=10)
+        message=p.stderr[:2048].decode("utf-8","replace")
+        for path in (os.environ.get("HOME"),os.getcwd()):
+            if path and path!="/":
+                message=message.replace(path,"<redacted>")
+        message="".join(c if c.isprintable() or c in "\n\t" else "?" for c in message)
+        return {"exit":p.returncode,"stderr":message[:1024]}
+    except subprocess.TimeoutExpired:
+        return {"exit":None,"error":"timeout"}
+    except OSError as e:
+        return {"exit":None,"error":type(e).__name__,"errno":e.errno}
+
+def isolation_preflight():
+    if not os.access(BWRAP,os.X_OK):
+        print("BLOCKED: required Bubblewrap executable unavailable",file=sys.stderr)
+        return False
+    smoke,launcher=preflight_commands()
+    simple=probe(smoke)
+    core=probe(launcher)
+    print("M7_BWRAP_PREFLIGHT "+json.dumps({"root_smoke":simple,"launcher_core":core},
+                                          ensure_ascii=True),flush=True)
+    if simple["exit"]!=0 or core["exit"]!=0:
+        print("BLOCKED: required Bubblewrap isolation unavailable",file=sys.stderr)
+        return False
+    return True
+
+
 def main():
     build = Path(sys.argv[1]).resolve(strict=True)
     fixture = (build / "profile-fixture.exe").resolve(strict=True)
     failing = (build / "profile-fail-fixture.exe").resolve(strict=True)
     if os.geteuid() == 0:
         raise RuntimeError("run as normal user")
-    if not shutil.which("bwrap") or subprocess.run(
-        ["bwrap","--unshare-all","--ro-bind","/","--","/bin/true"],
-        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10).returncode:
-        print("BLOCKED: required Bubblewrap isolation unavailable",file=sys.stderr)
+    if not isolation_preflight():
         return 77
     with tempfile.TemporaryDirectory(prefix="m7-app-") as tmp:
         root=Path(tmp)
