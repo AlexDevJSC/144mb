@@ -889,7 +889,7 @@ $(BUILD_DIR)/mines-services-test: tests/mines_services_test.c $(RUNTIME_OBJECTS)
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) -Wl,--wrap=fdatasync $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
-$(BUILD_DIR)/desktop-test: tests/desktop_test.c $(RUNTIME_OBJECTS) src/runtime/desktop.h src/runtime/raw_input.h | $(BUILD_DIR)
+$(BUILD_DIR)/desktop-test: tests/desktop_test.c $(RUNTIME_OBJECTS) src/runtime/desktop.h src/runtime/raw_input.h src/runtime/wheel_diagnostic.h tests/wheel_test_helpers.h tests/sdl_wheel_abi.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
@@ -898,10 +898,22 @@ $(BUILD_DIR)/dialog-test: tests/dialog_test.c $(RUNTIME_OBJECTS) src/runtime/dia
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
-check-desktop: $(BUILD_DIR)/desktop-test $(BUILD_DIR)/dialog-test $(BUILD_DIR)/pe-desktop-host
-	timeout 20s $(BUILD_DIR)/desktop-test
-	timeout 20s $(BUILD_DIR)/dialog-test
-	timeout 20s $(BUILD_DIR)/pe-desktop-host
+$(BUILD_DIR)/runtime-desktop.o: src/runtime/wheel_diagnostic.h
+$(BUILD_DIR)/wheel-diagnostic-test: tests/wheel_diagnostic_test.c $(RUNTIME_OBJECTS) src/runtime/wheel_diagnostic.h tests/wheel_test_helpers.h tests/sdl_wheel_abi.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+$(BUILD_DIR)/sdl-wheel-abi-test: tests/sdl_wheel_abi_test.c tests/sdl_wheel_abi.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) tests/sdl_wheel_abi_test.c $(DESKTOP_LIBS) -ldl -o "$@"
+.PHONY: check-sdl-wheel-abi check-wheel-diagnostics
+check-sdl-wheel-abi: $(BUILD_DIR)/sdl-wheel-abi-test
+	timeout 30s $(BUILD_DIR)/sdl-wheel-abi-test
+
+check-wheel-diagnostics: $(BUILD_DIR)/wheel-diagnostic-test $(BUILD_DIR)/sdl-wheel-abi-test
+	python3 tests/run_wheel_diagnostics.py "$(BUILD_DIR)" --diagnostics-only
+
+check-desktop: $(BUILD_DIR)/desktop-test $(BUILD_DIR)/dialog-test $(BUILD_DIR)/pe-desktop-host $(BUILD_DIR)/wheel-diagnostic-test $(BUILD_DIR)/sdl-wheel-abi-test
+	python3 tests/run_wheel_diagnostics.py "$(BUILD_DIR)"
+
 
 $(BUILD_DIR)/import-scan-test: tests/pe/import_scan_test.c src/pe/imports.c \
     src/pe/imports.h src/pe/pe_bytes.h | $(BUILD_DIR)

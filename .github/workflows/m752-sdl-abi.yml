@@ -1,0 +1,57 @@
+name: M752 SDL ABI and sanitizers
+on:
+  pull_request:
+    paths:
+      - 'Makefile'
+      - 'tests/sdl_wheel_abi*'
+      - 'tests/wheel*'
+      - 'tests/run_wheel_diagnostics.py'
+      - 'tests/desktop_test.c'
+      - 'src/runtime/desktop.c'
+      - 'src/runtime/wheel_diagnostic.h'
+      - '.github/workflows/m752-sdl-abi.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ubuntu-sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SDL_VIDEODRIVER: offscreen
+      SDL_FRAMEBUFFER_ACCELERATION: "0"
+      ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y gcc make pkg-config libarchive-dev libsdl2-dev libsdl2-image-dev libcairo2-dev libffi-dev libssl-dev libicu-dev libfuse3-dev libvkd3d-dev libvulkan-dev libfaudio-dev
+      - name: Standalone SDL ABI ASan and UBSan
+        run: make BUILD_DIR=build-sdl-san CFLAGS='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' check-sdl-wheel-abi
+      - name: Native runtime diagnostics ASan and UBSan (no PE execution)
+        if: always()
+        run: make -j2 BUILD_DIR=build-wheel-san CFLAGS='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' check-wheel-diagnostics
+  fedora-standalone:
+    runs-on: ubuntu-24.04
+    container: quay.io/fedora/fedora:45
+    timeout-minutes: 10
+    env:
+      SDL_VIDEODRIVER: offscreen
+      SDL_FRAMEBUFFER_ACCELERATION: "0"
+      ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - run: dnf -y install git gcc make pkgconf-pkg-config 'pkgconfig(sdl2)' libasan libubsan
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Identify SDL packages and run plain C control
+        run: |
+          rpm -qa | grep -Ei 'sdl|sdl2-compat' | sort
+          make BUILD_DIR=build-sdl-plain check-sdl-wheel-abi
+      - name: Independent SDL ABI sanitizer control
+        if: always()
+        run: make BUILD_DIR=build-sdl-san CFLAGS='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' check-sdl-wheel-abi

@@ -4,6 +4,7 @@
 #endif
 #include "windesktop.h"
 #include "raw_input.h"
+#include "wheel_diagnostic.h"
 #include "xinput_guest.h"
 #include "waveout_guest.h"
 #include "audio_endpoint.h"
@@ -79,6 +80,24 @@ static struct window windows[MAX_WINDOWS];
 static struct nt_message messages[MAX_MESSAGES];
 static size_t class_count, message_count;
 static bool overflow;
+static _Thread_local bool wheel_trace_active;
+static _Thread_local struct nt_wheel_trace wheel_trace;
+
+bool nt_runtime_wheel_trace_begin(uint32_t target)
+{
+    if(!desktop_thread || !target || wheel_trace_active)return false;
+    wheel_trace=(struct nt_wheel_trace){.target=target,.queue_before=(unsigned)message_count};
+    wheel_trace_active=true;
+    return true;
+}
+bool nt_runtime_wheel_trace_end(struct nt_wheel_trace *out)
+{
+    if(!desktop_thread || !out || !wheel_trace_active)return false;
+    wheel_trace.queue_after=(unsigned)message_count;
+    wheel_trace.queue_overflow|=overflow;
+    *out=wheel_trace;wheel_trace_active=false;
+    return true;
+}
 static uintptr_t next_handle = 0x25000005;
 static unsigned char keyboard[256], async_keys[256];
 static bool dpi_aware;
@@ -467,6 +486,7 @@ void nt_runtime_close_desktop(void)
     for(unsigned i=0;i<64;i++)input_queues[i].attached=false;
     if(focus_request.state==FOCUS_PENDING){focus_request.state=FOCUS_DONE;focus_request.result=0;focus_request.error=NT_ERROR_INVALID_HANDLE;}
     pthread_cond_broadcast(&input_changed);pthread_mutex_unlock(&input_lock);
+    wheel_trace_active=false;
     desktop_thread = desktop_started = false;
     pthread_mutex_unlock(&desktop_lock);
 }
@@ -1742,8 +1762,19 @@ static void translate_event(const SDL_Event *event)
                 enqueue(window, NT_WM_CHAR, text[i], 0, 0, 0, 0);
         }
         break;
-    case SDL_MOUSEWHEEL:
+    case SDL_MOUSEWHEEL: {
         window = window_from_id(event->wheel.windowID);
+        const bool trace=wheel_trace_active && event->wheel.windowID==wheel_trace.target;
+        if(wheel_trace_active){++wheel_trace.seen;wheel_trace.last_id=event->wheel.windowID;}
+        if(trace){
+            ++wheel_trace.matched;wheel_trace.enabled=window?window->enabled:-1;
+            wheel_trace.popup=window?(int)window->popup_count:-1;
+            wheel_trace.direction=(int)event->wheel.direction;
+            wheel_trace.x=event->wheel.x;wheel_trace.y=event->wheel.y;
+            wheel_trace.event_type=event->type;wheel_trace.which=event->wheel.which;
+            wheel_trace.vertical=(struct nt_wheel_axis_trace){0};
+            wheel_trace.horizontal=(struct nt_wheel_axis_trace){0};
+        }
         if (window != NULL && window->enabled) {
             int delta = event->wheel.y;
             if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
@@ -1759,30 +1790,53 @@ static void translate_event(const SDL_Event *event)
              * menu action, regardless of raw registration. */
             const bool suppress=wheel && nt_runtime_raw_mouse(window->handle, 0, 0, 0x400,
                                        (uint16_t)wheel);
+            if(trace){wheel_trace.vertical.delta=wheel;wheel_trace.vertical.suppressed=suppress;}
             if (window->popup_count != 0)
                 scroll_popup(window, delta);
             else if(wheel && !suppress) {
                 int x,y;SDL_GetMouseState(&x,&y);
                 struct nt_point point={x,y-menu_height(window)};
-                if(nt_ClientToScreen(window->handle,&point))
+                const bool converted=nt_ClientToScreen(window->handle,&point)!=0;
+                if(trace){
+                    wheel_trace.vertical.attempted=1;wheel_trace.vertical.converted=converted;
+                    wheel_trace.vertical.x=x;wheel_trace.vertical.y=y;
+                    wheel_trace.vertical.screen_x=point.x;wheel_trace.vertical.screen_y=point.y;
+                    if(!converted)wheel_trace.vertical.conversion_error=nt_GetLastError();
+                }
+                if(converted){
+                    const size_t before=message_count;
                     enqueue(window,0x20a,mouse_keys(SDL_GetMouseState(NULL,NULL)) |
                             ((uintptr_t)(uint16_t)wheel<<16),pair(point.x,point.y),point.x,point.y,0);
+                    if(trace)wheel_trace.vertical.enqueued=message_count>before;
+                }
             }
             int horizontal=event->wheel.x;
             if(event->wheel.direction==SDL_MOUSEWHEEL_FLIPPED)
                 horizontal=horizontal==INT_MIN?INT_MAX:-horizontal;
             const int64_t hstep=(int64_t)horizontal*120;
             const int16_t hwheel=hstep<INT16_MIN?INT16_MIN:hstep>INT16_MAX?INT16_MAX:(int16_t)hstep;
-            if(hwheel && !nt_runtime_raw_mouse(window->handle,0,0,0x800,(uint16_t)hwheel) &&
-               window->popup_count==0) {
+            const bool hsuppress=hwheel && nt_runtime_raw_mouse(window->handle,0,0,0x800,(uint16_t)hwheel);
+            if(trace){wheel_trace.horizontal.delta=hwheel;wheel_trace.horizontal.suppressed=hsuppress;}
+            if(hwheel && !hsuppress && window->popup_count==0) {
                 int x,y;SDL_GetMouseState(&x,&y);
                 struct nt_point point={x,y-menu_height(window)};
-                if(nt_ClientToScreen(window->handle,&point))
+                const bool converted=nt_ClientToScreen(window->handle,&point)!=0;
+                if(trace){
+                    wheel_trace.horizontal.attempted=1;wheel_trace.horizontal.converted=converted;
+                    wheel_trace.horizontal.x=x;wheel_trace.horizontal.y=y;
+                    wheel_trace.horizontal.screen_x=point.x;wheel_trace.horizontal.screen_y=point.y;
+                    if(!converted)wheel_trace.horizontal.conversion_error=nt_GetLastError();
+                }
+                if(converted){
+                    const size_t before=message_count;
                     enqueue(window,0x20e,mouse_keys(SDL_GetMouseState(NULL,NULL)) |
                             ((uintptr_t)(uint16_t)hwheel<<16),pair(point.x,point.y),point.x,point.y,0);
+                    if(trace)wheel_trace.horizontal.enqueued=message_count>before;
+                }
             }
         }
         break;
+    }
     case SDL_MOUSEMOTION: {
         int x = event->motion.x, y = event->motion.y;
         window = pointer_window(event->motion.windowID, &x, &y);
@@ -1865,8 +1919,12 @@ int nt_runtime_peek_window_message(struct nt_message *message, uintptr_t filter,
     if (!desktop_thread)
         return 0;
     SDL_Event event;
-    for (size_t i = 0; i < MAX_MESSAGES && SDL_PollEvent(&event) != 0; ++i)
+    for (size_t i = 0; i < MAX_MESSAGES; ++i) {
+        const int got=SDL_PollEvent(&event);
+        if(wheel_trace_active){++wheel_trace.polls;if(got)++wheel_trace.polled;else ++wheel_trace.poll_empty;}
+        if(!got)break;
         translate_event(&event);
+    }
     service_focus_request();
     publish_input_snapshot();
     const uint64_t now = nt_GetTickCount64();
@@ -1880,6 +1938,7 @@ int nt_runtime_peek_window_message(struct nt_message *message, uintptr_t filter,
         }
     }
     if (overflow) {
+        if(wheel_trace_active)wheel_trace.queue_overflow=true;
         overflow = false;
         nt_SetLastError(NT_ERROR_NOT_ENOUGH_MEMORY);
         return -1;
