@@ -5,6 +5,7 @@
 #include "windesktop.h"
 #include "raw_input.h"
 #include "menu_view.h"
+#include "wheel_test_helpers.h"
 
 #include <SDL.h>
 #include <stdio.h>
@@ -412,10 +413,28 @@ int main(void)
     check_raw_mouse(window);
     SDL_Event wheel={.type=SDL_MOUSEWHEEL};
     wheel.wheel.windowID=native_id;wheel.wheel.y=1;wheel.wheel.x=-2;
+    /* Preserve the original first-peek acceptance. A retry is evidence only. */
+    CHECK(nt_runtime_wheel_trace_begin(native_id));
     CHECK(SDL_PushEvent(&wheel)==1);
-    struct nt_message wheel_message;
-    CHECK(nt_PeekMessageW(&wheel_message,window,0x20a,0x20a,1) &&
-          (int16_t)(wheel_message.wparam>>16)==120);
+    struct nt_message wheel_message={0};
+    const int first_wheel=nt_PeekMessageW(&wheel_message,window,0x20a,0x20a,1);
+    const uint32_t first_error=nt_GetLastError();
+    struct nt_wheel_trace trace;
+    CHECK(nt_runtime_wheel_trace_end(&trace));
+    const bool first_ok=first_wheel && (int16_t)(wheel_message.wparam>>16)==120;
+    if(!first_ok){
+        print_wheel_environment();print_wheel_trace("original-first",&trace);
+        SDL_Event pending={0};
+        const int queued=SDL_PeepEvents(&pending,1,SDL_PEEKEVENT,SDL_MOUSEWHEEL,SDL_MOUSEWHEEL);
+        printf("M751_ORIGINAL first=%d delta=%d error=%u pending=%d pending_id=%u\n",
+               first_wheel,(int16_t)(wheel_message.wparam>>16),first_error,queued,pending.wheel.windowID);
+        CHECK(nt_runtime_wheel_trace_begin(native_id));
+        struct nt_message retry={0};const int got=nt_PeekMessageW(&retry,window,0x20a,0x20a,1);
+        CHECK(nt_runtime_wheel_trace_end(&trace));
+        printf("M751_ORIGINAL_RETRY got=%d delta=%d\n",got,(int16_t)(retry.wparam>>16));
+        print_wheel_trace("original-retry",&trace);
+    }
+    CHECK(first_ok);
     CHECK(nt_PeekMessageW(&wheel_message,window,0x20e,0x20e,1) &&
           (int16_t)(wheel_message.wparam>>16)==-240);
     const struct nt_raw_input_device nolegacy={1,2,0x30,window},remove={1,2,1,0};

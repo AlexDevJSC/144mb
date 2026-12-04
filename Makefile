@@ -889,7 +889,7 @@ $(BUILD_DIR)/mines-services-test: tests/mines_services_test.c $(RUNTIME_OBJECTS)
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) -Wl,--wrap=fdatasync $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
-$(BUILD_DIR)/desktop-test: tests/desktop_test.c $(RUNTIME_OBJECTS) src/runtime/desktop.h src/runtime/raw_input.h | $(BUILD_DIR)
+$(BUILD_DIR)/desktop-test: tests/desktop_test.c $(RUNTIME_OBJECTS) src/runtime/desktop.h src/runtime/raw_input.h src/runtime/wheel_diagnostic.h tests/wheel_test_helpers.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
@@ -898,8 +898,22 @@ $(BUILD_DIR)/dialog-test: tests/dialog_test.c $(RUNTIME_OBJECTS) src/runtime/dia
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
 
-check-desktop: $(BUILD_DIR)/desktop-test $(BUILD_DIR)/dialog-test $(BUILD_DIR)/pe-desktop-host
-	timeout 20s $(BUILD_DIR)/desktop-test
+$(BUILD_DIR)/runtime-desktop.o: src/runtime/wheel_diagnostic.h
+$(BUILD_DIR)/wheel-diagnostic-test: tests/wheel_diagnostic_test.c $(RUNTIME_OBJECTS) src/runtime/wheel_diagnostic.h tests/wheel_test_helpers.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(DESKTOP_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+.PHONY: check-wheel-diagnostics
+check-wheel-diagnostics: $(BUILD_DIR)/wheel-diagnostic-test
+	@result=0; for case in coordinates raw queue; do \
+	    timeout 20s $(BUILD_DIR)/wheel-diagnostic-test $case || result=1; \
+	 done; exit $result
+
+check-desktop: $(BUILD_DIR)/desktop-test $(BUILD_DIR)/dialog-test $(BUILD_DIR)/pe-desktop-host $(BUILD_DIR)/wheel-diagnostic-test
+	@original=0; diagnostic=0; \
+	 timeout 20s $(BUILD_DIR)/desktop-test || original=$?; \
+	 $(MAKE) --no-print-directory check-wheel-diagnostics || diagnostic=$?; \
+	 printf 'M751_DESKTOP ORIGINAL=%s DIAGNOSTIC=%s\n' "$original" "$diagnostic"; \
+	 test "$original" = 0 && test "$diagnostic" = 0
 	timeout 20s $(BUILD_DIR)/dialog-test
 	timeout 20s $(BUILD_DIR)/pe-desktop-host
 
