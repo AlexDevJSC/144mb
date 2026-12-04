@@ -67,21 +67,7 @@ check_provider "$original_dir"
 original_rc=0
 run_probe original env LD_LIBRARY_PATH="$original_dir" || original_rc=$?
 if [[ $original_rc != 0 && $original_rc != 1 ]]; then exit "$original_rc"; fi
-python3 - "$work/source/src/sdl2_compat.c" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-s = p.read_text()
-old = """        event3->wheel.x = (float)event2->wheel.x;
-        event3->wheel.y = (float)event2->wheel.y;
-"""
-new = old + """        event3->wheel.integer_x = event2->wheel.x;
-        event3->wheel.integer_y = event2->wheel.y;
-"""
-if s.count(old) != 1:
-    raise SystemExit("unexpected upstream wheel converter; refusing patch")
-p.write_text(s.replace(old, new))
-PY
+python3 scripts/patch-nt-sdl25.py "$work/source"
 git -C "$work/source" diff --check
 git -C "$work/source" diff
 build_private patched
