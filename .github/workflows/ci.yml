@@ -306,12 +306,14 @@ jobs:
             echo "NTSDL25 installed sandbox BLOCKED by hosted container; physical gate still required"
           else
             grep -F 'PASS PE child launched inside the same Linux sandbox' /tmp/nt-sdl25-installed-sandbox.log
+            grep -Fx 'NTSDL25 worker-provider=/usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0' /tmp/nt-sdl25-installed-sandbox.log
             echo "NTSDL25 installed sandbox PASS"
           fi
       - name: Install and reinstall the runtime as a Fedora user
         env:
           INSTALL_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          bash -n packaging/fedora/install.sh scripts/prepare-nt-sdl25.sh scripts/run-nt-sdl25-desktop.sh
           useradd --create-home nt-installer
           for attempt in 1 2; do
             runuser -u nt-installer -- bash "$GITHUB_WORKSPACE/packaging/fedora/install.sh" "$INSTALL_REVISION"
@@ -320,10 +322,24 @@ jobs:
           test "$(runuser -u nt-installer -- git -C "$install_home/share/nt-native-linux/source" rev-parse HEAD)" = "$INSTALL_REVISION"
           runuser -u nt-installer -- "$install_home/bin/nt-native-probe"
           runuser -u nt-installer -- "$install_home/bin/pe-isolated-run" --help
+          fixture_dir="$GITHUB_WORKSPACE/build-installed-pe-fixtures"
+          runuser -u nt-installer -- sh tests/pe/run_external_fixture.sh "$install_home/bin/pe-isolated-run" \
+            "$fixture_dir/win32-desktop.exe" "$fixture_dir/profile-fixture.exe" "$fixture_dir/folder-fixture.exe" \
+            "$fixture_dir/child-parent-fixture.exe" "$fixture_dir/child-fixture.exe" "$fixture_dir/command-fixture.exe" \
+            > /tmp/nt-sdl25-user-sandbox.log 2>&1 || { cat /tmp/nt-sdl25-user-sandbox.log; exit 1; }
+          cat /tmp/nt-sdl25-user-sandbox.log
+          if grep -q '^SKIP ' /tmp/nt-sdl25-user-sandbox.log; then
+            echo "NTSDL25 user sandbox BLOCKED by hosted container; physical gate still required"
+          else
+            grep -F 'PASS PE child launched inside the same Linux sandbox' /tmp/nt-sdl25-user-sandbox.log
+            grep -Fx 'NTSDL25 worker-provider=/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0' /tmp/nt-sdl25-user-sandbox.log
+            echo "NTSDL25 user sandbox PASS"
+          fi
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$icd"
           dxc="$install_home/share/nt-native-linux/current/lib/nt-native-linux/dxc/lib"
-          runuser -u nt-installer -- env "VK_DRIVER_FILES=$icd" "LD_LIBRARY_PATH=$dxc" \
+          private="$install_home/share/nt-native-linux/current/lib/nt-native-linux/sdl25"
+          runuser -u nt-installer -- env "VK_DRIVER_FILES=$icd" "LD_LIBRARY_PATH=$private:$dxc" "NTSDL25_PROVIDER_DIR=$private" \
             make -j2 -C "$install_home/share/nt-native-linux/source" "BUILD_DIR=build-fedora-$INSTALL_REVISION" \
             check-pe-graphics check-pe-shaders check-pe-wic check-pe-platform check-pe-seh check-pe-kernel-user check-pe-nt-io check-pe-core-objects check-pe-apc check-pe-dll-graph check-pe-memory check-pe-native-core check-pe-named-events check-pe-veh check-pe-suspended-thread check-pe-async-supervisor check-pe-thread-groups check-pe-priority-class check-pe-priority-boost check-pe-process-affinity check-pe-teb-tls
 
