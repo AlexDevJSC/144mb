@@ -1,5 +1,14 @@
 # SPDX-License-Identifier: MIT
 BUILD_DIR ?= build
+# The installed Lab 1.0 uses HOME=/home/lab, an isolated worktree and a
+# read-only /usr mount. Reuse an admitted host RPM provider in ALL of its
+# make invocations, not just the wheel test. Never mutate host SDL.
+ifeq ($(HOME),/home/lab)
+ifneq ($(wildcard /usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0),)
+export LD_LIBRARY_PATH := /usr/lib64/ntnative/sdl25$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
+export NTSDL25_PROVIDER_DIR := /usr/lib64/ntnative/sdl25
+endif
+endif
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 CFLAGS ?= -O2 -g
