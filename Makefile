@@ -909,10 +909,10 @@ check-sdl-wheel-abi: $(BUILD_DIR)/sdl-wheel-abi-test
 	timeout 30s $(BUILD_DIR)/sdl-wheel-abi-test
 
 check-wheel-diagnostics: $(BUILD_DIR)/wheel-diagnostic-test $(BUILD_DIR)/sdl-wheel-abi-test
-	python3 tests/run_wheel_diagnostics.py "$(BUILD_DIR)" --diagnostics-only
+	bash scripts/run-nt-sdl25-desktop.sh "$(BUILD_DIR)" --diagnostics-only
 
 check-desktop: $(BUILD_DIR)/desktop-test $(BUILD_DIR)/dialog-test $(BUILD_DIR)/pe-desktop-host $(BUILD_DIR)/wheel-diagnostic-test $(BUILD_DIR)/sdl-wheel-abi-test
-	python3 tests/run_wheel_diagnostics.py "$(BUILD_DIR)"
+	bash scripts/run-nt-sdl25-desktop.sh "$(BUILD_DIR)"
 
 
 $(BUILD_DIR)/import-scan-test: tests/pe/import_scan_test.c src/pe/imports.c \
