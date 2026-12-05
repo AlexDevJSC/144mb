@@ -22,6 +22,7 @@
 #include "ntnative/guest_boundary_runtime.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -41,6 +42,19 @@
 #include <unistd.h>
 
 extern char **environ;
+
+#define NT_USER_SDL_RELATIVE "../lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
+#define NT_USER_WORKER "/ntnative/bin/runner"
+#define NT_USER_SDL_SANDBOX "/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
+static const char *worker_executable = "/runner";
+
+static bool loaded_sdl_path(char *path)
+{
+    Dl_info info;
+    void *symbol = dlsym(RTLD_DEFAULT, "SDL_GetVersion");
+    return symbol && dladdr(symbol, &info) && info.dli_fname &&
+           realpath(info.dli_fname, path) != NULL;
+}
 
 static struct pe_image active;
 static struct pe_dll_graph *active_dll_graph;
@@ -242,6 +256,15 @@ static bool worker_ready(bool child, bool suspended)
         fputs("Refusing worker outside sandbox; use pe-isolated-run FILE.exe\n", stderr);
         return false;
     }
+    /* The worker must actually resolve its selected provider before guest entry. */
+    char sdl_loaded[PATH_MAX];
+    if (!loaded_sdl_path(sdl_loaded) ||
+        (strcmp(worker_executable, NT_USER_WORKER) == 0 &&
+         strcmp(sdl_loaded, NT_USER_SDL_SANDBOX) != 0)) {
+        fputs("NTSDL25 worker provider missing or unexpected\n", stderr);
+        return false;
+    }
+    fprintf(stderr, "NTSDL25 worker-provider=%s\n", sdl_loaded);
     /* Windows reports a failed pipe write instead of terminating on SIGPIPE. */
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR)
         return false;
@@ -477,9 +500,9 @@ static int launch_child(int fd, const char *dos_path, const char *command,
                                                              NT_CHILD_LEASE_FD_BASE + (int)i);
             }
             if (!error) {
-                char *const args[] = {"/runner", suspended ? "--child-suspended" : "--child",
+                char *const args[] = {(char *)worker_executable, suspended ? "--child-suspended" : "--child",
                                       (char *)dos_path, (char *)command, (char *)directory, NULL};
-                error = posix_spawn(pid, "/runner", &actions, NULL, args, environ);
+                error = posix_spawn(pid, worker_executable, &actions, NULL, args, environ);
             }
             posix_spawn_file_actions_destroy(&actions);
         }
@@ -829,7 +852,39 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         ADD("--bind"); ADD(profile_source); ADD("/game");
     }
     ADD("--ro-bind"); ADD(absolute); ADD(inside);
-    ADD("--ro-bind"); ADD(runner); ADD("/runner");
+    /* Per-user installs carry an ELF $ORIGIN dependency. Preserve the same
+     * relative layout inside the sandbox, mounting only the provider file.
+     * RPM installs use their fixed /usr path and need no extra grant. */
+    const char *runner_slash = strrchr(runner, '/');
+    char private_path[PATH_MAX], private_source[64], actual_sdl[PATH_MAX];
+    if (!runner_slash ||
+        snprintf(private_path, sizeof(private_path), "%.*s/" NT_USER_SDL_RELATIVE,
+                 (int)(runner_slash - runner), runner) >= (int)sizeof(private_path))
+        return 2;
+    int private_fd = open(private_path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (private_fd >= 0) {
+        struct stat st;
+        char expected_sdl[PATH_MAX];
+        if (fstat(private_fd, &st) || !S_ISREG(st.st_mode) ||
+            (st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & 022) ||
+            !realpath(private_path, expected_sdl) || !loaded_sdl_path(actual_sdl) ||
+            strcmp(expected_sdl, actual_sdl) != 0) {
+            close(private_fd);
+            fputs("NTSDL25 untrusted or mismatched private provider\n", stderr);
+            return 2;
+        }
+        int inherited = inherit_mount_descriptor(private_fd);
+        if (inherited < 0)
+            return 2;
+        snprintf(private_source, sizeof(private_source), "/proc/self/fd/%d", inherited);
+        worker_executable = NT_USER_WORKER;
+        ADD("--ro-bind"); ADD(private_source); ADD(NT_USER_SDL_SANDBOX);
+        fprintf(stderr, "NTSDL25 host-provider=%s\n", actual_sdl);
+    } else if (errno != ENOENT && errno != ENOTDIR) {
+        perror("NTSDL25 private provider");
+        return 2;
+    }
+    ADD("--ro-bind"); ADD(runner); ADD(worker_executable);
     /* The guest receives only the private Unix socket, never the host
      * broker directory or an arbitrary NT_NATIVE_BROKER_SOCKET path.
      * When opted in, an unavailable socket aborts launch rather than
@@ -926,7 +981,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
                  requested_unc[i].server, requested_unc[i].share);
         ADD("--bind"); ADD(unc_sources[i]); ADD(unc_targets[i]);
     }
-    ADD("--"); ADD("/runner"); ADD("--worker"); ADD(inside); ADD(command);
+    ADD("--"); ADD(worker_executable); ADD("--worker"); ADD(inside); ADD(command);
     args[n] = NULL;
 #undef ADD
     /* Acquire optional owner-bound host leases before exec. Guardian closes
@@ -979,6 +1034,8 @@ static void usage(const char *command)
 
 int main(int argc, char **argv)
 {
+    if (argc > 0 && strcmp(argv[0], NT_USER_WORKER) == 0)
+        worker_executable = NT_USER_WORKER;
     if (argc > 1 && strcmp(argv[1], "--worker") == 0)
         return argc == 4 ? run_worker(argv[2], argv[3]) : 125;
     if (argc == 5 &&
