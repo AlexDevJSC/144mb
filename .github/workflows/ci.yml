@@ -291,9 +291,12 @@ jobs:
           env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/pe-isolated-run --help
           echo "NTSDL25 installed ELF provider PASS"
           useradd --create-home nt-rpm-fixture
-          fixtures=$(find build-rpm/BUILD -name win32-desktop.exe -type f -print -quit)
-          test -f "$fixtures"
-          fixture_dir=$(dirname "$fixtures")
+          # rpmbuild -ba deletes BUILD. Compile exact-revision fixtures separately.
+          fixture_dir="$GITHUB_WORKSPACE/build-installed-pe-fixtures"
+          make -j2 BUILD_DIR="$fixture_dir" check-pe-preflight
+          for name in win32-desktop profile-fixture folder-fixture child-parent-fixture child-fixture command-fixture; do
+            test -r "$fixture_dir/$name.exe"
+          done
           runuser -u nt-rpm-fixture -- sh tests/pe/run_external_fixture.sh /usr/bin/pe-isolated-run \
             "$fixture_dir/win32-desktop.exe" "$fixture_dir/profile-fixture.exe" "$fixture_dir/folder-fixture.exe" \
             "$fixture_dir/child-parent-fixture.exe" "$fixture_dir/child-fixture.exe" "$fixture_dir/command-fixture.exe" \
