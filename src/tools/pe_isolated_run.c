@@ -45,6 +45,8 @@ extern char **environ;
 
 #define NT_USER_SDL_RELATIVE "../lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
 #define NT_USER_WORKER "/ntnative/bin/runner"
+#define NT_RPM_SDL_DIR "/usr/lib64/ntnative/sdl25"
+#define NT_RPM_SDL NT_RPM_SDL_DIR "/libSDL2-2.0.so.0"
 #define NT_USER_SDL_SANDBOX "/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
 static const char *worker_executable = "/runner";
 
@@ -258,9 +260,12 @@ static bool worker_ready(bool child, bool suspended)
     }
     /* The worker must actually resolve its selected provider before guest entry. */
     char sdl_loaded[PATH_MAX];
+    const char *expected_provider = getenv("NT_HOST_SDL25_EXPECT");
     if (!loaded_sdl_path(sdl_loaded) ||
         (strcmp(worker_executable, NT_USER_WORKER) == 0 &&
-         strcmp(sdl_loaded, NT_USER_SDL_SANDBOX) != 0)) {
+         strcmp(sdl_loaded, NT_USER_SDL_SANDBOX) != 0) ||
+        (expected_provider && (strcmp(expected_provider, "rpm") != 0 ||
+                               strcmp(sdl_loaded, NT_RPM_SDL) != 0))) {
         fputs("NTSDL25 worker provider missing or unexpected\n", stderr);
         return false;
     }
@@ -904,12 +909,24 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         ADD("--setenv"); ADD("NT_NATIVE_BROKER_SOCKET");
         ADD("/run/ntnative-broker/socket");
     }
+    /* A source-built lab runner may have resolved the root-owned RPM
+     * provider. Reuse that exact path under the existing /usr mount.
+     * Do not pass the caller's arbitrary LD_LIBRARY_PATH into the guest. */
+    const bool rpm_provider = loaded_sdl_path(actual_sdl) &&
+                              strcmp(actual_sdl, NT_RPM_SDL) == 0;
+    if (rpm_provider) {
+        ADD("--setenv"); ADD("NT_HOST_SDL25_EXPECT"); ADD("rpm");
+        fprintf(stderr, "NTSDL25 host-provider=%s\n", actual_sdl);
+    }
     char dxc_directory[PATH_MAX];
     struct stat dxc_info;
     if (nt_dxc_install_path(runner, dxc_directory, sizeof(dxc_directory)) &&
         stat(dxc_directory, &dxc_info) == 0 && S_ISDIR(dxc_info.st_mode)) {
         ADD("--ro-bind"); ADD(dxc_directory); ADD(NT_DXC_SANDBOX_DIRECTORY);
-        ADD("--setenv"); ADD("LD_LIBRARY_PATH"); ADD(NT_DXC_SANDBOX_DIRECTORY);
+        ADD("--setenv"); ADD("LD_LIBRARY_PATH");
+        ADD(rpm_provider ? NT_RPM_SDL_DIR ":" NT_DXC_SANDBOX_DIRECTORY : NT_DXC_SANDBOX_DIRECTORY);
+    } else if (rpm_provider) {
+        ADD("--setenv"); ADD("LD_LIBRARY_PATH"); ADD(NT_RPM_SDL_DIR);
     }
     ADD("--chdir"); ADD("/game");
 
