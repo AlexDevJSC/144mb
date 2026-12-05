@@ -48,7 +48,9 @@ fi
 [[ ${ID-} == fedora && $(uname -m) == x86_64 ]] ||
     fail 'Este instalador requiere Fedora x86-64.'
 
-dependencies=(git gcc binutils make pkgconf-pkg-config bubblewrap dejavu-sans-fonts tar gzip
+dependencies=(git gcc binutils make cmake patchelf pkgconf-pkg-config bubblewrap dejavu-sans-fonts tar gzip
+              'pkgconfig(sdl3)' libX11-devel libXext-devel libXrandr-devel mesa-libGL-devel
+              'pkgconfig(icu-uc)' mingw64-gcc mingw64-binutils
               /usr/bin/flock /usr/bin/curl /usr/bin/sha256sum
               'pkgconfig(sdl2)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)'
               'pkgconfig(libcrypto)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' 'pkgconfig(FAudio)'
@@ -108,13 +110,40 @@ commands=(nt-native-probe pe-isolated-run ntnative-open ntnative-deps ntnative-p
     candidate="$version"
     if [[ ! -e $version && ! -L $version ]]; then
         build="build-fedora-$revision"
-        make -C "$checkout" -j"$(nproc)" BUILD_DIR="$build" all check check-pe-image
+        provider="$checkout/$build/nt-sdl25"
+        bash "$checkout/scripts/prepare-nt-sdl25.sh" "$provider"
+        env -u LD_PRELOAD "LD_LIBRARY_PATH=$provider" "NTSDL25_PROVIDER_DIR=$provider" \
+            SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0 SDL_AUDIODRIVER=dummy \
+            make -C "$checkout" -j2 BUILD_DIR="$build" all check check-pe-image check-desktop
         candidate="$work/payload"
         make -C "$checkout" BUILD_DIR="$build" DESTDIR="$candidate" PREFIX=/ BINDIR=/bin install
+        private="$candidate/lib/nt-native-linux/sdl25"
+        mkdir -p -- "$private"
+        install -m 0755 "$provider/libSDL2-2.0.so.0" "$private/"
+        install -m 0644 "$provider/LICENSE.txt" "$provider/provider.version" "$provider/provider.sha256" "$private/"
+        # DT_NEEDED with literal $ORIGIN: no global library changes or fallback.
+        needed='$ORIGIN/../lib/nt-native-linux/sdl25/libSDL2-2.0.so.0'
+        for binary in "$candidate/bin/"*; do
+            if readelf -h "$binary" >/dev/null 2>&1 &&
+               patchelf --print-needed "$binary" | grep -Fxq libSDL2-2.0.so.0; then
+                patchelf --replace-needed libSDL2-2.0.so.0 "$needed" "$binary"
+            fi
+        done
         install_dxc
     fi
+    private="$candidate/lib/nt-native-linux/sdl25"
+    (cd "$private" && sha256sum --check --status provider.sha256)
+    needed='$ORIGIN/../lib/nt-native-linux/sdl25/libSDL2-2.0.so.0'
+    patchelf --print-needed "$candidate/bin/pe-isolated-run" | grep -Fxq "$needed"
+    loaded=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$candidate/bin/pe-isolated-run")
+    printf "%s\n" "$loaded"
+    count=$(printf "%s\n" "$loaded" | grep -c "libSDL2-2.0.so.0")
+    [[ $count == 1 ]] || fail "Se han cargado varios proveedores SDL2."
+    actual=$(printf "%s\n" "$loaded" | awk '$1 ~ /libSDL2-2\.0\.so\.0$/ {if ($2 == "=>") print $3; else print $1}')
+    [[ -n $actual && $(realpath -e "$actual") == $(realpath -e "$private/libSDL2-2.0.so.0") ]] || fail "Proveedor privado SDL incorrecto."
+    echo "NTSDL25 user-install provider PASS"
     "$candidate/bin/nt-native-probe"
-    "$candidate/bin/pe-isolated-run" --help >/dev/null 2>&1
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD "$candidate/bin/pe-isolated-run" --help >/dev/null 2>&1
     "$candidate/bin/ntnative-open" --help >/dev/null
     "$candidate/bin/ntnative-deps" --help >/dev/null
     "$candidate/bin/ntnative-profile" --help >/dev/null
