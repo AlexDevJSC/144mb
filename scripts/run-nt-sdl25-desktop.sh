@@ -6,7 +6,9 @@ if (( $# < 1 )); then exit 2; fi
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 build=$(realpath -e -- "$1")
 shift
-if [[ -r /etc/os-release ]]; then . /etc/os-release; fi
+if [[ -r /etc/os-release ]]; then . /etc/os-release
+elif [[ -r /usr/lib/os-release ]]; then . /usr/lib/os-release
+else echo "NTSDL25 BLOCKED: cannot identify host distribution" >&2; exit 2; fi
 if [[ ${ID:-} != fedora || ! ${VERSION_ID:-} =~ ^[0-9]+$ ]] || (( VERSION_ID < 45 )); then
     exec python3 "$root/tests/run_wheel_diagnostics.py" "$build" "$@"
 fi
@@ -30,6 +32,12 @@ elif [[ -f /usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0 ]]; then
     provider=/usr/lib64/ntnative/sdl25
 else
     provider="$build/nt-sdl25"
+    # The v1 lab intentionally has no network and no /etc/os-release.
+    # Never attempt a network fetch from that isolation boundary.
+    if [[ ! -r /etc/os-release && ! -f $provider/provider.sha256 ]]; then
+        echo "NTSDL25 BLOCKED: offline lab needs the verified private RPM provider installed on its host" >&2
+        exit 2
+    fi
     bash "$root/scripts/prepare-nt-sdl25.sh" "$provider"
 fi
 expected=$(realpath -e "$provider/libSDL2-2.0.so.0")
