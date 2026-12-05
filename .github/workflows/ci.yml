@@ -313,7 +313,7 @@ jobs:
         env:
           INSTALL_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          bash -n packaging/fedora/install.sh scripts/prepare-nt-sdl25.sh scripts/run-nt-sdl25-desktop.sh
+          for script in packaging/fedora/install.sh scripts/prepare-nt-sdl25.sh scripts/run-nt-sdl25-desktop.sh; do bash -n "$script"; done
           useradd --create-home nt-installer
           for attempt in 1 2; do
             runuser -u nt-installer -- bash "$GITHUB_WORKSPACE/packaging/fedora/install.sh" "$INSTALL_REVISION"
