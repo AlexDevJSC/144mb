@@ -3,6 +3,7 @@
 """Manage trusted host NT profiles; version configuration, never guest storage."""
 import argparse
 from contextlib import contextmanager
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -84,13 +85,34 @@ def catalog(root, create=False):
 
 
 def read(fd, name):
-    with os.fdopen(os.open(name, FILE, dir_fd=fd), 'rb') as f:
-        s = os.fstat(f.fileno())
-        need(stat.S_ISREG(s.st_mode) and s.st_nlink == 1, 'not a single regular configuration file')
-        safe(s)
-        data = f.read(MAX_CONFIG + 1)
-    need(len(data) <= MAX_CONFIG, 'configuration too large')
-    return data
+    # Atomic replacement can unlink the old inode between open and fstat.
+    # Reopen the named file, never read an unlinked inode or accept nlink>1.
+    for _ in range(4):
+        with os.fdopen(os.open(name, FILE, dir_fd=fd), 'rb') as f:
+            s = os.fstat(f.fileno())
+            need(stat.S_ISREG(s.st_mode) and s.st_nlink <= 1, 'not a single regular configuration file')
+            safe(s)
+            if s.st_nlink == 0:
+                continue
+            data = f.read(MAX_CONFIG + 1)
+        need(len(data) <= MAX_CONFIG, 'configuration too large')
+        return data
+    raise ValueError('configuration changed repeatedly during open')
+
+
+def rename_noreplace(fd, source, destination):
+    # Linux atomic publish: no transient second hard link, no overwrite.
+    # A filesystem without RENAME_NOREPLACE fails closed.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = getattr(libc, 'renameat2', None)
+    if rename is None:
+        raise OSError('renameat2 unavailable; refusing non-atomic publication')
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                       ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(fd, os.fsencode(source), fd, os.fsencode(destination), 1):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), destination)
 
 
 def publish(fd, name, data, replace=False):
@@ -105,7 +127,7 @@ def publish(fd, name, data, replace=False):
         if replace:
             os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
         else:
-            os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            rename_noreplace(fd, tmp, name)
         os.fsync(fd)
     finally:
         try:
