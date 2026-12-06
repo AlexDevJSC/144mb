@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MIT
 BUILD_DIR ?= build
-# The installed Lab 1.0 uses HOME=/home/lab, an isolated worktree and a
-# read-only /usr mount. Reuse an admitted host RPM provider in ALL of its
-# make invocations, not just the wheel test. Never mutate host SDL.
+# Lab 1.0 extracts git archive into an offline /work tree, HOME=/home/lab.
+# Prepare a revision-local provider before any build-directory target, and
+# keep every lab process on it. Do not rely on an installed RPM or on network.
 ifeq ($(HOME),/home/lab)
-ifneq ($(wildcard /usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0),)
-export LD_LIBRARY_PATH := /usr/lib64/ntnative/sdl25$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
-export NTSDL25_PROVIDER_DIR := /usr/lib64/ntnative/sdl25
-endif
+NTSDL25_OFFLINE_LAB := 1
+export NTSDL25_PROVIDER_DIR := $(abspath $(BUILD_DIR)/nt-sdl25)
+export LD_LIBRARY_PATH := $(NTSDL25_PROVIDER_DIR)
+unexport LD_PRELOAD SDL_DYNAMIC_API SDL3_DYNAMIC_API
 endif
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
@@ -193,6 +193,15 @@ check-pe-thread-supervisor-apc-guards: $(addprefix $(BUILD_DIR)/supervisor-pe-ap
 	timeout 20s $(BUILD_DIR)/supervisor-pe-apc-exception-fpe-test $(BUILD_DIR)/supervisor-pe-fixture.exe
 	timeout 20s $(BUILD_DIR)/supervisor-pe-apc-exception-segv-test $(BUILD_DIR)/supervisor-pe-fixture.exe
 	timeout 20s $(BUILD_DIR)/supervisor-pe-apc-pre-cancel-test $(BUILD_DIR)/supervisor-pe-fixture.exe
+
+# The order-only gate runs once per invocation even when BUILD_DIR exists.
+# It is not executed during parse or make -n; source tampering blocks builds.
+ifeq ($(NTSDL25_OFFLINE_LAB),1)
+.PHONY: nt-sdl25-lab-provider
+nt-sdl25-lab-provider:
+	bash scripts/prepare-nt-sdl25-offline.sh "$(NTSDL25_PROVIDER_DIR)"
+$(BUILD_DIR): | nt-sdl25-lab-provider
+endif
 
 $(BUILD_DIR):
 	mkdir -p "$@"

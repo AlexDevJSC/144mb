@@ -1,0 +1,422 @@
+{
+  "schema": 1,
+  "provider": "nt-sdl25",
+  "sources": [
+    {
+      "directory": "sdl2-compat",
+      "repository": "https://github.com/libsdl-org/sdl2-compat",
+      "commit": "e4df8a55f20da762290a78c2bbe8f8d89d01486a",
+      "license": "Zlib",
+      "license_path": "sdl2-compat/LICENSE.txt"
+    },
+    {
+      "directory": "SDL3",
+      "repository": "https://github.com/libsdl-org/SDL",
+      "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
+      "license": "Zlib",
+      "license_path": "SDL3/LICENSE.txt"
+    }
+  ],
+  "files": [
+    {
+      "path": "sdl2-compat/LICENSE.txt",
+      "size": 875,
+      "git_blob_sha1": "bb74fbe8592c7cc221261bc7d0b170be9645635f"
+    },
+    {
+      "path": "sdl2-compat/src/dynapi/SDL_dynapi_overrides.h",
+      "size": 46910,
+      "git_blob_sha1": "c2c3b4156f6899da9dd697eb0376fefe30908662"
+    },
+    {
+      "path": "sdl2-compat/src/dynapi/SDL_dynapi_procs.h",
+      "size": 74107,
+      "git_blob_sha1": "b55e43f7f45d63f5b56ed71cb135441831149fe0"
+    },
+    {
+      "path": "sdl2-compat/src/dynapi/SDL_dynapi.c",
+      "size": 28859,
+      "git_blob_sha1": "eb187fda63ace9a89e5d90293ef8aa999a453f5c"
+    },
+    {
+      "path": "sdl2-compat/src/dynapi/SDL_dynapi.h",
+      "size": 3702,
+      "git_blob_sha1": "721488c81d6542e3ba56b8a264421b901511e782"
+    },
+    {
+      "path": "sdl2-compat/src/Makefile.linux",
+      "size": 796,
+      "git_blob_sha1": "639746e0b11ec550ec729fcd230194268f932cc7"
+    },
+    {
+      "path": "sdl2-compat/src/sdl2_compat.c",
+      "size": 421241,
+      "git_blob_sha1": "b185240bce2caef46e805a00f63e6485af5038e5"
+    },
+    {
+      "path": "sdl2-compat/src/sdl2_compat.h",
+      "size": 53461,
+      "git_blob_sha1": "2f75f5d14482f724013aae305b91258e8359f68a"
+    },
+    {
+      "path": "sdl2-compat/src/sdl2_protos.h",
+      "size": 55828,
+      "git_blob_sha1": "32751adad4c15582ecf59ecb0b7c73466292aeba"
+    },
+    {
+      "path": "sdl2-compat/src/sdl3_include_wrapper.h",
+      "size": 183747,
+      "git_blob_sha1": "a76f84bc22334bf31754aa8b6ee60531af4cf291"
+    },
+    {
+      "path": "sdl2-compat/src/sdl3_syms.h",
+      "size": 68437,
+      "git_blob_sha1": "18364196e2dea0958382ff8736a01c8baaba770f"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_assert.h",
+      "size": 28485,
+      "git_blob_sha1": "5104642750b08857b8db84c910dfffb204dfb1cf"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_asyncio.h",
+      "size": 23450,
+      "git_blob_sha1": "3c894d6964f16faf4b08cdc348f6bee33e413318"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_atomic.h",
+      "size": 26048,
+      "git_blob_sha1": "40521c1dbae3360d6d62e0674567f79fc56ffe6c"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_audio.h",
+      "size": 99428,
+      "git_blob_sha1": "8478bd438b9e164b21bd29b08831d47871343b74"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_begin_code.h",
+      "size": 18082,
+      "git_blob_sha1": "4f3fe2d984fc7186eed92dc2045acd2a8fcc1b87"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_bits.h",
+      "size": 4352,
+      "git_blob_sha1": "d3310ab15ce56ced579d6368ccbe2636508bdbd9"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_blendmode.h",
+      "size": 9342,
+      "git_blob_sha1": "84cf622cb7a8d6fd9237def849234c5fb933dce9"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_camera.h",
+      "size": 21109,
+      "git_blob_sha1": "220acd1bf366dcc963f32fb69b65137e76227714"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_clipboard.h",
+      "size": 12441,
+      "git_blob_sha1": "487f9746cbee4315f985108b058869baf0e3f71e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_close_code.h",
+      "size": 1567,
+      "git_blob_sha1": "ad9daa6d43e25d6a1c1484b7af616dc2badb4c63"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_copying.h",
+      "size": 984,
+      "git_blob_sha1": "dd9dbc7ee30a223326fe5d068a04d1fa2d325a60"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_cpuinfo.h",
+      "size": 11359,
+      "git_blob_sha1": "5669c2373d9f4b37feae0ddf30849e193a55a912"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_dialog.h",
+      "size": 15442,
+      "git_blob_sha1": "098dea761d434270789a367d7debeb71dcd78ec3"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_dlopennote.h",
+      "size": 8807,
+      "git_blob_sha1": "55439a28de31c35da880839a5acc18b9e6996c9e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_endian.h",
+      "size": 20162,
+      "git_blob_sha1": "69f097edd8863ab5ca1d036a420cbf3e1add2d11"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_error.h",
+      "size": 7095,
+      "git_blob_sha1": "3453818cb30e913f02bb2ab3a31fb865983a9000"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_events.h",
+      "size": 72233,
+      "git_blob_sha1": "7f755c6c924dff87f6b5d98ebed8b58a22a71dc2"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_filesystem.h",
+      "size": 22921,
+      "git_blob_sha1": "3a077a096729da3df4aac75be18686a22da15ac9"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_gamepad.h",
+      "size": 59643,
+      "git_blob_sha1": "d9f2ff5fbfffbf9475e916cac33ada11a3b7150d"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_gpu.h",
+      "size": 182900,
+      "git_blob_sha1": "b3e9a89540a1aff30fefc1b14b2ff9e6a83d69ee"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_guid.h",
+      "size": 3430,
+      "git_blob_sha1": "cf9df31ce140ff71eb8a3fb6c046d16ddb0808bb"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_haptic.h",
+      "size": 45075,
+      "git_blob_sha1": "ef91904ae72099701b3b6cbd53eb88aa005f3698"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_hidapi.h",
+      "size": 22043,
+      "git_blob_sha1": "90e574c41d9d9f69efc7d86136687d06f1f7794d"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_hints.h",
+      "size": 171124,
+      "git_blob_sha1": "002317063b28dc15032c84a83abe7e5f51b609dc"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_init.h",
+      "size": 20991,
+      "git_blob_sha1": "cc8fd6e724eaf1ce8bc8aa7baecc62f69795b36f"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_intrin.h",
+      "size": 13860,
+      "git_blob_sha1": "a2e968080cf6eae38c3442b66c535ad88da54d5c"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_iostream.h",
+      "size": 53548,
+      "git_blob_sha1": "f369fde17fd56050c6ad73988e1348f5398f858e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_joystick.h",
+      "size": 51596,
+      "git_blob_sha1": "c93b3521074886c35a4e9f91f28f3de4b419f838"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_keyboard.h",
+      "size": 21891,
+      "git_blob_sha1": "276d43302c1051ff26527169d1d5625fb003d9c7"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_keycode.h",
+      "size": 26797,
+      "git_blob_sha1": "ae5184744e503ba6417d1781c8f9018980adb86a"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_loadso.h",
+      "size": 5182,
+      "git_blob_sha1": "51d0d8811bc9acceca44e212927a4baeddc50ff4"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_locale.h",
+      "size": 4524,
+      "git_blob_sha1": "9f03aa90d0556f125f854df6b731a36989694e1a"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_log.h",
+      "size": 16982,
+      "git_blob_sha1": "f193abfb3b30b8de7ebb5ad056f251a564d07da6"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_main_impl.h",
+      "size": 5819,
+      "git_blob_sha1": "7344f827388042a781d34abcccbaa94c3ccf852e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_main.h",
+      "size": 27472,
+      "git_blob_sha1": "771572f29f1aa935f6136e9d1d18299f4a32c9b3"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_messagebox.h",
+      "size": 8178,
+      "git_blob_sha1": "af604e2c7ceed46f6e8e67a508ce8bd01e0cef0c"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_metal.h",
+      "size": 3354,
+      "git_blob_sha1": "6b0e171b4aa34975a744b0f1d45337cda3fab2cb"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_misc.h",
+      "size": 2919,
+      "git_blob_sha1": "654c0055807ce8eab234a396587e2dc1ce372921"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_mouse.h",
+      "size": 31719,
+      "git_blob_sha1": "fb03c0178d3772d3054d3cd2ea9f05dbab527206"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_mutex.h",
+      "size": 36760,
+      "git_blob_sha1": "29e8f1a1c7b04a69ca0a3cdeab599521af2c5af8"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_oldnames.h",
+      "size": 80730,
+      "git_blob_sha1": "cbf045330769be544d1dd9cc88e252689b22f3fe"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_opengl_glext.h",
+      "size": 864070,
+      "git_blob_sha1": "ff6ad12cef0436aa89bec4a6c7cc169071dc5575"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_opengl.h",
+      "size": 126683,
+      "git_blob_sha1": "733f2b51a0174257609aeb2d416747e7f9a20ff8"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_pen.h",
+      "size": 8289,
+      "git_blob_sha1": "63f32bb68a2cb4e95f84e64e1bd9ccfb1916150e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_pixels.h",
+      "size": 59712,
+      "git_blob_sha1": "475e5f9c383960d1f86f12842795b6213f165ecf"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_platform_defines.h",
+      "size": 12169,
+      "git_blob_sha1": "79631491de2f3977b41916d8c278942815b090ba"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_platform.h",
+      "size": 1963,
+      "git_blob_sha1": "9ad380bab02f6d6db7495aa1cc8084474436c591"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_power.h",
+      "size": 4229,
+      "git_blob_sha1": "0616cc27588f8a02bbb5bc10ecaad1d15d5fc14d"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_process.h",
+      "size": 18490,
+      "git_blob_sha1": "b797890d8b3bd8a7332d02d72b8af8b26bb9f29a"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_properties.h",
+      "size": 20371,
+      "git_blob_sha1": "abd7b2aa5057caa9036d9a627c6e74ef7ca8bf03"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_rect.h",
+      "size": 19081,
+      "git_blob_sha1": "5f395ec441dc4a9528a23fe13d272f3d3ddb351d"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_render.h",
+      "size": 128038,
+      "git_blob_sha1": "a4ea58025ec5eadbb3bbdb3e47866eb102db0565"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_revision.h",
+      "size": 2092,
+      "git_blob_sha1": "fc93bcf45a7ac28b82efecfa2072c430144b8cee"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_scancode.h",
+      "size": 17308,
+      "git_blob_sha1": "c1fb1b69877b1843b4a63ea32c59ba4c3430965e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_sensor.h",
+      "size": 10498,
+      "git_blob_sha1": "bf890472f0371d1af870e0bafa50b494c84e5e82"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_stdinc.h",
+      "size": 205971,
+      "git_blob_sha1": "b6403bea710b999448782a395d90fa322cfeacc4"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_storage.h",
+      "size": 25967,
+      "git_blob_sha1": "4391daada3d2f7b7b649e60a019d5fc7035a6fc8"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_surface.h",
+      "size": 72353,
+      "git_blob_sha1": "ca053b78a642e4e56384bf52a154b5773ccbe005"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_system.h",
+      "size": 30121,
+      "git_blob_sha1": "ec23a1fe78071ee3e1a037af250688239a0072d3"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_thread.h",
+      "size": 23725,
+      "git_blob_sha1": "1842c035f71f94d63a75b188c7926cf9ec452bd5"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_time.h",
+      "size": 8739,
+      "git_blob_sha1": "2ae6022f97503b51379c069f10b88b79eb23cacb"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_timer.h",
+      "size": 14683,
+      "git_blob_sha1": "dfeec31f202e79a6d5eccdc9cc33b4986b2eb74a"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_touch.h",
+      "size": 6353,
+      "git_blob_sha1": "e5576a5bcd101871524043b6368023a75d1392a6"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_tray.h",
+      "size": 17471,
+      "git_blob_sha1": "688278a1d3225d6d6067b7439bd8f56d0b0de321"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_version.h",
+      "size": 5810,
+      "git_blob_sha1": "dae6a8cfdaea7d8412defd1f9b15a9b3ff1cd156"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_video.h",
+      "size": 144096,
+      "git_blob_sha1": "46f7656f0de109dcc3bf8469c6f6774ab31bf67e"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL_vulkan.h",
+      "size": 11897,
+      "git_blob_sha1": "e91e148428dce06de54adc1e6e4670a907b67641"
+    },
+    {
+      "path": "SDL3/include/SDL3/SDL.h",
+      "size": 2986,
+      "git_blob_sha1": "7e89226124d7dd19e586e805a3382423880a601c"
+    },
+    {
+      "path": "SDL3/LICENSE.txt",
+      "size": 884,
+      "git_blob_sha1": "e9adee4484511b4b1730461679fed21d9b13d88e"
+    }
+  ]
+}

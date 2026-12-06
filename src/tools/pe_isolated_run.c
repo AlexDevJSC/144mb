@@ -47,7 +47,9 @@ extern char **environ;
 #define NT_USER_WORKER "/ntnative/bin/runner"
 #define NT_RPM_SDL_DIR "/usr/lib64/ntnative/sdl25"
 #define NT_RPM_SDL NT_RPM_SDL_DIR "/libSDL2-2.0.so.0"
-#define NT_USER_SDL_SANDBOX "/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
+#define NT_USER_SDL_DIR "/ntnative/lib/nt-native-linux/sdl25"
+#define NT_USER_SDL_SANDBOX NT_USER_SDL_DIR "/libSDL2-2.0.so.0"
+#define NT_BUILD_SDL_RELATIVE "nt-sdl25/libSDL2-2.0.so.0"
 static const char *worker_executable = "/runner";
 
 static bool loaded_sdl_path(char *path)
@@ -857,23 +859,35 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         ADD("--bind"); ADD(profile_source); ADD("/game");
     }
     ADD("--ro-bind"); ADD(absolute); ADD(inside);
-    /* Per-user installs carry an ELF $ORIGIN dependency. Preserve the same
-     * relative layout inside the sandbox, mounting only the provider file.
-     * RPM installs use their fixed /usr path and need no extra grant. */
+    /* The per-user install has a fixed relative dependency; the offline
+     * lab has an equally fixed build-local provider beside its runner.
+     * Admit only the exact file already loaded by the parent, never a
+     * caller-provided arbitrary search path. */
     const char *runner_slash = strrchr(runner, '/');
     char private_path[PATH_MAX], private_source[64], actual_sdl[PATH_MAX];
-    if (!runner_slash ||
+    if (!runner_slash || !loaded_sdl_path(actual_sdl) ||
         snprintf(private_path, sizeof(private_path), "%.*s/" NT_USER_SDL_RELATIVE,
                  (int)(runner_slash - runner), runner) >= (int)sizeof(private_path))
         return 2;
     int private_fd = open(private_path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-    if (private_fd >= 0) {
-        struct stat st;
+    bool build_provider = false;
+    if (private_fd < 0 && (errno == ENOENT || errno == ENOTDIR)) {
+        if (snprintf(private_path, sizeof(private_path), "%.*s/" NT_BUILD_SDL_RELATIVE,
+                     (int)(runner_slash - runner), runner) >= (int)sizeof(private_path))
+            return 2;
+        private_fd = open(private_path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        build_provider = private_fd >= 0;
+    }
+    const bool mounted_provider = private_fd >= 0;
+    if (mounted_provider) {
+        struct stat st, loaded_st;
         char expected_sdl[PATH_MAX];
         if (fstat(private_fd, &st) || !S_ISREG(st.st_mode) ||
             (st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & 022) ||
-            !realpath(private_path, expected_sdl) || !loaded_sdl_path(actual_sdl) ||
-            strcmp(expected_sdl, actual_sdl) != 0) {
+            !realpath(private_path, expected_sdl) ||
+            strcmp(expected_sdl, actual_sdl) != 0 ||
+            stat(actual_sdl, &loaded_st) ||
+            st.st_dev != loaded_st.st_dev || st.st_ino != loaded_st.st_ino) {
             close(private_fd);
             fputs("NTSDL25 untrusted or mismatched private provider\n", stderr);
             return 2;
@@ -884,7 +898,8 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         snprintf(private_source, sizeof(private_source), "/proc/self/fd/%d", inherited);
         worker_executable = NT_USER_WORKER;
         ADD("--ro-bind"); ADD(private_source); ADD(NT_USER_SDL_SANDBOX);
-        fprintf(stderr, "NTSDL25 host-provider=%s\n", actual_sdl);
+        fprintf(stderr, "NTSDL25 host-provider=%s mode=%s\n", actual_sdl,
+                build_provider ? "offline-build" : "user-install");
     } else if (errno != ENOENT && errno != ENOTDIR) {
         perror("NTSDL25 private provider");
         return 2;
@@ -912,8 +927,7 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
     /* A source-built lab runner may have resolved the root-owned RPM
      * provider. Reuse that exact path under the existing /usr mount.
      * Do not pass the caller's arbitrary LD_LIBRARY_PATH into the guest. */
-    const bool rpm_provider = loaded_sdl_path(actual_sdl) &&
-                              strcmp(actual_sdl, NT_RPM_SDL) == 0;
+    const bool rpm_provider = strcmp(actual_sdl, NT_RPM_SDL) == 0;
     if (rpm_provider) {
         ADD("--setenv"); ADD("NT_HOST_SDL25_EXPECT"); ADD("rpm");
         fprintf(stderr, "NTSDL25 host-provider=%s\n", actual_sdl);
@@ -924,9 +938,11 @@ static int run_isolated(const char *path, const char *const folders[NT_USER_FOLD
         stat(dxc_directory, &dxc_info) == 0 && S_ISDIR(dxc_info.st_mode)) {
         ADD("--ro-bind"); ADD(dxc_directory); ADD(NT_DXC_SANDBOX_DIRECTORY);
         ADD("--setenv"); ADD("LD_LIBRARY_PATH");
-        ADD(rpm_provider ? NT_RPM_SDL_DIR ":" NT_DXC_SANDBOX_DIRECTORY : NT_DXC_SANDBOX_DIRECTORY);
-    } else if (rpm_provider) {
-        ADD("--setenv"); ADD("LD_LIBRARY_PATH"); ADD(NT_RPM_SDL_DIR);
+        ADD(mounted_provider ? NT_USER_SDL_DIR ":" NT_DXC_SANDBOX_DIRECTORY :
+            (rpm_provider ? NT_RPM_SDL_DIR ":" NT_DXC_SANDBOX_DIRECTORY : NT_DXC_SANDBOX_DIRECTORY));
+    } else if (mounted_provider || rpm_provider) {
+        ADD("--setenv"); ADD("LD_LIBRARY_PATH");
+        ADD(mounted_provider ? NT_USER_SDL_DIR : NT_RPM_SDL_DIR);
     }
     ADD("--chdir"); ADD("/game");
 

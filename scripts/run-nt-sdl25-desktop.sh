@@ -32,13 +32,9 @@ elif [[ -f /usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0 ]]; then
     provider=/usr/lib64/ntnative/sdl25
 else
     provider="$build/nt-sdl25"
-    # The v1 lab intentionally has no network and no /etc/os-release.
-    # Never attempt a network fetch from that isolation boundary.
-    if [[ ! -r /etc/os-release && ! -f $provider/provider.sha256 ]]; then
-        echo "NTSDL25 BLOCKED: offline lab needs the verified private RPM provider installed on its host" >&2
-        exit 2
-    fi
-    bash "$root/scripts/prepare-nt-sdl25.sh" "$provider"
+    # The committed source bundle works even inside Lab 1.0's network-
+    # isolated git-archive checkout. No host RPM or network fetch is needed.
+    bash "$root/scripts/prepare-nt-sdl25-offline.sh" "$provider"
 fi
 expected=$(realpath -e "$provider/libSDL2-2.0.so.0")
 test "$expected" != "$system"
