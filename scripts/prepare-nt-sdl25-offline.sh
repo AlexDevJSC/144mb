@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Offline-only provisioning from pinned, committed sources; no host writes.
 set -euo pipefail
+export LC_ALL=C
 if [[ $# != 1 ]]; then echo "usage: $0 OUTPUT_DIRECTORY" >&2; exit 2; fi
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 bundle="$root/third_party/nt-sdl25"
@@ -29,6 +30,10 @@ key=$( { sha256sum "$bundle/source-lock.json" "$root/scripts/patch-nt-sdl25.py" 
 lib="$out/libSDL2-2.0.so.0"
 if [[ -f $lib && ! -L $lib && -f $out/provider.version && -f $out/provider.sha256 ]] &&
    [[ $(cat "$out/provider.version") == "$key" ]] &&
+   [[ $(wc -l < "$out/provider.sha256") == 3 ]] &&
+   grep -Eq '^[0-9a-f]{64}  libSDL2-2\.0\.so\.0$' "$out/provider.sha256" &&
+   grep -Eq '^[0-9a-f]{64}  LICENSE\.txt$' "$out/provider.sha256" &&
+   grep -Eq '^[0-9a-f]{64}  LICENSE\.SDL3\.txt$' "$out/provider.sha256" &&
    (cd "$out" && sha256sum --check --status provider.sha256); then
     echo "NTSDL25 offline reuse $lib"
     exit 0
