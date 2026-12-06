@@ -1,0 +1,83 @@
+name: M757 Offline lab private provider
+on:
+  pull_request:
+    paths:
+      - 'third_party/nt-sdl25/**'
+      - 'scripts/verify-provider-source.py'
+      - 'scripts/prepare-nt-sdl25-offline.sh'
+      - 'scripts/run-nt-sdl25-desktop.sh'
+      - 'scripts/patch-nt-sdl25.py'
+      - 'tests/test_provider_source_lock.py'
+      - 'src/tools/pe_isolated_run.c'
+      - 'Makefile'
+      - '.github/workflows/m757-offline-provider.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fedora-offline:
+    runs-on: ubuntu-24.04
+    container: quay.io/fedora/fedora:45
+    timeout-minutes: 30
+    steps:
+      - run: dnf -y install git gcc binutils make python3 python3-pyyaml pkgconf-pkg-config coreutils glibc-common libarchive libarchive-devel openssl 'pkgconfig(sdl2)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)' 'pkgconfig(libcrypto)' 'pkgconfig(icu-uc)' 'pkgconfig(fuse3)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' 'pkgconfig(FAudio)' fluidsynth-libs libstdc++ mesa-vulkan-drivers dejavu-sans-fonts bubblewrap shadow-utils util-linux-core mingw64-gcc mingw64-binutils tar
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Validate source lock and negative controls
+        run: |
+          bash -n scripts/prepare-nt-sdl25-offline.sh
+          python3 tests/test_provider_source_lock.py -v
+          python3 scripts/verify-provider-source.py third_party/nt-sdl25
+      - name: Exercise existing lab build contract without host RPM or Git metadata
+        run: |
+          set -eu
+          test ! -e /usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0
+          useradd --create-home --home-dir /home/lab lab
+          work=/tmp/nt-m757-work
+          mkdir -p "$work"
+          git -c safe.directory="$PWD" archive HEAD | tar -xf - -C "$work"
+          test ! -e "$work/.git"
+          chown -R lab:lab "$work"
+          # Guard against accidental acquisition or privilege escalation.
+          mkdir /tmp/nt-m757-no-download
+          for name in git curl wget cmake dnf sudo; do
+            printf '#!/bin/sh\necho "FAIL offline provider attempted prohibited acquisition/build tool" >&2\nexit 99\n' > "/tmp/nt-m757-no-download/$name"
+            chmod 0755 "/tmp/nt-m757-no-download/$name"
+          done
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          system=$(realpath /usr/lib64/libSDL2-2.0.so.0)
+          before=$(sha256sum "$system")
+          runuser -u lab -- env -i HOME=/home/lab USER=lab LOGNAME=lab PATH=/tmp/nt-m757-no-download:/usr/bin:/usr/sbin LANG=C.UTF-8 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy SDL_FRAMEBUFFER_ACCELERATION=0 NT_HOST_GPU_PREFERENCE=cpu "VK_DRIVER_FILES=$icd" \
+            bash -c 'cd "$1"; make -j2 all check-desktop check-audio-required check-xinput check-dinput check-pe-isolated' _ "$work" > /tmp/nt-m757.log 2>&1 || { cat /tmp/nt-m757.log; exit 1; }
+          cat /tmp/nt-m757.log
+          grep -F "NTSDL25 offline prepared" /tmp/nt-m757.log
+          grep -F "NTSDL25 desktop-provider sdl-wheel-abi-test=$work/build/nt-sdl25/libSDL2-2.0.so.0" /tmp/nt-m757.log
+          grep -Fx "M752_SUMMARY original=0 standalone=0 coordinates=0 raw=0 queue=0 dialog=0 pe=0" /tmp/nt-m757.log
+          grep -Fx "M751_RESULT queue PASS failures=0" /tmp/nt-m757.log
+          if grep -Fq "SKIP external-PE sandbox test" /tmp/nt-m757.log; then
+            echo "NTSDL25 offline sandbox BLOCKED by hosted container; physical gate still required"
+          else
+            grep -Fx "NTSDL25 worker-provider=/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0" /tmp/nt-m757.log
+            grep -F "PASS PE child launched inside the same Linux sandbox" /tmp/nt-m757.log
+            echo "NTSDL25 offline sandbox PASS"
+          fi
+          test "$(sha256sum "$system")" = "$before"
+          test "$(realpath /usr/lib64/libSDL2-2.0.so.0)" = "$system"
+          test ! -e /usr/lib64/ntnative/sdl25/libSDL2-2.0.so.0
+          echo "NTSDL25 offline lab admission PASS (sandbox status reported separately)"
+      - name: Exercise cache reuse and recovery
+        run: |
+          set -eu
+          work=/tmp/nt-m757-work
+          runuser -u lab -- bash "$work/scripts/prepare-nt-sdl25-offline.sh" "$work/build/nt-sdl25" > /tmp/nt-m757-cache.log
+          cat /tmp/nt-m757-cache.log
+          grep -F "NTSDL25 offline reuse" /tmp/nt-m757-cache.log
+          runuser -u lab -- sh -c 'printf broken > "$1/build/nt-sdl25/libSDL2-2.0.so.0"' _ "$work"
+          runuser -u lab -- bash "$work/scripts/prepare-nt-sdl25-offline.sh" "$work/build/nt-sdl25" > /tmp/nt-m757-repair.log
+          cat /tmp/nt-m757-repair.log
+          grep -F "NTSDL25 offline prepared" /tmp/nt-m757-repair.log
+          runuser -u lab -- env "LD_LIBRARY_PATH=$work/build/nt-sdl25" SDL_VIDEODRIVER=offscreen "$work/build/sdl-wheel-abi-test" > /tmp/nt-m757-repair-probe.log
+          cat /tmp/nt-m757-repair-probe.log
+          grep -Fx "M752_RESULT standalone PASS failures=0" /tmp/nt-m757-repair-probe.log
