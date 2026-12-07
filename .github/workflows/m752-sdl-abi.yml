@@ -9,6 +9,12 @@ on:
       - 'tests/desktop_test.c'
       - 'src/runtime/desktop.c'
       - 'src/runtime/wheel_diagnostic.h'
+      - 'scripts/check-sdl-abi-ci.py'
+      - 'tests/test_sdl_abi_ci.py'
+      - 'scripts/prepare-nt-sdl25-offline.sh'
+      - 'scripts/patch-nt-sdl25.py'
+      - 'scripts/verify-provider-source.py'
+      - 'third_party/nt-sdl25/**'
       - '.github/workflows/m752-sdl-abi.yml'
   workflow_dispatch:
 permissions:
@@ -37,21 +43,23 @@ jobs:
   fedora-standalone:
     runs-on: ubuntu-24.04
     container: quay.io/fedora/fedora:45
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       SDL_VIDEODRIVER: offscreen
       SDL_FRAMEBUFFER_ACCELERATION: "0"
       ASAN_OPTIONS: halt_on_error=1:detect_leaks=0
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
-      - run: dnf -y install git gcc make pkgconf-pkg-config 'pkgconfig(sdl2)' libasan libubsan
+      - run: dnf -y install git gcc binutils make python3 coreutils util-linux-core pkgconf-pkg-config 'pkgconfig(sdl2)' 'pkgconfig(sdl3)' libasan libubsan
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Identify SDL packages and run plain C control
+      - name: Validate acceptance classifier and identify SDL packages
         run: |
+          python3 -W error::ResourceWarning tests/test_sdl_abi_ci.py -v
           rpm -qa | grep -Ei 'sdl|sdl2-compat' | sort
-          make BUILD_DIR=build-sdl-plain check-sdl-wheel-abi
-      - name: Independent SDL ABI sanitizer control
+      - name: Plain C system control and mandatory private SDL acceptance
+        run: python3 scripts/check-sdl-abi-ci.py
+      - name: Independent SDL ABI ASan and UBSan control and acceptance
         if: always()
-        run: make BUILD_DIR=build-sdl-san CFLAGS='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' check-sdl-wheel-abi
+        run: python3 scripts/check-sdl-abi-ci.py --sanitizers
