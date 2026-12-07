@@ -1970,6 +1970,14 @@ check: check-m73-registry-priority
 check-thread-affinity-inherited: $(BUILD_DIR)/thread-affinity-test
 	nice -n 10 timeout 20s $(BUILD_DIR)/thread-affinity-test
 
+.PHONY: check-process-priority-inherited
+check-process-priority-inherited: $(BUILD_DIR)/process-priority-class-test $(BUILD_DIR)/process-priority-multithread-test
+	nice -n 10 timeout 20s $(BUILD_DIR)/process-priority-class-test
+	nice -n 10 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
+	nice -n 19 timeout 20s $(BUILD_DIR)/process-priority-class-test
+	nice -n 19 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
+check: check-process-priority-inherited
+
 # Probe 1.1: original memory and normal token comparisons.
 .PHONY: check-pe-memory-differential report-pe-security-differential
 $(BUILD_DIR)/memory-differential-fixture.exe: tests/pe/memory_differential_fixture.c tests/pe/differential_emit.h $(BUILD_DIR)/fixture-memory.o $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
