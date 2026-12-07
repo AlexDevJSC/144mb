@@ -1821,7 +1821,21 @@ check-nt-kernel-event: $(BUILD_DIR)/nt-kernel-event-test
 	@status=0; timeout 10s "$(BUILD_DIR)/nt-kernel-event-test" || status=$$?; test $$status -eq 0 || test $$status -eq 77
 check-nt-kernel-event-required: $(BUILD_DIR)/nt-kernel-event-test
 	timeout 10s "$(BUILD_DIR)/nt-kernel-event-test"
-check: check-nt-kernel-event
+check: check-nt-kernel-event check-lab-device-diagnostics
+
+# Diagnostics run under the existing Lab 1.0 without new privileges.
+.PHONY: check-lab-device-diagnostics check-lab-kernel-devices
+check-lab-device-diagnostics:
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_kernel_devices.py
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/lab-kernel-devices.py
+
+# The locally opted-in Lab device phase runs only these two native tests.
+# Preserve independent outcomes and explicit skips even if one fails.
+check-lab-kernel-devices: check-lab-device-diagnostics
+	+@fuse=0; ntsync=0; $(MAKE) --no-print-directory check-dos83-fuse || fuse=$?; \
+	    $(MAKE) --no-print-directory check-nt-kernel-event || ntsync=$?; \
+	    printf 'M7513_DEVICE_TESTS FUSE_EXIT=%s NTSYNC_EXIT=%s (zero may include SKIP)\n' "$fuse" "$ntsync"; \
+	    test "$fuse" = 0 && test "$ntsync" = 0
 
 .PHONY: check-m6-benchmark-parser
 check-m6-benchmark-parser:

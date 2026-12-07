@@ -28,7 +28,24 @@ def collect(lines):
 
 
 def emit(lines, command_exit, capture_exit):
-    omissions, security = collect(lines)
+    # Retain only the last bounded observation per fixed device; the full
+    # regression log can be much larger than the agent's published tail.
+    devices = {}
+    def observe():
+        for raw in lines:
+            if raw.startswith("M7513_DEVICE ") and len(raw) <= 1024:
+                try:
+                    value = json.loads(raw[len("M7513_DEVICE "):])
+                except (ValueError, TypeError):
+                    value = None
+                if isinstance(value, dict) and value.get("name") in ("fuse", "ntsync"):
+                    devices[value["name"]] = {key: str(value.get(key, "UNKNOWN"))[:80]
+                                               for key in ("name", "node", "sysfs", "open", "service")}
+            yield raw
+    omissions, security = collect(observe())
+    for name in ("fuse", "ntsync"):
+        if name in devices:
+            print("M7513_DEVICE_SUMMARY " + json.dumps(devices[name], ensure_ascii=True))
     for (kind, message), count in sorted(omissions.items())[:24]:
         print("M7510_OMISSION " + json.dumps(
             {"kind": kind, "detail": message[:240], "count": count,
