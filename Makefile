@@ -1835,7 +1835,7 @@ $(BUILD_DIR)/profile-fail-fixture.exe: tests/pe/profile_fixture.c | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -DNT_FIXTURE_FAIL_AFTER_WRITE -o "$@" "$<" -lucrt
 check-m7-app-lifecycle: $(BUILD_DIR)/pe-isolated-run $(BUILD_DIR)/profile-fixture.exe $(BUILD_DIR)/profile-fail-fixture.exe $(BUILD_DIR)/ntnative-open $(BUILD_DIR)/ntnative-profile $(BUILD_DIR)/ntnative-session $(BUILD_DIR)/ntnative-environment $(BUILD_DIR)/ntnative-provision $(BUILD_DIR)/ntnative-deps $(BUILD_DIR)/ntnative-registry
 	PYTHONDONTWRITEBYTECODE=1 python3 -W error::ResourceWarning tests/test_m7_bwrap_preflight.py
-	python3 tests/m7_application_lifecycle_test.py "$(BUILD_DIR)"
+	python3 tests/m7_application_lifecycle_test.py "$(BUILD_DIR)" $(if $(filter 1,$(NTSDL25_OFFLINE_LAB)),--build-private-sdl25)
 
 # M7.2: SDL game controller provider, native differential and PE imports.
 $(BUILD_DIR)/runtime-xinput_guest.o: override CPPFLAGS += $(DESKTOP_CFLAGS)

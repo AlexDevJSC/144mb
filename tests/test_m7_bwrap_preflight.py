@@ -5,6 +5,9 @@ is separately required by check-m7-app-lifecycle."""
 import contextlib
 import errno
 import io
+import os
+from pathlib import Path
+import tempfile
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -48,5 +51,60 @@ class Preflight(unittest.TestCase):
         self.assertEqual(r["exit"],1)
         self.assertNotIn("\x1b",r["stderr"])
         self.assertIn("mount",r["stderr"])
+
+class PrivateProvider(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.build = Path(self.temp.name)
+        self.provider = self.build / "nt-sdl25"
+        self.provider.mkdir(mode=0o700)
+        self.library = self.provider / "libSDL2-2.0.so.0"
+        self.library.write_bytes(b"synthetic only")
+        self.library.chmod(0o600)
+
+    def test_explicit_mode_and_clean_path(self):
+        with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/untrusted:/other",
+                                    "LD_PRELOAD": "/untrusted.so"}):
+            self.assertEqual(fixture.private_provider_env(self.build, False), {})
+            self.assertEqual(fixture.private_provider_env(self.build, True),
+                             {"LD_LIBRARY_PATH": str(self.provider)})
+
+    def test_missing_library(self):
+        self.library.unlink()
+        with self.assertRaises(FileNotFoundError):
+            fixture.private_provider_env(self.build, True)
+
+    def test_writable_library_and_directory(self):
+        self.library.chmod(0o666)
+        with self.assertRaises(RuntimeError):
+            fixture.private_provider_env(self.build, True)
+        self.library.chmod(0o600)
+        self.provider.chmod(0o777)
+        with self.assertRaises(RuntimeError):
+            fixture.private_provider_env(self.build, True)
+
+    def test_symlink_library_and_directory(self):
+        self.library.unlink()
+        self.library.symlink_to("/usr/bin/true")
+        with self.assertRaises(RuntimeError):
+            fixture.private_provider_env(self.build, True)
+        self.library.unlink()
+        real = self.build / "other"
+        self.provider.rename(real)
+        self.provider.symlink_to(real, target_is_directory=True)
+        with self.assertRaises(RuntimeError):
+            fixture.private_provider_env(self.build, True)
+
+    def test_host_and_worker_evidence(self):
+        host = f"NTSDL25 host-provider={self.provider}/libSDL2-2.0.so.0 mode=offline-build"
+        worker = "NTSDL25 worker-provider=/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
+        fixture.verify_private_provider(host + "\n" + worker, str(self.provider))
+        for stderr in (host, worker, host + "\nNTSDL25 worker-provider=/usr/lib64/libSDL2-2.0.so.0",
+                       host + "\n" + worker + "\nNTSDL25 worker-provider=/wrong",
+                       host.replace("offline-build", "user-install") + "\n" + worker):
+            with self.subTest(stderr=stderr), self.assertRaises(RuntimeError):
+                fixture.verify_private_provider(stderr, str(self.provider))
+
 
 if __name__=="__main__":unittest.main()

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Real PE lifecycle through installed-layout launcher; no mock runner."""
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -63,14 +65,45 @@ def isolation_preflight():
     return True
 
 
+def private_provider_env(build, enabled):
+    """Select only the revision-local provider, never inherit host paths."""
+    if not enabled:
+        return {}
+    provider = build / "nt-sdl25"
+    library = provider / "libSDL2-2.0.so.0"
+    for path, predicate in ((provider, stat.S_ISDIR), (library, stat.S_ISREG)):
+        info = path.lstat()
+        if (not predicate(info.st_mode) or info.st_uid not in (0, os.geteuid())
+                or info.st_mode & 0o022):
+            raise RuntimeError("untrusted build-local SDL provider")
+    return {"LD_LIBRARY_PATH": str(provider)}
+
+
+def verify_private_provider(stderr, provider):
+    """Require actual host and worker evidence, not merely an env setting."""
+    host = f"NTSDL25 host-provider={provider}/libSDL2-2.0.so.0 mode=offline-build"
+    worker = "NTSDL25 worker-provider=/ntnative/lib/nt-native-linux/sdl25/libSDL2-2.0.so.0"
+    lines = stderr.splitlines()
+    for prefix, expected in (("NTSDL25 host-provider=", host),
+                             ("NTSDL25 worker-provider=", worker)):
+        observed = [line for line in lines if line.startswith(prefix)]
+        if not observed or any(line != expected for line in observed):
+            raise RuntimeError("M758 private SDL provider evidence missing or mismatched")
+
+
 def main():
-    build = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build")
+    parser.add_argument("--build-private-sdl25", action="store_true")
+    args = parser.parse_args()
+    build = Path(args.build).resolve(strict=True)
     fixture = (build / "profile-fixture.exe").resolve(strict=True)
     failing = (build / "profile-fail-fixture.exe").resolve(strict=True)
     if os.geteuid() == 0:
         raise RuntimeError("run as normal user")
     if not isolation_preflight():
         return 77
+    provider_env = private_provider_env(build, args.build_private_sdl25)
     with tempfile.TemporaryDirectory(prefix="m7-app-") as tmp:
         root=Path(tmp)
         for d in ("home","state","config","package"):
@@ -82,6 +115,7 @@ def main():
         env={"HOME":str(root/"home"),"XDG_STATE_HOME":str(root/"state"),
              "XDG_CONFIG_HOME":str(root/"config"),"PATH":os.environ["PATH"],
              "LC_ALL":"C.UTF-8","SDL_VIDEODRIVER":"offscreen","SDL_FRAMEBUFFER_ACCELERATION":"0"}
+        env.update(provider_env)
         relative="Users/guest/AppData/Roaming/nt-native-profile-fixture.dat"
         def drive(ident):
             return root/"state"/"nt-native-apps"/ident/"nt-native-linux"/"C:"
@@ -90,6 +124,10 @@ def main():
                              env=env,cwd=root,capture_output=True,text=True,timeout=120)
             if p.returncode!=code:
                 raise RuntimeError(f"{name} {args}: exit {p.returncode}, expected {code}\n{p.stdout}\n{p.stderr}")
+            if provider_env and ((name == "session" and args[0] == "run") or
+                                 (name == "provision" and args[0] in ("install-exe", "install-lutris"))):
+                verify_private_provider(p.stderr, provider_env["LD_LIBRARY_PATH"])
+                print(f"M758_PROVIDER {name} {args[0]} host=offline-build worker=private PASS", flush=True)
             return p.stdout
         def content(ident,expected):
             assert (drive(ident)/relative).read_bytes()==expected,ident
