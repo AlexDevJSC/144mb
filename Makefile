@@ -636,7 +636,11 @@ $(BUILD_DIR)/nt-dos83-fuse: src/tools/dos83_fuse.c $(RUNTIME_OBJECTS) src/runtim
 	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(FUSE3_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 	    $(filter %.c %.o,$^) $(LDLIBS) $(RUNTIME_LIBS) $(FUSE3_LIBS) -o "$@"
 
-check-dos83-fuse: $(BUILD_DIR)/nt-dos83-fuse $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-dos83-mediator
+$(BUILD_DIR)/fuse-mount-control: tests/fuse_mount_control.c | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(FUSE3_CFLAGS) $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) "$<" $(FUSE3_LIBS) -o "$@"
+
+check-dos83-fuse: $(BUILD_DIR)/nt-dos83-fuse $(BUILD_DIR)/nt-dos83-landlock $(BUILD_DIR)/nt-dos83-mediator $(BUILD_DIR)/fuse-mount-control
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_fuse_preflight.py
 	sh tests/dos83_fuse_smoke.sh "$(BUILD_DIR)/nt-dos83-fuse"
 
 check: check-dos83-fuse
