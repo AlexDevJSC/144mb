@@ -7,18 +7,37 @@ daemon=$(realpath "$1")
 physical_required=${NT_DOS83_REQUIRE_PHYSICAL:-0}
 tmp=$(mktemp -d /tmp/nt-dos83-fuse.XXXXXX)
 pid=""
-cleanup() {
+active=""
+stop_mount() {
+    if [ -n "$active" ] && mountpoint -q "$active"; then
+        timeout 10s fusermount3 -u "$active" || return 1
+    fi
     if [ -n "$pid" ]; then
-        if mountpoint -q "$tmp/view"; then
-            fusermount3 -u "$tmp/view" >/dev/null 2>&1 || :
-        fi
         kill "$pid" >/dev/null 2>&1 || :
         wait "$pid" >/dev/null 2>&1 || :
+        pid=""
+    fi
+    if [ -n "$active" ] && mountpoint -q "$active"; then return 1; fi
+    active=""
+}
+cleanup() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    if ! stop_mount; then
+        echo "FAIL M7512 FUSE cleanup: preserving mounted temporary directory $tmp" >&2
+        exit 1
+    fi
+    # Never recursively remove a still-mounted view.
+    if mountpoint -q "$tmp/view" || mountpoint -q "$tmp/control"; then
+        echo "FAIL M7512 FUSE cleanup: mount remains at $tmp" >&2
+        exit 1
     fi
     rm -rf -- "$tmp"
+    exit "$status"
 }
-trap cleanup EXIT HUP INT TERM
-mkdir "$tmp/lower" "$tmp/view"
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$tmp/lower" "$tmp/view" "$tmp/control"
 printf X > "$tmp/lower/longOriginalFilename.txt"
 ln -s /etc/passwd "$tmp/lower/hostile-link"
 "$daemon" --selftest "$tmp/lower"
@@ -32,32 +51,70 @@ if "$landlock" --view "$tmp/view" -- /bin/true 2>/dev/null; then
     exit 1
 fi
 echo "PASS P2.3 fail-closed unmounted-view validation"
-if [ ! -c /dev/fuse ] || ! command -v fusermount3 >/dev/null 2>&1; then
-    echo "SKIP P2.3 mounted-FUSE integration (/dev/fuse/fusermount3 unavailable)"
+preflight_rc=0
+preflight=$(python3 scripts/fuse-preflight.py) || preflight_rc=$?
+printf '%s\n' "$preflight"
+if [ "$preflight_rc" = 77 ]; then
+    echo "SKIP P2.3 mounted-FUSE integration ($preflight)"
     if [ "$physical_required" = 1 ]; then exit 3; fi
     exit 0
+elif [ "$preflight_rc" != 0 ]; then
+    echo "FAIL M7512 FUSE preflight exit=$preflight_rc" >&2
+    exit 1
 fi
-"$daemon" "$tmp/lower" "$tmp/view" -f >"$tmp/fuse.log" 2>&1 &
-pid=$!
-ready=0
-i=0
-while [ "$i" -lt 120 ]; do
-    if mountpoint -q "$tmp/view"; then
-        ready=1
-        break
-    fi
-    if ! kill -0 "$pid" 2>/dev/null; then
-        break
-    fi
-    sleep 0.05
-    i=$((i + 1))
+case "$preflight" in
+    *helper=HELPER_SYSTEM_PATH*) PATH="/usr/bin:/bin:$PATH"; export PATH ;;
+esac
+for cmd in mountpoint findmnt timeout fusermount3; do
+    command -v "$cmd" >/dev/null 2>&1 || { echo "FAIL M7512 missing test tool $cmd" >&2; exit 1; }
 done
-if [ "$ready" -ne 1 ]; then
-    cat "$tmp/fuse.log" >&2
-    echo "SKIP P2.3 mounted-FUSE integration (mount denied by environment)"
-    if [ "$physical_required" = 1 ]; then exit 3; fi
-    exit 0
+wait_mount() {
+    expected=$1
+    i=0
+    while [ "$i" -lt 120 ]; do
+        if mountpoint -q "$active"; then
+            type=$(findmnt -n -M "$active" -o FSTYPE)
+            [ "$type" = "$expected" ] || return 2
+            return 0
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then return 1; fi
+        sleep 0.05
+        i=$((i + 1))
+    done
+    return 1
+}
+# Independent kernel/libfuse control, not a substitute for NT mediation.
+control=$(dirname "$daemon")/fuse-mount-control
+active="$tmp/control"
+"$control" "$active" >"$tmp/control.log" 2>&1 &
+pid=$!
+mount_rc=0
+wait_mount fuse.nt-m7512-control || mount_rc=$?
+if [ "$mount_rc" != 0 ]; then
+    cat "$tmp/control.log" >&2
+    # Only an explicit helper denial in the independent control is a
+    # known environment restriction. Unknown errors and timeouts fail.
+    if [ "$mount_rc" = 1 ] && ! kill -0 "$pid" 2>/dev/null &&
+       grep -Eq '^fusermount3: (mount failed|failed to open /dev/fuse): (Operation not permitted|Permission denied)$' "$tmp/control.log"; then
+        echo "SKIP P2.3 mounted-FUSE integration (independent control mount permission denied)"
+        if [ "$physical_required" = 1 ]; then exit 3; fi
+        exit 0
+    fi
+    echo "FAIL M7512 independent FUSE mount control exit=$mount_rc" >&2
+    exit 1
 fi
+test "$(timeout 10s cat "$active/probe")" = "M7512-FUSE-CONTROL"
+echo "M7512_FUSE_CONTROL PASS real mount and read"
+stop_mount
+active="$tmp/view"
+"$daemon" "$tmp/lower" "$active" -f >"$tmp/fuse.log" 2>&1 &
+pid=$!
+if ! wait_mount fuse.nt-dos83; then
+    cat "$tmp/fuse.log" >&2
+    echo "FAIL M7512 NT-FS4 mount after successful independent control" >&2
+    exit 1
+fi
+echo "M7512_FUSE_PROVIDER PASS real mount"
 # A Linux application can mutate the FUSE view, but its operations execute
 # through the broker first. The old DOS alias on the backing inode survives.
 python3 - "$tmp/lower/longOriginalFilename.txt" "$tmp/view" <<'PY'
@@ -207,5 +264,14 @@ if command -v bwrap >/dev/null 2>&1; then
         echo "PASS P2.3 Bubblewrap writable-view confinement"
     else
         echo "SKIP P2.3 Bubblewrap confinement (user/mount namespaces denied)"
+        if [ "$physical_required" = 1 ]; then exit 3; fi
     fi
 fi
+
+# A missing Bubblewrap is not evidence of confinement.
+if ! command -v bwrap >/dev/null 2>&1; then
+    echo "SKIP P2.3 Bubblewrap confinement (helper unavailable)"
+    if [ "$physical_required" = 1 ]; then exit 3; fi
+fi
+stop_mount
+echo "M7512_FUSE_CLEANUP PASS unmounted"
