@@ -45,41 +45,43 @@ int main(void)
 {
     errno = 0;
     const int initial = getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid));
-    if (errno != 0 || initial != 0) {
-        if (getenv("NT_REQUIRE_POSITIVE_MULTITHREAD_PRIORITY") != NULL) {
-            fprintf(stderr, "FAIL: privileged priority test needs initial nice 0\n");
-            return EXIT_FAILURE;
-        }
-        puts("SKIP multithread priority test: initial host nice != 0");
-        return EXIT_SUCCESS;
+    if (errno != 0 || initial < -20 || initial > 19) {
+        fputs("FAIL multithread priority: cannot read initial host nice\n", stderr);
+        return EXIT_FAILURE;
     }
+    const bool representable = initial <= 15;
+    printf("M7511_MULTITHREAD initial_nice=%d target=%d\n", initial, initial + 4);
     uint32_t id = 0;
     uintptr_t thread = nt_CreateThread(NULL, 0, worker, NULL, 4u, &id);
     expect(thread != 0 && id != 0, "create owned suspended guest");
     if (!thread)
         return EXIT_FAILURE;
     errno = 0;
-    expect(getpriority(PRIO_PROCESS, (id_t)id) == 0 && errno == 0,
-           "worker starts with actual nice 0");
+    expect(getpriority(PRIO_PROCESS, (id_t)id) == initial && errno == 0,
+           "worker starts with actual inherited nice");
 
     nt_SetLastError(0x7171u);
     const bool changed = nt_SetPriorityClass(UINTPTR_MAX,
                                                BELOW_NORMAL_PRIORITY_CLASS) != 0;
     if (changed) {
         expected_class = BELOW_NORMAL_PRIORITY_CLASS;
-        expected_nice = 4;
+        expected_nice = initial + 4;
+        expect(representable, "successful transition is representable");
         expect(nt_GetLastError() == 0x7171u,
                "successful transition preserves LastError");
-        puts("PASS privileged multithread priority transition 0->4");
+        printf("PASS privileged multithread priority transition %d->%d\n", initial, expected_nice);
     } else {
         expected_class = NORMAL_PRIORITY_CLASS;
-        expected_nice = 0;
+        expected_nice = initial;
         expect(nt_GetLastError() == NT_ERROR_NOT_SUPPORTED ||
-               nt_GetLastError() == NT_ERROR_ACCESS_DENIED,
-               "unsupported host rollback or privilege yields explicit error");
+               (representable && nt_GetLastError() == NT_ERROR_ACCESS_DENIED),
+               "unsupported host rollback, range or privilege yields explicit error");
         if (getenv("NT_REQUIRE_POSITIVE_MULTITHREAD_PRIORITY") != NULL)
-            expect(false, "privileged RLIMIT_NICE must permit reversible 0->4 transition");
-        puts("SKIP positive multithread priority transition: host cannot safely restore nice");
+            expect(false, "required positive transition must actually succeed");
+        if (representable)
+            puts("SKIP positive multithread priority transition: host cannot safely restore nice");
+        else
+            puts("SKIP positive multithread priority transition: inherited nice leaves no representable +4 target");
     }
     errno = 0;
     expect(getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid)) == expected_nice &&
