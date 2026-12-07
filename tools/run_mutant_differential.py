@@ -75,6 +75,7 @@ def main():
             print("Unexpected standalone security divergence",file=sys.stderr)
             return 1
         print("PASS standalone non-elevated security policy; strict Windows parity 19/20")
+        print("M7510_SECURITY standalone=PASS strict=19/20 topology=DEFAULT_vs_LIMITED linked=UNSUPPORTED")
     return 1 if args.require_all and report["counts"]["PASS"]!=report["total"] else 0
 if __name__=="__main__":
     try:

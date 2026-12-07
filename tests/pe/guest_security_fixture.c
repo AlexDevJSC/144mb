@@ -29,6 +29,27 @@ static int check_privileges(HANDLE token)
     if(LookupPrivilegeValueW(NULL,L"SeNotARealPrivilege",&ansi)||GetLastError()!=1313)return 16;
     return 0;
 }
+static int check_elevation(HANDLE token)
+{
+    DWORD value=0xdeadbeef,needed=0;
+    if(GetTokenInformation(token,TokenElevationType,&value,3,&needed)||
+       GetLastError()!=ERROR_INSUFFICIENT_BUFFER||needed!=4||value!=0xdeadbeef)return 30;
+    if(!GetTokenInformation(token,TokenElevationType,&value,4,&needed)||
+       needed!=4||value!=TokenElevationTypeDefault)return 31;
+    if(!GetTokenInformation(token,TokenElevation,&value,4,&needed)||needed!=4||value!=0)return 32;
+    /* Standalone runtime contract, not an asserted Windows error code.
+     * An unsupported linked-token query must not invent a handle or
+     * change the caller's output or the live handle count. */
+    TOKEN_LINKED_TOKEN linked={.LinkedToken=(HANDLE)(uintptr_t)0xdeadbeef};
+    DWORD count=0,after=0;
+    needed=0x12345678;
+    if(!GetProcessHandleCount(GetCurrentProcess(),&count)||
+       GetTokenInformation(token,TokenLinkedToken,&linked,sizeof(linked),&needed)||
+       GetLastError()!=ERROR_NOT_SUPPORTED||
+       linked.LinkedToken!=(HANDLE)(uintptr_t)0xdeadbeef||needed!=0x12345678||
+       !GetProcessHandleCount(GetCurrentProcess(),&after)||after!=count)return 33;
+    return 0;
+}
 static int check_access(HANDLE token)
 {
     static const WCHAR *texts[]={L"O:SYG:SYD:(A;;0x1;;;WD)",L"O:SYG:SYD:",
@@ -38,6 +59,7 @@ static int check_access(HANDLE token)
     DWORD value=0,needed=0;
     if(!GetTokenInformation(imp,TokenType,&value,4,&needed)||value!=TokenImpersonation||
        !GetTokenInformation(imp,TokenImpersonationLevel,&value,4,&needed)||value!=SecurityImpersonation)return 21;
+    int elevation=check_elevation(imp);if(elevation)return elevation;
     for(unsigned i=0;i<3;i++){
         PSECURITY_DESCRIPTOR sd=NULL;ULONG bytes=0;
         if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(texts[i],1,&sd,&bytes)||!sd||bytes<28)return 22;
@@ -84,7 +106,9 @@ int import_fixture_entry(void)
     const TOKEN_MANDATORY_LABEL *integrity=(const TOKEN_MANDATORY_LABEL *)label.bytes;
     const BYTE *sid=(const BYTE *)integrity->Label.Sid;
     if(!sid||sid[0]!=1||sid[1]!=1||sid[7]!=16||sid[8]||sid[9]!=32||sid[10]||sid[11])return 7;
-    int result=check_privileges(token);if(result)return result;
+    int result=check_elevation(token);if(result)return result;
+    result=check_elevation(read_only);if(result)return result;
+    result=check_privileges(token);if(result)return result;
     result=check_access(token);if(result)return result;
     if(!CloseHandle(read_only)||!CloseHandle(token)||CloseHandle(token)||
        GetLastError()!=ERROR_INVALID_HANDLE||!GetProcessHandleCount(GetCurrentProcess(),&after)||after!=baseline)return 8;
