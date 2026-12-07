@@ -1,4 +1,20 @@
 # SPDX-License-Identifier: MIT
+# Lab 1.0 retains only the end of each phase log. Capture the full
+# regression invocation (including its prerequisites), then print a bounded
+# omission report at the end. Do not recurse for normal builds or inner make.
+ifeq ($(HOME),/home/lab)
+ifneq ($(filter check,$(MAKECMDGOALS)),)
+ifneq ($(NT_LAB_REGRESSION_INNER),1)
+NT_LAB_REGRESSION_WRAPPER := 1
+endif
+endif
+endif
+ifeq ($(NT_LAB_REGRESSION_WRAPPER),1)
+.PHONY: $(MAKECMDGOALS) nt-lab-regression-report
+$(MAKECMDGOALS): nt-lab-regression-report
+nt-lab-regression-report:
+	+bash scripts/run-lab-regression.sh $(MAKE) NT_LAB_REGRESSION_INNER=1 --output-sync=target $(MAKECMDGOALS)
+else
 BUILD_DIR ?= build
 # Lab 1.0 extracts git archive into an offline /work tree, HOME=/home/lab.
 # Prepare a revision-local provider before any build-directory target, and
@@ -1925,6 +1941,7 @@ check: check-pe-guest-security
 .PHONY: check-nt-differential check-pe-mutant-differential
 check-nt-differential:
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/test_nt_differential.py
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_omissions.py
 $(BUILD_DIR)/mutant-differential-fixture.exe: tests/pe/mutant_differential_fixture.c $(BUILD_DIR)/fixture-nt_core.a | $(BUILD_DIR)
 	$(MINGW_CC) $(WARN_CFLAGS) $(PE_FIXTURE_CFLAGS) $(PE_FIXTURE_LDFLAGS) -o "$@" "$<" $(BUILD_DIR)/fixture-nt_core.a -lkernel32
 check-pe-mutant-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/mutant-differential-fixture.exe
@@ -1966,3 +1983,5 @@ check-pe-memory-differential: check-nt-differential $(BUILD_DIR)/pe-external-hos
 report-pe-security-differential: check-nt-differential $(BUILD_DIR)/pe-external-host $(BUILD_DIR)/security-differential-fixture.exe
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/run_mutant_differential.py "$(BUILD_DIR)/pe-external-host" "$(BUILD_DIR)/security-differential-fixture.exe" tests/reference/windows-26300-security.jsonl "$(BUILD_DIR)/security-differential" --standalone-security
 check: check-pe-memory-differential report-pe-security-differential
+
+endif # NT_LAB_REGRESSION_WRAPPER

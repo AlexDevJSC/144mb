@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Bounded end-of-log report, not a substitute for regression acceptance."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+OMISSION = re.compile(r"^\s*(SKIP(?:PED)?|BLOCKED)(?:[\s:]|$)(.*)$", re.I)
+SECURITY = re.compile(r"^M7510_SECURITY standalone=PASS strict=19/20 topology=DEFAULT_vs_LIMITED linked=UNSUPPORTED$")
+
+
+def collect(lines):
+    omissions = Counter()
+    security = 0
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        match = OMISSION.match(line)
+        if match:
+            kind = "BLOCKED" if match[1].upper() == "BLOCKED" else "SKIP"
+            # Retain exact identity within a bounded per-line display.
+            message = "".join(c if c.isprintable() else "?" for c in match[2].strip())
+            omissions[(kind, message)] += 1
+        if SECURITY.fullmatch(line):
+            security += 1
+    return omissions, security
+
+
+def emit(lines, command_exit, capture_exit):
+    omissions, security = collect(lines)
+    for (kind, message), count in sorted(omissions.items())[:24]:
+        print("M7510_OMISSION " + json.dumps(
+            {"kind": kind, "detail": message[:240], "count": count,
+             "detail_truncated": len(message) > 240}, ensure_ascii=True))
+    print("M7510_REGRESSION " + json.dumps({
+        "command_exit": command_exit, "capture_exit": capture_exit,
+        "omission_lines": sum(omissions.values()), "distinct_omissions": len(omissions),
+        "unlisted_distinct": max(0, len(omissions) - 24),
+        "standalone_security_policy_reports": security,
+        "strict_windows_security": "19/20" if security else "NOT_OBSERVED",
+        "status": ("FAIL" if command_exit or capture_exit else
+                   "INCOMPLETE" if omissions else "NO_EXPLICIT_OMISSIONS"),
+    }, ensure_ascii=True))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("command_exit", type=int)
+    parser.add_argument("capture_exit", type=int)
+    args = parser.parse_args()
+    with args.log.open(encoding="utf-8", errors="replace") as log:
+        emit(log, args.command_exit, args.capture_exit)
+
+
+if __name__ == "__main__":
+    main()

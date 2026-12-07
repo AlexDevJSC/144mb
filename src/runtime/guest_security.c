@@ -18,7 +18,9 @@
 #include <sys/uio.h>
 
 enum { TOKEN_DUPLICATE=2, TOKEN_QUERY=8, TOKEN_PRIMARY=1, TOKEN_IMPERSONATION=2,
-       TOKEN_MAX=128, SD_MAX=65536 };
+       TOKEN_MAX=128, SD_MAX=65536,
+       TOKEN_ELEVATION_TYPE_CLASS=18, TOKEN_LINKED_TOKEN_CLASS=19,
+       TOKEN_ELEVATION_CLASS=20, TOKEN_ELEVATION_DEFAULT=1 };
 struct guest_token {
     uintptr_t handle; uint32_t access,type,level;
     struct nt_uidm_identity identity;
@@ -128,8 +130,12 @@ int32_t NT_MS_ABI nt_GetTokenInformation(uintptr_t h,uint32_t cls,void *out,uint
         case 3:n=sizeof(struct token_priv);break;
         case 8:n=4;value=t.type;break;
         case 9:if(t.type!=TOKEN_IMPERSONATION)return fail(87);n=4;value=t.level;break;
-        case 18:n=4;value=1;break; /* Default: no linked UAC token exists. */
-        case 20:n=4;value=0;break;
+        /* This immutable topology is independent of Linux UID, even UID 0.
+         * Limited requires a real linked Full token and an authenticated
+         * guest elevation policy; neither exists in the standalone model. */
+        case TOKEN_ELEVATION_TYPE_CLASS:n=4;value=TOKEN_ELEVATION_DEFAULT;break;
+        case TOKEN_LINKED_TOKEN_CLASS:return fail(NT_ERROR_NOT_SUPPORTED);
+        case TOKEN_ELEVATION_CLASS:n=4;value=0;break;
         case 25:n=28;break;
         default:return fail(NT_ERROR_NOT_SUPPORTED);
     }
