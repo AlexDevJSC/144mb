@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Independent minimal FUSE3 mount control. No NT runtime or backing tree. */
-#define FUSE_USE_VERSION 31
+#define _GNU_SOURCE
+#define FUSE_USE_VERSION 35
 #define _FILE_OFFSET_BITS 64
 #include <fuse3/fuse.h>
 #include <errno.h>
