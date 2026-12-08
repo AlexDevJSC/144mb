@@ -10,6 +10,69 @@ import re
 OMISSION = re.compile(r"^\s*(SKIP(?:PED)?|BLOCKED)(?:[\s:]|$)(.*)$", re.I)
 SECURITY = re.compile(r"^M7510_SECURITY standalone=PASS strict=19/20 topology=DEFAULT_vs_LIMITED linked=UNSUPPORTED$")
 
+# Exact success evidence; a zero exit alone or a synthetic group fixture
+# never proves a real device or topology. Keep these records bounded.
+EVIDENCE = {
+    "fuse": (
+        "M7512_FUSE_CONTROL PASS real mount and read",
+        "M7512_FUSE_PROVIDER PASS real mount",
+        "PASS P2.3 real FUSE rename, create, xattr isolation, symlink denial and concurrent Linux writers",
+        "PASS mounted marked-file read cache bypass and OFD byte-lock enforcement",
+        "PASS P2.3 Landlock denies backing writes/truncate/rename/unlink/hardlink and closes inherited FDs",
+        "PASS P2.3 Bubblewrap writable-view confinement",
+        "M7512_FUSE_CLEANUP PASS unmounted",
+    ),
+    "ntsync": (
+        "M7514_NTSYNC admitted device and real CREATE_EVENT",
+        "PASS NTSYNC events, semaphore count/overflow, mutex recursion/abandonment and atomic WaitAll",
+    ),
+    "scheduler_boost": (
+        "PASS dynamic priority: real Linux nice wake boost, Win32 base query and autonomous decay",
+    ),
+    "scheduler_multithread": (
+        "PASS multithread class scheduling, verified rollback safety and guest observation",
+        "PASS M7515 reversible two-TID priority transition",
+    ),
+    "multigroup_physical_contract": (
+        "PASS multigroup process policy: inherited secondary group denied, restored and committed",
+    ),
+    "multigroup_synthetic": (
+        "PASS M7514 synthetic multigroup inheritance, denial and commit (NOT physical)",
+    ),
+}
+POSITIVE_PRIORITY = re.compile(r"^PASS privileged multithread priority transition (-?\d+)->(-?\d+)$")
+
+
+def evidence_summary(seen, omissions, exit_code):
+    out = {}
+    relevant = {
+        "fuse": ("P2.3 ",),
+        "ntsync": ("NTSYNC ",),
+        "scheduler_boost": ("positive boost:",),
+        "scheduler_multithread": ("positive multithread priority transition:",),
+        "multigroup_physical_contract": ("process group inheritance:",),
+        "multigroup_synthetic": (),
+    }
+    for name, markers in EVIDENCE.items():
+        required = set(markers)
+        if name == "scheduler_multithread":
+            required.add("priority_positive")
+        found = len(required & seen)
+        skipped = any(detail.startswith(relevant[name])
+                      for _, detail in omissions)
+        if exit_code:
+            status = "UNVERIFIED_COMMAND_FAILURE"
+        elif skipped:
+            status = "INCOMPLETE"
+        elif found == len(required):
+            status = "OBSERVED"
+        elif found:
+            status = "PARTIAL_EVIDENCE"
+        else:
+            status = "NOT_OBSERVED"
+        out[name] = {"status": status, "markers": found, "required": len(required)}
+    return out
+
 
 def collect(lines):
     omissions = Counter()
@@ -32,8 +95,16 @@ def emit(lines, command_exit, capture_exit):
     # regression log can be much larger than the agent's published tail.
     devices = {}
     core_lines = []
+    seen = set()
+    known = {marker for group in EVIDENCE.values() for marker in group}
     def observe():
         for raw in lines:
+            line = raw.rstrip("\r\n")
+            if line in known:
+                seen.add(line)
+            priority = POSITIVE_PRIORITY.fullmatch(line)
+            if priority and -20 <= int(priority[1]) <= 15 and int(priority[2]) == int(priority[1]) + 4:
+                seen.add("priority_positive")
             if raw.startswith("M7513_DEVICE ") and len(raw) <= 1024:
                 try:
                     value = json.loads(raw[len("M7513_DEVICE "):])
@@ -63,6 +134,7 @@ def emit(lines, command_exit, capture_exit):
              "detail_truncated": len(message) > 240}, ensure_ascii=True))
     print("M7510_REGRESSION " + json.dumps({
         "command_exit": command_exit, "capture_exit": capture_exit,
+        "physical_evidence": evidence_summary(seen, omissions, command_exit or capture_exit),
         "omission_lines": sum(omissions.values()), "distinct_omissions": len(omissions),
         "unlisted_distinct": max(0, len(omissions) - 24),
         "standalone_security_policy_reports": security,

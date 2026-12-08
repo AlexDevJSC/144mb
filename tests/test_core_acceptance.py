@@ -32,6 +32,8 @@ class CorePolicy(unittest.TestCase):
                      "SKIP P2.3 mounted-FUSE integration (unexpected daemon failure)",
                      "SKIP P2.3 mounted-FUSE integration (M7512_FUSE_PREFLIGHT device=DEVICE_OPEN_OK helper=HELPER_PATH_OK euid=971)",
                      "BLOCKED NTSYNC unavailable: No such file or directory",
+                     "SKIP host lease lifecycle: run as unprivileged user (root intentionally rejected)",
+                     "SKIP legacy large junction xattr (filesystem limit)",
                      "SKIP process group inheritance: host has one allowed Linux CPU group but other error"):
             with self.subTest(line=line):
                 self.assertEqual(policy.classify([line])["core"], "INCOMPLETE")
