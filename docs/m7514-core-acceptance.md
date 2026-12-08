@@ -71,3 +71,13 @@ fixture behavior and physical Lab agent remain unchanged. The nonroot
 host-lease fixture must run, not skip. No host configuration changes.
 Local evidence is recorded separately from CI; mounted FUSE, NTSYNC,
 physical multigroup and privileged scheduler remain unverified there.
+
+Local revision evidence (Linux 6.18.64 x86_64, Python 3.13.5):
+- Actual selector and its four unit tests run under UID/GID 65534,
+  no-new-privs: 4/4 PASS; /tmp ENOSPC, /dev/shm exact 4136-byte write,
+  readback and removal PASS. Selector deliberately rejects root.
+- py_compile PASS. Exact local Git blob hashes: selector
+  887471ffed84b362b84ca3a5d1aeb33a64eec5f2; unit tests
+  675ea8283aafa0d7f75e2ae3cc05488eb33ff5ec.
+- Full C compatibility fixture, host-session lifecycle and CI integration
+  must still execute remotely; do not infer their PASS from the selector.

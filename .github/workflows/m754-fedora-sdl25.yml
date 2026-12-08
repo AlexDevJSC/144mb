@@ -40,5 +40,5 @@ jobs:
           # are exposed to the disposable test identity.
           git archive --format=tar HEAD | runuser -u nt-sdl-qa -- tar -x -C "$qa"
           runuser -u nt-sdl-qa -- env -i HOME=/home/nt-sdl-qa USER=nt-sdl-qa LOGNAME=nt-sdl-qa \
-            PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C CI=true \
+            PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin LANG=C.UTF-8 LC_ALL=C.UTF-8 CI=true \
             bash -c 'cd "$1"; exec bash scripts/check-nt-sdl25.sh --runtime-core' nt-sdl-qa "$qa"

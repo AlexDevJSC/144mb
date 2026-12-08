@@ -464,8 +464,8 @@ static void check_files(void)
      * Ordinary runs still test the original /tmp backing. */
     const char *test_base = getenv("NT_COMPAT_TEST_TMPDIR");
     if (test_base == NULL) test_base = "/tmp";
-    CHECK(test_base[0] == '/');
-    char root[256];
+    CHECK(strcmp(test_base, "/tmp") == 0 || strcmp(test_base, "/dev/shm") == 0);
+    char root[64];
     const int root_length = snprintf(root, sizeof(root), "%s/nt-mines-drive.XXXXXX", test_base);
     CHECK(root_length > 0 && (size_t)root_length < sizeof(root));
     CHECK(mkdtemp(root) != NULL && nt_runtime_set_file_root(root));
@@ -1770,7 +1770,7 @@ static void check_files(void)
     /* Windows remembers a separate current directory per DOS drive.
      * A drive-relative D:foo must use D:'s remembered directory even if
      * the active process directory has moved back to C:. */
-    char second_drive[256];
+    char second_drive[64];
     const int second_length = snprintf(second_drive, sizeof(second_drive),
                                        "%s/nt-mines-second-drive.XXXXXX", test_base);
     CHECK(second_length > 0 && (size_t)second_length < sizeof(second_drive));

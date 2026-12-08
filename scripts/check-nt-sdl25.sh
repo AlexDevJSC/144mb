@@ -10,7 +10,7 @@ elif [[ $# != 0 ]]; then echo "Usage: bash scripts/check-nt-sdl25.sh [--runtime|
 if [[ $(id -u) == 0 && ( $mode == runtime-core || ${CI:-} != true ) ]]; then
     echo "Run without root." >&2; exit 2
 fi
-export LC_ALL=C
+export LC_ALL=C.UTF-8
 unset NT_COMPAT_TEST_TMPDIR NT_REQUIRE_LEGACY_JUNCTION NT_REQUIRE_HOST_LEASE
 if [[ $mode == runtime-core ]]; then
     # Core still requires the legacy xattr roundtrip and real nonroot lease.
