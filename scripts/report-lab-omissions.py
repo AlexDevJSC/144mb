@@ -31,6 +31,7 @@ EVIDENCE = {
     ),
     "scheduler_multithread": (
         "PASS multithread class scheduling, verified rollback safety and guest observation",
+        "PASS M7515 reversible two-TID priority transition",
     ),
     "multigroup_physical_contract": (
         "PASS multigroup process policy: inherited secondary group denied, restored and committed",
