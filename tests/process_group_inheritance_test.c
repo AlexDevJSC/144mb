@@ -52,8 +52,13 @@ int main(void)
         ++slot;
     }
     if (secondary < 0) {
+#ifdef NT_SYNTHETIC_GROUP_INHERITANCE
+        fputs("FAIL synthetic topology must have two groups\n", stderr);
+        return EXIT_FAILURE;
+#else
         puts("SKIP process group inheritance: host has one allowed Linux CPU group");
         return EXIT_SUCCESS;
+#endif
     }
     struct nt_group_affinity primary = {
         .group = 0,
@@ -105,6 +110,10 @@ int main(void)
     check(sched_setaffinity(0, sizeof(original), &original) == 0,
           "restore original host cpuset");
     if (!failures)
+#ifdef NT_SYNTHETIC_GROUP_INHERITANCE
+        puts("PASS M7514 synthetic multigroup inheritance, denial and commit (NOT physical)");
+#else
         puts("PASS multigroup process policy: inherited secondary group denied, restored and committed");
+#endif
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

@@ -112,6 +112,9 @@ run_gate() {
     local target=$1 rc=0 log="$work/$1.runtime.log"
     make -j2 BUILD_DIR="$runtime" "$target" >"$log" 2>&1 || rc=$?
     cat "$log"
+    if [[ "$target" == check ]]; then
+        python3 scripts/core-acceptance.py "$log" "$rc" || :
+    fi
     if [[ $rc != 0 ]]; then
         echo "NTSDL25 runtime-gate $target FAIL exit=$rc"
         failed=1

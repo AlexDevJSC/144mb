@@ -1,0 +1,44 @@
+# M7.5.14 — consolidated core and optional extension acceptance
+
+Base 8608312b895a582f5c64eb1d872b385f2f90f239. Supersedes planned .14–.17 as one candidate.
+M7.5.13 Fedora full #239 7494264935: all seven exits zero, six distinct
+omissions. Hosted CI run 47904298041: FUSE script parse error on mounted
+branch. Correct the missing quote/grep argument and remove the duplicated
+180-line suffix; check syntax unconditionally. Keep original mounted
+assertions, actual independent FUSE control, and fail-closed cleanup.
+
+## Runtime scope
+NT-FileSystem4 remains the owner of Windows file contracts and direct
+Linux backing storage; FUSE is an optional POSIX-mediated view, not
+required for ordinary PE execution. No removal of FS4, ACL, locks, aliases,
+WAL, offline FUSE tests, or physical acceptance. NTSYNC remains optional
+acceleration, not a requirement for portable waitable objects. The new
+check-runtime-core runs check/check-pe/check-pe-import and classifies only
+explicit reviewed device/scheduler/topology availability omissions as
+extension limits. Unknown omissions (e.g. PE sandbox or host lease),
+BLOCKED, and every nonzero exit remain failures/incomplete. Full Lab and
+M754 strict gates are unchanged; supplemental core reports distinguish
+scope, not certification or blanket PASS.
+
+## NTSYNC
+Separate actual root-owned char-device admission from CREATE_EVENT ioctl;
+missing UAPI or device admission can skip optional physical tests, but a
+post-admission ioctl failure (including ENOTTY) is a real failure.
+Keep peer lifetime, WaitAll, mutex recursion/abandonment and semaphore tests.
+Portable runtime check continues running independent of /dev/ntsync.
+
+## Scheduler and CPU
+New check-scheduler-positive-required executes real reversible multithread
+and boost/decay tests as nonroot, requires preexisting permission and
+fails if the positive transition is not exercised. No automatic sudo,
+RLIMIT or service mutation. Existing negative/rights tests remain
+mandatory. Add real runtime multigroup-inheritance fixture with synthetic
+sparse 80 CPUs and per-pthread/TID affinity adapters; use real guest worker,
+test secondary inheritance, deny unsafe transition, move child and commit
+process policy. No actual affinity changes are sent to the host. This
+is explicitly synthetic; physical >64 allowed CPUs still required for
+physical acceptance. No claim of exact NT dynamic scheduling parity.
+
+Validation: exact CI and Fedora required. No local full runtime build
+claimed. Device agent update and real hardware remain optional/owner
+controlled. No production privilege changes, dependencies or licenses.

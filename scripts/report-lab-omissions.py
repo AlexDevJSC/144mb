@@ -31,6 +31,7 @@ def emit(lines, command_exit, capture_exit):
     # Retain only the last bounded observation per fixed device; the full
     # regression log can be much larger than the agent's published tail.
     devices = {}
+    core_lines = []
     def observe():
         for raw in lines:
             if raw.startswith("M7513_DEVICE ") and len(raw) <= 1024:
@@ -41,8 +42,18 @@ def emit(lines, command_exit, capture_exit):
                 if isinstance(value, dict) and value.get("name") in ("fuse", "ntsync"):
                     devices[value["name"]] = {key: str(value.get(key, "UNKNOWN"))[:80]
                                                for key in ("name", "node", "sysfs", "open", "service")}
+            if OMISSION.match(raw):
+                core_lines.append(raw)
             yield raw
     omissions, security = collect(observe())
+    # The full verdict is unchanged; the core classification is supplemental.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("core_acceptance", Path(__file__).with_name("core-acceptance.py"))
+    core = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(core)
+    result = core.classify(core_lines, command_exit or capture_exit)
+    result["scope"] = "observed-regression-phase"
+    print("M7514_CORE " + json.dumps(result, sort_keys=True))
     for name in ("fuse", "ntsync"):
         if name in devices:
             print("M7513_DEVICE_SUMMARY " + json.dumps(devices[name], ensure_ascii=True))

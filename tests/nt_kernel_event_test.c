@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef NT_KERNEL_EVENT_AVAILABLE
 static void *signal_worker(void *arg)
 {
     struct timespec delay={.tv_sec=0,.tv_nsec=20000000};
@@ -40,17 +41,41 @@ static bool primitives(const struct nt_kernel_event *peer)
     nt_kernel_event_close(&mutex);nt_kernel_event_close(&sem);nt_kernel_event_close(&manual);
     return ok;
 }
+#endif
 int main(void)
 {
-    struct nt_kernel_event a,b;
-    if(!nt_kernel_event_open(&a)) {
-        int error=errno;
-        if(error==ENOSYS || error==ENOENT || error==EACCES || error==EPERM ||
-           error==ENODEV || error==ENOTTY) {
-            printf("SKIP NTSYNC unavailable: %s\n",strerror(error));return 77;
+#ifndef NT_KERNEL_EVENT_AVAILABLE
+    puts("SKIP NTSYNC build UAPI unavailable");
+    return 77;
+#else
+    /* Separate device admission from the actual CREATE_EVENT ioctl.
+     * ENOTTY on an admitted node is a contract failure, not a skip. */
+    int fd = open("/dev/ntsync", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        const int error = errno;
+        if (error == ENOENT || error == EACCES || error == EPERM ||
+            error == ENODEV || error == ENXIO) {
+            printf("SKIP NTSYNC admission blocked: %s\n", strerror(error));
+            return 77;
         }
-        fprintf(stderr,"NTSYNC open: %s\n",strerror(error));return 1;
+        fprintf(stderr, "FAIL NTSYNC device open: %s\n", strerror(error));
+        return 1;
     }
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || st.st_uid != 0) {
+        close(fd);
+        fputs("FAIL NTSYNC device identity\n", stderr);
+        return 1;
+    }
+    struct nt_kernel_event admitted = {fd, -1}, a, b;
+    if (!nt_kernel_event_open_peer(&a, &admitted)) {
+        const int error = errno;
+        close(fd);
+        fprintf(stderr, "FAIL NTSYNC CREATE_EVENT after admission: %s\n", strerror(error));
+        return 1;
+    }
+    close(fd);
+    puts("M7514_NTSYNC admitted device and real CREATE_EVENT");
     if(!nt_kernel_event_open_peer(&b,&a)) {nt_kernel_event_close(&a);return 2;}
     const struct nt_kernel_event *both[]={&a,&b};
     uint32_t index=99;
@@ -74,4 +99,5 @@ int main(void)
     nt_kernel_event_close(&b);
     puts(ok?"PASS NTSYNC events, semaphore count/overflow, mutex recursion/abandonment and atomic WaitAll":"FAIL NTSYNC event contract");
     return !ok;
+#endif
 }
