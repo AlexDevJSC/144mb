@@ -980,7 +980,7 @@ check: $(BUILD_DIR)/counter-test $(BUILD_DIR)/nt-native-probe $(BUILD_DIR)/runti
 	timeout 20s $(BUILD_DIR)/thread-affinity-test
 	timeout 20s $(BUILD_DIR)/thread-group-affinity-test
 	timeout 20s $(BUILD_DIR)/process-priority-class-test
-	timeout 20s $(BUILD_DIR)/dynamic-priority-boost-test
+	NT_NATIVE_EXPERIMENTAL_BOOST=1 timeout 20s $(BUILD_DIR)/dynamic-priority-boost-test
 	timeout 20s $(BUILD_DIR)/process-priority-multithread-test
 	timeout 20s $(BUILD_DIR)/priority-boost-boundary-test
 	timeout 20s $(BUILD_DIR)/process-affinity-mask-test
@@ -2028,9 +2028,9 @@ check-thread-affinity-inherited: $(BUILD_DIR)/thread-affinity-test
 .PHONY: check-process-priority-inherited
 check-process-priority-inherited: $(BUILD_DIR)/process-priority-class-test $(BUILD_DIR)/process-priority-multithread-test
 	nice -n 10 timeout 20s $(BUILD_DIR)/process-priority-class-test
-	nice -n 10 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
+	NT_TEST_INHERITED_PRIORITY=1 nice -n 10 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
 	nice -n 19 timeout 20s $(BUILD_DIR)/process-priority-class-test
-	nice -n 19 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
+	NT_TEST_INHERITED_PRIORITY=1 nice -n 19 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
 check: check-process-priority-inherited
 
 # Probe 1.1: original memory and normal token comparisons.
