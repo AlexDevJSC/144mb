@@ -39,6 +39,16 @@ process policy. No actual affinity changes are sent to the host. This
 is explicitly synthetic; physical >64 allowed CPUs still required for
 physical acceptance. No claim of exact NT dynamic scheduling parity.
 
-Validation: exact CI and Fedora required. No local full runtime build
-claimed. Device agent update and real hardware remain optional/owner
+Validation local Linux x86_64 6.18.64, GCC 14.2.0, Python 3.13.5:
+- sh -n on the complete fixed FUSE script (matching published Git blob
+  713679b87bf7016a0f9406d1f727c66f03aaa296): PASS.
+- Four classifier unit tests including unknown omissions and nonzero exit:
+  PASS; py_compile PASS. Published classifier blob
+  5dfe9badafd77e290f3a03e3c8cc8603f060aaeb.
+- Compile the synthetic affinity adapter with C17, -Wall -Wextra
+  -Wpedantic -Werror, UBSan and all linker wrappers; standalone real pthread
+  harness checks inherited mask, per-thread isolation, invalid CPU denial:
+  PASS (adapter blob 85531a57c03d712e2a00f1ca5253e44b8ddcc2fc).
+  This is not a full runtime-linked inheritance test.
+Exact CI and Fedora required. No local full runtime build claimed. Device agent update and real hardware remain optional/owner
 controlled. No production privilege changes, dependencies or licenses.

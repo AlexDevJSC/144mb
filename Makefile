@@ -647,7 +647,9 @@ check: check-dos83-fuse
 else
 .PHONY: check-dos83-fuse
 check-dos83-fuse:
-	@echo "SKIP P2.3 mounted-FUSE integration (libfuse3 build dependency unavailable)"
+	@echo "SKIP P2.3 mounted-FUSE integration (libfuse3 build dependency unavailable)"; \
+	    if [ "$${NT_DOS83_REQUIRE_PHYSICAL:-0}" = 1 ]; then exit 3; fi
+check: check-dos83-fuse
 endif
 
 .PHONY: check-fuse-script-syntax
