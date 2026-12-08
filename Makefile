@@ -644,7 +644,18 @@ check-dos83-fuse: $(BUILD_DIR)/nt-dos83-fuse $(BUILD_DIR)/nt-dos83-landlock $(BU
 	sh tests/dos83_fuse_smoke.sh "$(BUILD_DIR)/nt-dos83-fuse"
 
 check: check-dos83-fuse
+else
+.PHONY: check-dos83-fuse
+check-dos83-fuse:
+	@echo "SKIP P2.3 mounted-FUSE integration (libfuse3 build dependency unavailable)"; \
+	    if [ "$${NT_DOS83_REQUIRE_PHYSICAL:-0}" = 1 ]; then exit 3; fi
+check: check-dos83-fuse
 endif
+
+.PHONY: check-fuse-script-syntax
+check-fuse-script-syntax:
+	sh -n tests/dos83_fuse_smoke.sh
+check: check-fuse-script-syntax
 
 check-fs-supervisor:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_fs_supervisor.py'
@@ -1821,7 +1832,32 @@ check-nt-kernel-event: $(BUILD_DIR)/nt-kernel-event-test
 	@status=0; timeout 10s "$(BUILD_DIR)/nt-kernel-event-test" || status=$$?; test $$status -eq 0 || test $$status -eq 77
 check-nt-kernel-event-required: $(BUILD_DIR)/nt-kernel-event-test
 	timeout 10s "$(BUILD_DIR)/nt-kernel-event-test"
-check: check-nt-kernel-event check-lab-device-diagnostics
+check: check-nt-kernel-event check-lab-device-diagnostics check-core-policy
+
+.PHONY: check-core-policy check-runtime-core check-scheduler-positive-required check-multigroup-synthetic-inheritance
+check-core-policy:
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_core_acceptance.py
+
+# All ordinary regressions still run; nonzero exit and unrecognized skips block.
+check-runtime-core:
+	+bash scripts/run-core-acceptance.sh $(MAKE) --no-print-directory --output-sync=target check check-pe check-pe-import
+
+# Explicit opt-in; caller must already possess reversible nice permissions.
+# Never use sudo or grant permissions in the repository test.
+check-scheduler-positive-required: $(BUILD_DIR)/process-priority-multithread-test $(BUILD_DIR)/dynamic-priority-boost-test
+	test "$$(id -u)" != 0
+	NT_REQUIRE_POSITIVE_MULTITHREAD_PRIORITY=1 timeout 20s $(BUILD_DIR)/process-priority-multithread-test
+	NT_NATIVE_EXPERIMENTAL_BOOST=1 NT_REQUIRE_POSITIVE_BOOST=1 timeout 20s $(BUILD_DIR)/dynamic-priority-boost-test
+
+$(BUILD_DIR)/process-group-synthetic-inheritance-test: tests/process_group_inheritance_test.c tests/synthetic_group_scheduler.c $(RUNTIME_OBJECTS) src/runtime/sync.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(INCLUDES) -Isrc/runtime $(WARN_CFLAGS) $(CFLAGS) $(LDFLAGS) -DNT_SYNTHETIC_GROUP_INHERITANCE \
+	    $(filter %.c %.o,$^) -Wl,--wrap=sched_getaffinity -Wl,--wrap=sched_setaffinity \
+	    -Wl,--wrap=pthread_getaffinity_np -Wl,--wrap=pthread_setaffinity_np \
+	    -Wl,--wrap=sched_getcpu -Wl,--wrap=pthread_create $(LDLIBS) $(RUNTIME_LIBS) -o "$@"
+
+check-multigroup-synthetic-inheritance: $(BUILD_DIR)/process-group-synthetic-inheritance-test
+	timeout 20s $(BUILD_DIR)/process-group-synthetic-inheritance-test
+check: check-multigroup-synthetic-inheritance
 
 # Diagnostics run under the existing Lab 1.0 without new privileges.
 .PHONY: check-lab-device-diagnostics check-lab-kernel-devices

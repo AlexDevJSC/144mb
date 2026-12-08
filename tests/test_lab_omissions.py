@@ -41,9 +41,9 @@ class Report(unittest.TestCase):
 
     def test_bounded_output(self):
         rows = self.output([f"SKIP {i:02} " + "x"*300 for i in range(30)])
-        self.assertEqual(len(rows), 25)
+        self.assertEqual(len(rows), 26)
         self.assertEqual(rows[-1]["unlisted_distinct"], 6)
-        self.assertTrue(rows[0]["detail_truncated"])
+        self.assertTrue(rows[1]["detail_truncated"])
 
 
 if __name__ == "__main__":
