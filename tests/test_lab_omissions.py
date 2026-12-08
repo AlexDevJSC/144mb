@@ -39,6 +39,29 @@ class Report(unittest.TestCase):
         self.assertEqual(rows[-1]["strict_windows_security"], "19/20")
         self.assertEqual(rows[-1]["standalone_security_policy_reports"], 1)
 
+    def test_physical_evidence_never_inferred_from_exit(self):
+        evidence = self.output([])[-1]["physical_evidence"]
+        self.assertTrue(all(x["status"] == "NOT_OBSERVED" for x in evidence.values()))
+        evidence = self.output(["PASS M7514 synthetic multigroup inheritance, denial and commit (NOT physical)"])[-1]["physical_evidence"]
+        self.assertEqual(evidence["multigroup_synthetic"]["status"], "OBSERVED")
+        self.assertEqual(evidence["multigroup_physical_contract"]["status"], "NOT_OBSERVED")
+
+    def test_device_contract_requires_all_markers(self):
+        markers = list(report.EVIDENCE["fuse"])
+        self.assertEqual(self.output(markers[:-1])[-1]["physical_evidence"]["fuse"]["status"], "PARTIAL_EVIDENCE")
+        self.assertEqual(self.output(markers)[-1]["physical_evidence"]["fuse"]["status"], "OBSERVED")
+        self.assertEqual(self.output(markers + ["SKIP P2.3 mounted-FUSE integration (independent control mount permission denied)"])[-1]["physical_evidence"]["fuse"]["status"], "INCOMPLETE")
+        self.assertEqual(self.output(markers, capture=1)[-1]["physical_evidence"]["fuse"]["status"], "UNVERIFIED_COMMAND_FAILURE")
+        markers = list(report.EVIDENCE["ntsync"])
+        self.assertEqual(self.output(markers)[-1]["physical_evidence"]["ntsync"]["status"], "OBSERVED")
+        self.assertEqual(self.output(markers[1:])[-1]["physical_evidence"]["ntsync"]["status"], "PARTIAL_EVIDENCE")
+
+    def test_multithread_requires_positive_transition(self):
+        markers = list(report.EVIDENCE["scheduler_multithread"])
+        self.assertEqual(self.output(markers)[-1]["physical_evidence"]["scheduler_multithread"]["status"], "PARTIAL_EVIDENCE")
+        self.assertEqual(self.output(markers + ["PASS privileged multithread priority transition 0->4"])[-1]["physical_evidence"]["scheduler_multithread"]["status"], "OBSERVED")
+        self.assertEqual(self.output(markers + ["PASS privileged multithread priority transition 0->3"])[-1]["physical_evidence"]["scheduler_multithread"]["status"], "PARTIAL_EVIDENCE")
+
     def test_bounded_output(self):
         rows = self.output([f"SKIP {i:02} " + "x"*300 for i in range(30)])
         self.assertEqual(len(rows), 26)
