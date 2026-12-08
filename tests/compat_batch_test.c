@@ -459,7 +459,15 @@ static void check_files(void)
     CRT_BOUND("stdio", "fwrite", nt_fwrite);
 
     CHECK(nt_CreateDirectoryA("data", NULL) == 0 && last_error() == NT_ERROR_PATH_NOT_FOUND);
-    char root[] = "/tmp/nt-mines-drive.XXXXXX";
+    /* Test-only backing selection. The hosted core gate chooses an actual
+     * filesystem supporting the complete historical junction xattr.
+     * Ordinary runs still test the original /tmp backing. */
+    const char *test_base = getenv("NT_COMPAT_TEST_TMPDIR");
+    if (test_base == NULL) test_base = "/tmp";
+    CHECK(test_base[0] == '/');
+    char root[256];
+    const int root_length = snprintf(root, sizeof(root), "%s/nt-mines-drive.XXXXXX", test_base);
+    CHECK(root_length > 0 && (size_t)root_length < sizeof(root));
     CHECK(mkdtemp(root) != NULL && nt_runtime_set_file_root(root));
     /* Win32 A codepage compatibility for raw CP1252 bytes, in addition to
      * the UTF-8 strings used by the host runtime. */
@@ -1156,9 +1164,12 @@ static void check_files(void)
         CHECK(nt_DeviceIoControl(junction, 0x000900acu, remove_mount,
                                  sizeof(remove_mount), NULL, 0,
                                  &junction_returned, NULL));
+        puts("PASS M7514R legacy large junction xattr roundtrip");
     } else {
         CHECK(errno == ENOSPC || errno == E2BIG || errno == ERANGE ||
               errno == ENOTSUP);
+        const char *required = getenv("NT_REQUIRE_LEGACY_JUNCTION");
+        CHECK(required == NULL || strcmp(required, "1") != 0);
         fprintf(stderr, "SKIP legacy large junction xattr (filesystem limit)\n");
     }
     /* Malformed xattrs must never redirect into a guessed directory.
@@ -1759,7 +1770,10 @@ static void check_files(void)
     /* Windows remembers a separate current directory per DOS drive.
      * A drive-relative D:foo must use D:'s remembered directory even if
      * the active process directory has moved back to C:. */
-    char second_drive[] = "/tmp/nt-mines-second-drive.XXXXXX";
+    char second_drive[256];
+    const int second_length = snprintf(second_drive, sizeof(second_drive),
+                                       "%s/nt-mines-second-drive.XXXXXX", test_base);
+    CHECK(second_length > 0 && (size_t)second_length < sizeof(second_drive));
     CHECK(mkdtemp(second_drive) != NULL);
     CHECK(nt_runtime_set_drive_root('D', second_drive));
     CHECK(nt_CreateDirectoryA("D:\\games", NULL));

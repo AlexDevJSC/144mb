@@ -52,3 +52,22 @@ Validation local Linux x86_64 6.18.64, GCC 14.2.0, Python 3.13.5:
   This is not a full runtime-linked inheritance test.
 Exact CI and Fedora required. No local full runtime build claimed. Device agent update and real hardware remain optional/owner
 controlled. No production privilege changes, dependencies or licenses.
+
+## M7.5.14 revision — hosted core acceptance
+Base dd6fc09c214747a2c7080ceb74f22ae923844865; original workflow 47965062686 job 147136765493:
+all targeted SDL/PE gates passed, general check exit 0 with two mandatory
+omissions (host lease root; legacy large junction xattr). Physical lab
+7502420395: scoped core PASS, full INCOMPLETE (optional omissions).
+The hosted workflow explicitly runs --runtime-core as a new nonroot
+identity against an exact git archive, clean environment, no checkout
+credentials. --runtime retains strict full behavior. The hosted core
+scope accepts only the existing exact optional omission policy; unknown
+omissions, nonzero exits, missing required host-lease and legacy-xattr
+PASS markers fail. Other targeted gates remain strict. Actual 4136-byte
+xattr write/read/delete on disposable directories selects /tmp or /dev/shm;
+no simulated data or mount capability. The compatibility fixture requires
+actual legacy xattr roundtrip and keeps all original assertions. Default
+fixture behavior and physical Lab agent remain unchanged. The nonroot
+host-lease fixture must run, not skip. No host configuration changes.
+Local evidence is recorded separately from CI; mounted FUSE, NTSYNC,
+physical multigroup and privileged scheduler remain unverified there.

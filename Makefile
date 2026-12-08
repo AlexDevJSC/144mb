@@ -1837,6 +1837,7 @@ check: check-nt-kernel-event check-lab-device-diagnostics check-core-policy
 .PHONY: check-core-policy check-runtime-core check-scheduler-positive-required check-multigroup-synthetic-inheritance
 check-core-policy:
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_core_acceptance.py
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_legacy_junction_backing.py
 
 # All ordinary regressions still run; nonzero exit and unrecognized skips block.
 check-runtime-core:

@@ -11,6 +11,8 @@ import time
 binary, library = map(lambda p: str(pathlib.Path(p).resolve()), sys.argv[1:])
 subprocess.run([binary], check=True)
 if os.geteuid() == 0:
+    if os.environ.get("NT_REQUIRE_HOST_LEASE") == "1":
+        sys.exit("FAIL required host lease lifecycle: nonroot identity required")
     print('SKIP host lease lifecycle: run as unprivileged user (root intentionally rejected)')
     sys.exit(0)
 

@@ -5,8 +5,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=probe
 if [[ $# == 1 && $1 == --runtime ]]; then mode=runtime
-elif [[ $# != 0 ]]; then echo "Usage: bash scripts/check-nt-sdl25.sh [--runtime]" >&2; exit 2; fi
-if [[ $(id -u) == 0 && ${CI:-} != true ]]; then echo "Run without root." >&2; exit 2; fi
+elif [[ $# == 1 && $1 == --runtime-core ]]; then mode=runtime-core
+elif [[ $# != 0 ]]; then echo "Usage: bash scripts/check-nt-sdl25.sh [--runtime|--runtime-core]" >&2; exit 2; fi
+if [[ $(id -u) == 0 && ( $mode == runtime-core || ${CI:-} != true ) ]]; then
+    echo "Run without root." >&2; exit 2
+fi
+export LC_ALL=C
+unset NT_COMPAT_TEST_TMPDIR NT_REQUIRE_LEGACY_JUNCTION NT_REQUIRE_HOST_LEASE
+if [[ $mode == runtime-core ]]; then
+    # Core still requires the legacy xattr roundtrip and real nonroot lease.
+    backing=$(python3 scripts/select-legacy-junction-backing.py)
+    export NT_COMPAT_TEST_TMPDIR="$backing"
+    export NT_REQUIRE_LEGACY_JUNCTION=1 NT_REQUIRE_HOST_LEASE=1
+    echo "M7514R_HOST uid=$(id -u) junction_backing=$backing"
+fi
 unset LD_LIBRARY_PATH LD_PRELOAD
 export SDL_VIDEODRIVER=offscreen SDL_FRAMEBUFFER_ACCELERATION=0
 work=$(mktemp -d)
@@ -112,6 +124,24 @@ run_gate() {
     local target=$1 rc=0 log="$work/$1.runtime.log"
     make -j2 BUILD_DIR="$runtime" "$target" >"$log" 2>&1 || rc=$?
     cat "$log"
+    if [[ "$target" == check && "$mode" == runtime-core ]]; then
+        # Both core-specific fixtures must have actually executed.
+        # Optional omissions alone do not count as strict full acceptance.
+        if [[ $rc != 0 ]]; then
+            echo "NTSDL25 runtime-gate $target FAIL exit=$rc"
+            failed=1
+        elif ! grep -Fxq 'PASS M7514R legacy large junction xattr roundtrip' "$log" ||
+             ! grep -Fxq 'PASS host lease parser, real pidfd/fork lifecycle, descriptor isolation, simulated D-Bus acquire/release, fallback, denial and timeout' "$log"; then
+            echo "NTSDL25 runtime-gate $target BLOCKED mandatory fixture evidence missing"
+            failed=1
+        elif python3 scripts/core-acceptance.py "$log" "$rc"; then
+            echo "NTSDL25 runtime-gate $target PASS scope=core-only"
+        else
+            echo "NTSDL25 runtime-gate $target BLOCKED core omissions"
+            failed=1
+        fi
+        return 0
+    fi
     if [[ "$target" == check ]]; then
         python3 scripts/core-acceptance.py "$log" "$rc" || :
     fi
@@ -135,5 +165,5 @@ done
 # Leave ordinary Linux applications on their original provider.
 unset LD_LIBRARY_PATH
 test "$(realpath "$(provider)")" = "$(realpath "$baseline")"
-echo "NTSDL25 runtime-result=$failed (0=all selected gates passed; not physical Fedora)"
+echo "NTSDL25 runtime-result=$failed mode=$mode (0=selected scope passed; not physical Fedora)"
 exit "$failed"

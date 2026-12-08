@@ -3,6 +3,12 @@ on:
   pull_request:
     paths:
       - 'scripts/check-nt-sdl25.sh'
+      - 'scripts/select-legacy-junction-backing.py'
+      - 'scripts/core-acceptance.py'
+      - 'tests/test_legacy_junction_backing.py'
+      - 'tests/test_core_acceptance.py'
+      - 'tests/compat_batch_test.c'
+      - 'tests/host_session_test.py'
       - '.github/workflows/m754-fedora-sdl25.yml'
       - 'tests/sdl_wheel_abi*'
       - 'src/runtime/**'
@@ -16,11 +22,23 @@ jobs:
     container: quay.io/fedora/fedora:45
     timeout-minutes: 40
     steps:
-      - run: dnf -y install git gcc binutils make cmake python3 python3-pyyaml pkgconf-pkg-config coreutils glibc-common libarchive libarchive-devel openssl 'pkgconfig(sdl2)' 'pkgconfig(sdl3)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)' 'pkgconfig(libcrypto)' 'pkgconfig(icu-uc)' 'pkgconfig(fuse3)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' 'pkgconfig(FAudio)' fluidsynth-libs libstdc++ mesa-vulkan-drivers dejavu-sans-fonts bubblewrap shadow-utils util-linux-core mingw64-gcc mingw64-binutils libX11-devel libXext-devel libXrandr-devel mesa-libGL-devel
+      - run: dnf -y install git gcc binutils make cmake python3 python3-pyyaml pkgconf-pkg-config coreutils glibc-common libarchive libarchive-devel openssl 'pkgconfig(sdl2)' 'pkgconfig(sdl3)' 'pkgconfig(SDL2_image)' 'pkgconfig(cairo)' 'pkgconfig(libffi)' 'pkgconfig(libcrypto)' 'pkgconfig(icu-uc)' 'pkgconfig(fuse3)' 'pkgconfig(libvkd3d)' 'pkgconfig(libvkd3d-utils)' 'pkgconfig(vulkan)' 'pkgconfig(FAudio)' fluidsynth-libs libstdc++ mesa-vulkan-drivers dejavu-sans-fonts bubblewrap shadow-utils util-linux tar mingw64-gcc mingw64-binutils libX11-devel libXext-devel libXrandr-devel mesa-libGL-devel
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
       - name: Validate script syntax before executing
         run: bash -n scripts/check-nt-sdl25.sh
-      - name: Compare original and corrected provider, then run all mandatory gates
-        run: bash scripts/check-nt-sdl25.sh --runtime
+      - name: Compare original and corrected provider, then run nonroot core gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          useradd --create-home --shell /bin/bash nt-sdl-qa
+          qa=$(mktemp -d /tmp/nt-sdl-qa.XXXXXX)
+          trap 'rm -rf -- "$qa"' EXIT
+          chown nt-sdl-qa:nt-sdl-qa "$qa"
+          # Copy tracked source only. No checkout credentials or .git config
+          # are exposed to the disposable test identity.
+          git archive --format=tar HEAD | runuser -u nt-sdl-qa -- tar -x -C "$qa"
+          runuser -u nt-sdl-qa -- env -i HOME=/home/nt-sdl-qa USER=nt-sdl-qa LOGNAME=nt-sdl-qa \
+            PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C CI=true \
+            bash -c 'cd "$1"; exec bash scripts/check-nt-sdl25.sh --runtime-core' nt-sdl-qa "$qa"
