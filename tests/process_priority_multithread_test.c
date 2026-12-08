@@ -50,6 +50,7 @@ int main(void)
         return EXIT_FAILURE;
     }
     const bool representable = initial <= 15;
+    const bool inherited_fixture = getenv("NT_TEST_INHERITED_PRIORITY") != NULL;
     printf("M7511_MULTITHREAD initial_nice=%d target=%d\n", initial, initial + 4);
     uint32_t id = 0;
     uintptr_t thread = nt_CreateThread(NULL, 0, worker, NULL, 4u, &id);
@@ -80,7 +81,7 @@ int main(void)
             expect(false, "required positive transition must actually succeed");
         if (representable)
             puts("SKIP positive multithread priority transition: host cannot safely restore nice");
-        else
+        else if (!inherited_fixture)
             puts("SKIP positive multithread priority transition: inherited nice leaves no representable +4 target");
     }
     errno = 0;
@@ -95,6 +96,25 @@ int main(void)
     expect(nt_GetThreadPriority(thread) == 0,
            "worker relative priority remains normal after class transition");
 
+    if (changed) {
+        /* Prove reversal while BOTH runtime-owned TIDs still exist. */
+        nt_SetLastError(0x7272u);
+        expect(nt_SetPriorityClass(UINTPTR_MAX, NORMAL_PRIORITY_CLASS) &&
+               nt_GetLastError() == 0x7272u, "reverse class transition succeeds");
+        errno = 0;
+        expect(getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid)) == initial &&
+               errno == 0, "leader restored to initial nice");
+        errno = 0;
+        expect(getpriority(PRIO_PROCESS, (id_t)id) == initial &&
+               errno == 0, "suspended worker restored to initial nice");
+        expect(nt_GetPriorityClass(UINTPTR_MAX) == NORMAL_PRIORITY_CLASS,
+               "restored guest class");
+        expect(nt_SetPriorityClass(UINTPTR_MAX, BELOW_NORMAL_PRIORITY_CLASS),
+               "reapply class for worker observation");
+        if (failures == 0)
+            puts("PASS M7515 reversible two-TID priority transition");
+    }
+
     expect(nt_ResumeThread(thread) == 1 &&
            nt_WaitForSingleObject(thread, 5000) == 0,
            "release worker after scheduler update");
@@ -104,7 +124,10 @@ int main(void)
            "worker observes correct class and kernel nice");
     expect(nt_runtime_close_waitable(thread),
            "close canonical worker handle");
-    if (failures == 0)
+    if (failures == 0) {
+        if (!changed && !representable && inherited_fixture)
+            puts("PASS M7515 intentional inherited-nice range rejection");
         puts("PASS multithread class scheduling, verified rollback safety and guest observation");
+    }
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
