@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-import contextlib
 import errno
 import importlib.util
-import io
 import json
 from pathlib import Path
 import subprocess
@@ -54,6 +52,15 @@ class PermissionsTest(unittest.TestCase):
     def test_child_failure_is_not_permission_success(self):
         with self.nonroot(), patch.object(probe.subprocess, "run", side_effect=subprocess.TimeoutExpired("probe", 5)):
             self.assertEqual(probe.probe_priority()["status"], "PROBE_UNAVAILABLE")
+
+    def test_gate_unit_suite_has_no_live_markers(self):
+        suite = SCRIPT.parent.parent / "tests/test_lab_device_acceptance.py"
+        result = subprocess.run([sys.executable, str(suite)], capture_output=True,
+                                text=True, timeout=15, check=True)
+        self.assertEqual(result.stdout, "")
+        for line in result.stderr.splitlines():
+            self.assertFalse(line.startswith(("BLOCKED ", "SKIP ", "M7515_DEVICE_ACCEPTANCE ",
+                                              "M7516_GATE_IDENTITY ")))
 
     def test_real_process_reports_actual_identity(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--scope", "local-test"],
