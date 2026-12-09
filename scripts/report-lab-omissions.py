@@ -94,6 +94,7 @@ def emit(lines, command_exit, capture_exit):
     # Retain only the last bounded observation per fixed device; the full
     # regression log can be much larger than the agent's published tail.
     devices = {}
+    permissions = {}
     core_lines = []
     seen = set()
     known = {marker for group in EVIDENCE.values() for marker in group}
@@ -113,6 +114,26 @@ def emit(lines, command_exit, capture_exit):
                 if isinstance(value, dict) and value.get("name") in ("fuse", "ntsync"):
                     devices[value["name"]] = {key: str(value.get(key, "UNKNOWN"))[:80]
                                                for key in ("name", "node", "sysfs", "open", "service")}
+            if raw.startswith("M7516_PERMISSIONS ") and len(raw) <= 2048:
+                try:
+                    value = json.loads(raw[len("M7516_PERMISSIONS "):])
+                except (ValueError, TypeError):
+                    value = None
+                if isinstance(value, dict) and value.get("scope") == "regression":
+                    # Retain only fixed diagnostic fields, never arbitrary log text.
+                    fields = ("uid_class", "euid_class", "uid_matches_euid", "cap_sys_nice",
+                              "cap_sys_admin", "no_new_privs", "seccomp", "rlimit_nice",
+                              "nice", "allowed_cpus", "cpu_id_groups")
+                    permissions.update({key: value.get(key) for key in fields})
+                    probe = value.get("priority_probe")
+                    if isinstance(probe, dict):
+                        permissions["priority_probe"] = {key: probe.get(key) for key in
+                            ("status", "initial", "changed", "restored", "errno")}
+                    visibility = value.get("devices")
+                    if isinstance(visibility, dict):
+                        permissions["devices"] = {
+                            name: {key: visibility[name].get(key) for key in ("node", "sysfs")}
+                            for name in ("fuse", "ntsync") if isinstance(visibility.get(name), dict)}
             if OMISSION.match(raw):
                 core_lines.append(raw)
             yield raw
@@ -135,6 +156,7 @@ def emit(lines, command_exit, capture_exit):
     print("M7510_REGRESSION " + json.dumps({
         "command_exit": command_exit, "capture_exit": capture_exit,
         "physical_evidence": evidence_summary(seen, omissions, command_exit or capture_exit),
+        "permission_diagnostics": permissions or "NOT_OBSERVED",
         "omission_lines": sum(omissions.values()), "distinct_omissions": len(omissions),
         "unlisted_distinct": max(0, len(omissions) - 24),
         "standalone_security_policy_reports": security,
