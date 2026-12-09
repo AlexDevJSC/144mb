@@ -62,6 +62,24 @@ class Report(unittest.TestCase):
         self.assertEqual(self.output(markers + ["PASS privileged multithread priority transition 0->4"])[-1]["physical_evidence"]["scheduler_multithread"]["status"], "OBSERVED")
         self.assertEqual(self.output(markers + ["PASS privileged multithread priority transition 0->3"])[-1]["physical_evidence"]["scheduler_multithread"]["status"], "PARTIAL_EVIDENCE")
 
+    def test_real_root_blocker_remains_mandatory(self):
+        rows = self.output(["BLOCKED M7515 device acceptance requires a nonroot identity"])
+        self.assertEqual(rows[0]["core"], "INCOMPLETE")
+        self.assertEqual(rows[0]["required_omissions"], 1)
+
+    def test_permission_snapshot_is_diagnostic_not_acceptance(self):
+        snapshot = {"scope": "regression", "uid_class": "NONROOT",
+                    "euid_class": "NONROOT", "cap_sys_nice": False,
+                    "priority_probe": {"status": "RESTORE_DENIED", "errno": "EACCES"}}
+        lines = ["M7516_PERMISSIONS " + json.dumps(snapshot)]
+        rows = self.output(lines)
+        self.assertEqual(rows[-1]["permission_diagnostics"]["priority_probe"]["status"], "RESTORE_DENIED")
+        self.assertEqual(rows[-1]["omission_lines"], 0)
+        self.assertEqual(rows[-1]["physical_evidence"]["scheduler_multithread"]["status"], "NOT_OBSERVED")
+        snapshot["scope"] = "local-test"
+        self.assertEqual(self.output(["M7516_PERMISSIONS " + json.dumps(snapshot)])[-1]["permission_diagnostics"], "NOT_OBSERVED")
+        self.assertEqual(self.output(["M7516_PERMISSIONS invalid"])[-1]["permission_diagnostics"], "NOT_OBSERVED")
+
     def test_bounded_output(self):
         rows = self.output([f"SKIP {i:02} " + "x"*300 for i in range(30)])
         self.assertEqual(len(rows), 26)

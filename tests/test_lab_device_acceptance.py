@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -41,18 +43,33 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(self.evidence("fuse", gate.report.EVIDENCE["ntsync"])["markers"], 0)
 
     def test_both_gates_run_even_after_failure(self):
-        with patch.object(gate.os, "geteuid", return_value=1000), \
+        with patch.multiple(gate.os, getuid=lambda: 1000, geteuid=lambda: 1000), \
              patch.object(gate.sys, "argv", ["gate", "make"]), \
              patch.object(gate, "run_device", side_effect=[{"status": "FAIL"}, {"status": "OBSERVED"}]) as run:
-            self.assertEqual(gate.main(), 1)
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(gate.main(), 1)
+            lines = stream.getvalue().splitlines()
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(lines[0].startswith("M7516_GATE_IDENTITY "))
+            self.assertTrue(all(line.startswith("M7515_DEVICE_ACCEPTANCE ") for line in lines[1:]))
             self.assertEqual([call.args for call in run.call_args_list], [("fuse", "make"), ("ntsync", "make")])
 
     def test_root_refused(self):
-        with patch.object(gate.os, "geteuid", return_value=0), \
-             patch.object(gate.sys, "argv", ["gate", "make"]), \
-             patch.object(gate, "run_device") as run:
-            self.assertEqual(gate.main(), 2)
-            run.assert_not_called()
+        for uid, euid in ((0, 0), (0, 971), (971, 0)):
+            with patch.multiple(gate.os, getuid=lambda: uid, geteuid=lambda: euid), \
+                 patch.object(gate.sys, "argv", ["gate", "make"]), \
+                 patch.object(gate, "run_device") as run:
+                stream = io.StringIO()
+                with contextlib.redirect_stdout(stream):
+                    self.assertEqual(gate.main(), 2)
+                lines = stream.getvalue().splitlines()
+                self.assertEqual(len(lines), 2)
+                self.assertTrue(lines[0].startswith("M7516_GATE_IDENTITY "))
+                self.assertEqual(lines[1], "BLOCKED M7515 device acceptance requires a nonroot identity")
+                omissions, _ = gate.report.collect(lines)
+                self.assertEqual(sum(omissions.values()), 1)
+                run.assert_not_called()
 
 
 if __name__ == "__main__":
