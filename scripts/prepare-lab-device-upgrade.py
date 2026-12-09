@@ -17,21 +17,29 @@ def replace_once(source, old, new):
     return source.replace(old, new, 1)
 
 
-def candidate(source, enabled):
+def candidate(source, enabled, registered):
     enabled = tuple(name for name in NAMES if name in enabled)
     if not enabled:
         raise ValueError("no locally approved device")
+    identities = {}
+    for name in enabled:
+        value = registered.get(name, "")
+        parts = value.split(":")
+        if len(parts) != 2 or not all(p.isascii() and p.isdecimal() for p in parts):
+            raise ValueError(f"{name}: missing verified device identity")
+        identities[name] = tuple(int(p) for p in parts)
     source = replace_once(source, "def sandbox(work):", "def sandbox(work, device_phase=False):")
     anchor = "    for path in ['/etc/ld.so.cache','/etc/nsswitch.conf','/etc/fonts','/etc/localtime','/etc/alternatives']:"
     extra = """    # M7513: fixed local allowlist, never derived from a repository request.
     if device_phase:
+        import os
         import stat
-        for name in """ + repr(enabled) + """:
+        for name, identity in """ + repr(identities) + """.items():
             path = '/dev/' + name
             status = 'ABSENT'
             try:
                 info = pathlib.Path(path).lstat()
-                if stat.S_ISCHR(info.st_mode) and info.st_uid == 0:
+                if (stat.S_ISCHR(info.st_mode) and info.st_uid == 0\n                        and (os.major(info.st_rdev), os.minor(info.st_rdev)) == identity):
                     a += ['--dev-bind', path, path]
                     status = 'PRESENT'
                 else:
@@ -94,9 +102,10 @@ def main():
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         parser.error("agent must be a root-owned non-writable regular file")
     enabled = tuple(name for name in NAMES if name in args.enable)
-    for name in enabled:
-        print(f"HOST {name} registered={host_node(name)}")
-    modified = candidate(args.agent.read_text(), enabled)
+    registered = {name: host_node(name) for name in enabled}
+    for name, identity in registered.items():
+        print(f"HOST {name} registered={identity}")
+    modified = candidate(args.agent.read_text(), enabled, registered)
     args.output.mkdir(mode=0o700, parents=False, exist_ok=False)
     (args.output / "agent.py").write_text(modified)
     (args.output / "90-ntnative-devices.conf").write_text(dropin(enabled))
