@@ -69,7 +69,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("make")
     args = parser.parse_args()
-    if os.geteuid() == 0:
+    uid, euid = os.getuid(), os.geteuid()
+    print("M7516_GATE_IDENTITY " + json.dumps({"uid_class": "ROOT" if uid == 0 else "NONROOT",
+        "euid_class": "ROOT" if euid == 0 else "NONROOT", "uid_matches_euid": uid == euid}, sort_keys=True))
+    if uid == 0 or euid == 0:
         print("BLOCKED M7515 device acceptance requires a nonroot identity")
         return 2
     results = {name: run_device(name, args.make) for name in TARGETS}
