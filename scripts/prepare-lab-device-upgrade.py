@@ -32,14 +32,15 @@ def candidate(source, enabled, registered):
     anchor = "    for path in ['/etc/ld.so.cache','/etc/nsswitch.conf','/etc/fonts','/etc/localtime','/etc/alternatives']:"
     extra = """    # M7513: fixed local allowlist, never derived from a repository request.
     if device_phase:
-        import os
-        import stat
+        import os as _ntlab_os
+        import stat as _ntlab_stat
         for name, identity in """ + repr(identities) + """.items():
             path = '/dev/' + name
             status = 'ABSENT'
             try:
                 info = pathlib.Path(path).lstat()
-                if (stat.S_ISCHR(info.st_mode) and info.st_uid == 0\n                        and (os.major(info.st_rdev), os.minor(info.st_rdev)) == identity):
+                if (_ntlab_stat.S_ISCHR(info.st_mode) and info.st_uid == 0
+                        and (_ntlab_os.major(info.st_rdev), _ntlab_os.minor(info.st_rdev)) == identity):
                     a += ['--dev-bind', path, path]
                     status = 'PRESENT'
                 else:
