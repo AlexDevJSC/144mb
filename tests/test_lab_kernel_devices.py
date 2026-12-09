@@ -73,11 +73,11 @@ class Diagnostics(unittest.TestCase):
 class Upgrade(unittest.TestCase):
     def test_exact_anchor(self):
         with self.assertRaises(ValueError):
-            u.candidate(AGENT.replace("def sandbox(work):", "def sandbox(other):"), ["fuse"])
+            u.candidate(AGENT.replace("def sandbox(work):", "def sandbox(other):"), ["fuse"], {"fuse": "10:229"})
 
     def test_only_device_phase(self):
         scope = {}
-        exec(compile(u.candidate(AGENT, ["ntsync"]), "<synthetic-agent>", "exec"), scope)
+        exec(compile(u.candidate(AGENT, ["ntsync"], {"ntsync": "10:229"}), "<synthetic-agent>", "exec"), scope)
         self.assertNotIn("--dev-bind", scope["sandbox"](None))
         with patch.object(Path, "lstat", return_value=NODE):
             command = scope["sandbox"](None, True)
@@ -89,11 +89,22 @@ class Upgrade(unittest.TestCase):
 
     def test_missing_not_bound(self):
         scope = {}
-        exec(compile(u.candidate(AGENT, ["fuse"]), "<synthetic-agent>", "exec"), scope)
+        exec(compile(u.candidate(AGENT, ["fuse"], {"fuse": "10:229"}), "<synthetic-agent>", "exec"), scope)
         with patch.object(Path, "lstat", side_effect=FileNotFoundError):
             command = scope["sandbox"](None, True)
         self.assertNotIn("--dev-bind", command)
         self.assertIn("ABSENT", command)
+
+    def test_unregistered_or_changed_node(self):
+        for identity in ({}, {"fuse": "invalid"}, {"fuse": "-1:229"}):
+            with self.assertRaises(ValueError):
+                u.candidate(AGENT, ["fuse"], identity)
+        scope = {}
+        exec(compile(u.candidate(AGENT, ["fuse"], {"fuse": "10:228"}), "<synthetic-agent>", "exec"), scope)
+        with patch.object(Path, "lstat", return_value=NODE):
+            command = scope["sandbox"](None, True)
+        self.assertNotIn("--dev-bind", command)
+        self.assertIn("REJECTED", command)
 
     def test_dropin(self):
         config = u.dropin(["fuse", "ntsync", "sda"])
