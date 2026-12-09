@@ -1865,6 +1865,8 @@ check: check-multigroup-synthetic-inheritance
 check-lab-device-diagnostics:
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_kernel_devices.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_device_acceptance.py
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_permissions.py
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/lab-permissions.py --scope regression
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/lab-kernel-devices.py
 
 # The locally opted-in Lab device phase runs only these two native tests.
