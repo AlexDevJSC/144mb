@@ -1,6 +1,6 @@
 {
-  "id": "m7514-regression-evidence-6032e7138903",
-  "branch": "feature/m7514-hosted-core-fix",
-  "sha": "6032e7138903a056ab71be9761bf71d0ffd65cb1",
+  "id": "m7516-permission-diagnostics-bbf6af2e0a59",
+  "branch": "feature/m7516-permission-diagnostics",
+  "sha": "bbf6af2e0a5939a48e357de392bc6755efb9efe5",
   "profile": "full"
 }
