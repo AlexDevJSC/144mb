@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -44,14 +46,23 @@ class EvidenceTest(unittest.TestCase):
         with patch.object(gate.os, "geteuid", return_value=1000), \
              patch.object(gate.sys, "argv", ["gate", "make"]), \
              patch.object(gate, "run_device", side_effect=[{"status": "FAIL"}, {"status": "OBSERVED"}]) as run:
-            self.assertEqual(gate.main(), 1)
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(gate.main(), 1)
+            self.assertEqual(len(stream.getvalue().splitlines()), 2)
+            self.assertTrue(all(line.startswith("M7515_DEVICE_ACCEPTANCE ") for line in stream.getvalue().splitlines()))
             self.assertEqual([call.args for call in run.call_args_list], [("fuse", "make"), ("ntsync", "make")])
 
     def test_root_refused(self):
         with patch.object(gate.os, "geteuid", return_value=0), \
              patch.object(gate.sys, "argv", ["gate", "make"]), \
              patch.object(gate, "run_device") as run:
-            self.assertEqual(gate.main(), 2)
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(gate.main(), 2)
+            self.assertEqual(stream.getvalue().strip(), "BLOCKED M7515 device acceptance requires a nonroot identity")
+            omissions, _ = gate.report.collect(stream.getvalue().splitlines())
+            self.assertEqual(sum(omissions.values()), 1)
             run.assert_not_called()
 
 
