@@ -80,6 +80,22 @@ class Report(unittest.TestCase):
         self.assertEqual(self.output(["M7516_PERMISSIONS " + json.dumps(snapshot)])[-1]["permission_diagnostics"], "NOT_OBSERVED")
         self.assertEqual(self.output(["M7516_PERMISSIONS invalid"])[-1]["permission_diagnostics"], "NOT_OBSERVED")
 
+    def test_device_visibility_diagnostic_is_not_acceptance(self):
+        sample = {"name": "fuse", "node": "ENOENT", "sysfs": "NOT_VISIBLE",
+                  "open": "BLOCKED_ENOENT", "service": "NOT_OBSERVED",
+                  "proc_misc": "LISTED", "proc_modules": "NOT_LISTED",
+                  "visibility": "REGISTERED_NODE_MISSING"}
+        rows = self.output(["M7513_DEVICE " + json.dumps(sample),
+                            "SKIP P2.3 mounted-FUSE integration"])
+        self.assertEqual(rows[1]["visibility"], "REGISTERED_NODE_MISSING")
+        self.assertEqual(rows[-1]["physical_evidence"]["fuse"]["status"], "INCOMPLETE")
+        sample["visibility"] = "PASS"
+        sample["proc_misc"] = "arbitrary"
+        rows = self.output(["M7513_DEVICE " + json.dumps(sample)])
+        self.assertEqual(rows[1]["visibility"], "NOT_OBSERVED")
+        self.assertEqual(rows[1]["proc_misc"], "NOT_OBSERVED")
+        self.assertEqual(rows[-1]["physical_evidence"]["fuse"]["status"], "NOT_OBSERVED")
+
     def test_bounded_output(self):
         rows = self.output([f"SKIP {i:02} " + "x"*300 for i in range(30)])
         self.assertEqual(len(rows), 26)
