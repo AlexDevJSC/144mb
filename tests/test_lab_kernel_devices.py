@@ -69,6 +69,31 @@ class Diagnostics(unittest.TestCase):
              patch.object(os, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFLNK, st_uid=0)):
             self.assertEqual(d.inspect("fuse")["node"], "REJECTED_TYPE_OR_OWNER")
 
+    def test_kernel_listing_exact_names_and_unavailable(self):
+        with patch.object(Path, "read_text", return_value="229 fuse_extra\n228 fuse\n"):
+            self.assertEqual(d.kernel_listing("/proc/misc", "fuse", 1), "LISTED")
+            self.assertEqual(d.kernel_listing("/proc/misc", "ntsync", 1), "NOT_LISTED")
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            self.assertEqual(d.kernel_listing("/proc/misc", "fuse", 1), "UNAVAILABLE")
+
+    def test_missing_node_classification(self):
+        for name in d.DEVICES:
+            base = {"name": name, "node": "ENOENT", "sysfs": "NOT_VISIBLE",
+                    "open": "BLOCKED_ENOENT", "service": "NOT_OBSERVED"}
+            for misc, module, changes, expected in (
+                ("LISTED", "NOT_LISTED", {}, "REGISTERED_NODE_MISSING"),
+                ("UNAVAILABLE", "NOT_LISTED", {"sysfs": "10:229"}, "REGISTERED_NODE_MISSING"),
+                ("NOT_LISTED", "LISTED", {}, "MODULE_LISTED_REGISTRATION_UNCONFIRMED"),
+                ("UNAVAILABLE", "UNAVAILABLE", {}, "HOST_OBSERVATION_REQUIRED"),
+                ("NOT_LISTED", "NOT_LISTED", {}, "HOST_OBSERVATION_REQUIRED"),
+                ("NOT_LISTED", "NOT_LISTED", {"service": "PRESENT"}, "SERVICE_REPORTED_PRESENT_NODE_MISSING"),
+                ("LISTED", "LISTED", {"node": "10:229", "open": "BLOCKED_EACCES"}, "ACCESS_DENIED"),
+                ("LISTED", "LISTED", {"node": "10:229", "open": "OK"}, "OPEN_OK_NOT_ACCEPTANCE"),
+            ):
+                with self.subTest(name=name, expected=expected), \
+                     patch.object(d, "kernel_listing", side_effect=[misc, module]):
+                    self.assertEqual(d.visibility({**base, **changes})["visibility"], expected)
+
 
 class Upgrade(unittest.TestCase):
     def test_exact_anchor(self):
