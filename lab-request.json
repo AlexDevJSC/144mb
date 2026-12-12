@@ -1,6 +1,6 @@
 {
-  "id": "m7517-post-agent-upgrade-20261212-1304",
-  "branch": "feature/nt-autodev-m7517-device-visibility",
-  "sha": "32db393979a10d2767b7a23ce70f8bcc5504e094",
+  "id": "m7518-kernel-device-identity-ceacc0b979af",
+  "branch": "feature/m7518-kernel-device-identity",
+  "sha": "ceacc0b979af7db8fe1d40f89d87242f769e2519",
   "profile": "full"
 }
