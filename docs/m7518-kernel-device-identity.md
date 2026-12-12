@@ -53,3 +53,9 @@ security policy before modifying runtime or granting any permissions.
 No agent, device policy, SELinux, systemd, module, or capability change
 in this release. No physical PASS claimed. Full regression criteria
 remain unchanged. CI and exact-SHA Fedora execution required.
+
+Local focused check: reconstructed C identity helpers and synthetic fixture
+compiled with GCC 14.2, C17, -Wall -Wextra -Wpedantic -Werror and UBSan on
+Linux 6.18.64; synthetic contract and real /dev/null rejection passed.
+Full repository clone unavailable due to DNS; this is not a full build or
+byte-for-byte checkout validation. No real device mount/ioctl tested here.
