@@ -69,6 +69,32 @@ class Diagnostics(unittest.TestCase):
              patch.object(os, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFLNK, st_uid=0)):
             self.assertEqual(d.inspect("fuse")["node"], "REJECTED_TYPE_OR_OWNER")
 
+    def test_mapped_owner_and_exact_registration(self):
+        mapped = SimpleNamespace(st_mode=stat.S_IFCHR | 0o660,
+                                 st_uid=65534, st_gid=65534,
+                                 st_rdev=os.makedev(10, 229))
+        for registration, expected in (((10, 229), "OK"),
+                                       ((10, 228), "NOT_TESTED"),
+                                       (None, "NOT_TESTED")):
+            with self.subTest(registration=registration), \
+                 patch.object(Path, "read_text", side_effect=FileNotFoundError), \
+                 patch.object(d, "registered_misc", return_value=registration), \
+                 patch.object(os, "lstat", return_value=mapped), \
+                 patch.object(os, "open", return_value=9) as op, \
+                 patch.object(os, "fstat", return_value=mapped), patch.object(os, "close"):
+                result = d.inspect("fuse")
+                self.assertEqual(result["open"], expected)
+                self.assertEqual(result["uid"], 65534)
+                self.assertEqual(op.call_count, int(expected == "OK"))
+
+    def test_exact_misc_minor(self):
+        for listing, expected in (("42 ntsync\n43 ntsync_extra\n", (10, 42)),
+                                  ("42 ntsync\n43 ntsync\n", None),
+                                  ("-1 ntsync\n", None),
+                                  ("42 ntsync_extra\n", None)):
+            with patch.object(Path, "read_text", return_value=listing):
+                self.assertEqual(d.registered_misc("ntsync"), expected)
+
     def test_kernel_listing_exact_names_and_unavailable(self):
         with patch.object(Path, "read_text", return_value="229 fuse_extra\n228 fuse\n"):
             self.assertEqual(d.kernel_listing("/proc/misc", "fuse", 1), "LISTED")
