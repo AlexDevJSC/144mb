@@ -12,6 +12,7 @@
 #include <sys/vfs.h>
 #include <linux/magic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -36,15 +37,16 @@ static inline void nt_kernel_event_close(struct nt_kernel_event *e)
  * environment variable or assume a fixed dynamic minor. */
 static inline bool nt_kernel_misc_minor(FILE *listing,unsigned int *minor_out)
 {
-    char line[256],name[64],extra;
+    char line[256],number[16],name[64],extra;
     unsigned int value=0,found=0;
     while(fgets(line,sizeof(line),listing)) {
-        unsigned int m;
         if(!strchr(line,'\n')) return false;
-        if(sscanf(line," %u %63s %c",&m,name,&extra)==2 &&
+        if(sscanf(line," %15[0-9] %63s %c",number,name,&extra)==2 &&
            strcmp(name,"ntsync")==0) {
-            if(++found!=1 || m>1048575U) return false;
-            value=m;
+            errno=0;
+            unsigned long m=strtoul(number,NULL,10);
+            if(++found!=1 || errno || m>1048575UL) return false;
+            value=(unsigned int)m;
         }
     }
     if(ferror(listing) || found!=1) return false;
