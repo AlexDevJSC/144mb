@@ -77,7 +77,7 @@ def device_visibility(name):
     node = "UNKNOWN"
     try:
         info = Path("/dev", name).lstat()
-        node = "ROOT_CHAR" if stat.S_ISCHR(info.st_mode) and info.st_uid == 0 else "REJECTED"
+        node = ("ROOT_CHAR" if info.st_uid == 0 else "CHAR_NONROOT_OWNER") if stat.S_ISCHR(info.st_mode) else "REJECTED"
     except OSError as error:
         node = error_name(error)
     try:
