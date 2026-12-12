@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Observe FUSE admission in the current namespace; never change host policy."""
 import errno
+import json
 import os
 from pathlib import Path
 import shutil
@@ -48,6 +49,35 @@ def helper_status():
     return 77, "HELPER_MISSING_OR_NOT_EXECUTABLE"
 
 
+def mount_policy():
+    """Read-only facts; these cannot establish which security layer denied mount."""
+    result = {"no_new_privs": None, "seccomp": None, "cap_sys_admin": None,
+              "helper_setuid": None, "helper_uid": None, "helper_nosuid": None,
+              "helper_trusted": None}
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key == "NoNewPrivs":
+                result["no_new_privs"] = int(value.strip())
+            elif key == "Seccomp":
+                result["seccomp"] = int(value.strip())
+            elif key == "CapEff":
+                result["cap_sys_admin"] = bool(int(value.strip(), 16) & (1 << 21))
+    except (OSError, ValueError):
+        pass
+    helper = shutil.which("fusermount3") or "/usr/bin/fusermount3"
+    try:
+        info = os.stat(helper)
+        result["helper_uid"] = info.st_uid
+        result["helper_setuid"] = bool(info.st_mode & stat.S_ISUID)
+        result["helper_trusted"] = (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                                    and not info.st_mode & 0o022)
+        result["helper_nosuid"] = bool(os.statvfs(helper).f_flag & os.ST_NOSUID)
+    except OSError:
+        pass
+    return result
+
+
 def main():
     device, device_reason = device_status()
     helper, helper_reason = helper_status()
@@ -61,4 +91,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--mount-policy"]:
+        print("M7518_FUSE_POLICY " + json.dumps(mount_policy(), sort_keys=True))
+    else:
+        sys.exit(main())
