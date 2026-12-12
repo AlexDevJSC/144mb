@@ -8,6 +8,11 @@
 #include <stdint.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
+#include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #if defined(__has_include)
@@ -26,16 +31,55 @@ static inline void nt_kernel_event_close(struct nt_kernel_event *e)
     if(e->device>=0) close(e->device);
     *e=(struct nt_kernel_event){-1,-1};
 }
+/* NTSYNC is a misc character device. st_uid is namespace-relative;
+ * the kernel-assigned device number is not. Never authorize by an
+ * environment variable or assume a fixed dynamic minor. */
+static inline bool nt_kernel_misc_minor(FILE *listing,unsigned int *minor_out)
+{
+    char line[256],name[64],extra;
+    unsigned int value=0,found=0;
+    while(fgets(line,sizeof(line),listing)) {
+        unsigned int m;
+        if(!strchr(line,'\n')) return false;
+        if(sscanf(line," %u %63s %c",&m,name,&extra)==2 &&
+           strcmp(name,"ntsync")==0) {
+            if(++found!=1 || m>1048575U) return false;
+            value=m;
+        }
+    }
+    if(ferror(listing) || found!=1) return false;
+    *minor_out=value;
+    return true;
+}
+static inline bool nt_kernel_misc_matches(const struct stat *st,unsigned int registered_minor)
+{
+    return S_ISCHR(st->st_mode) && major(st->st_rdev)==10U &&
+        minor(st->st_rdev)==registered_minor;
+}
+static inline bool nt_kernel_device_identity(int fd)
+{
+    struct stat st;
+    struct statfs fs;
+    unsigned int registered_minor;
+    if(fstat(fd,&st)) return false;
+    FILE *listing=fopen("/proc/misc","r");
+    if(!listing) return false;
+    bool ok=fstatfs(fileno(listing),&fs)==0 && fs.f_type==PROC_SUPER_MAGIC &&
+        nt_kernel_misc_minor(listing,&registered_minor) &&
+        nt_kernel_misc_matches(&st,registered_minor);
+    fclose(listing);
+    if(!ok) errno=EACCES;
+    return ok;
+}
 static inline bool nt_kernel_object_open(struct nt_kernel_event *e,const struct nt_kernel_event *peer,
     unsigned long request,const void *args)
 {
     *e=(struct nt_kernel_event){-1,-1};
 #ifdef NT_KERNEL_EVENT_AVAILABLE
-    struct stat st;
     e->device=peer?fcntl(peer->device,F_DUPFD_CLOEXEC,3):open("/dev/ntsync",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     if(e->device<0) return false;
-    if(fstat(e->device,&st) || !S_ISCHR(st.st_mode) || st.st_uid!=0) {
-        nt_kernel_event_close(e);errno=EACCES;return false;
+    if(!nt_kernel_device_identity(e->device)) {
+        int error=errno;nt_kernel_event_close(e);errno=error;return false;
     }
     e->event=ioctl(e->device,request,args);
     if(e->event<0) {
