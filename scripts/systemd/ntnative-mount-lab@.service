@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Locally installed, fixed-SHA, user service; never enabled by Git checkout.
+[Unit]
+Description=NT-Mount local acceptance for reviewed commit %i
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ntnative-mount-lab/checkout
+Environment=PATH=/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 scripts/run-fuse-host-acceptance.py --sha %i --publish
+TimeoutStartSec=20min
+TimeoutStopSec=30s
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
