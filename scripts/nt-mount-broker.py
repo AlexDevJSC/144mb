@@ -146,6 +146,8 @@ def supervise(command, path, expected):
             # session intact; the parent must not delete a mounted view.
             unmount(path, expected, observed)
             stop_child(child)
+            if current_mount(path) is not None:
+                raise ValueError("mount appeared or remained during child shutdown")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print("NT-Mount cleanup failed: " + str(error), file=sys.stderr, flush=True)
             status = 1
