@@ -114,6 +114,18 @@ def emit(lines, command_exit, capture_exit):
                 if isinstance(value, dict) and value.get("name") in ("fuse", "ntsync"):
                     devices[value["name"]] = {key: str(value.get(key, "UNKNOWN"))[:80]
                                                for key in ("name", "node", "sysfs", "open", "service")}
+                    # Only fixed diagnostic enums; never treat them as physical PASS.
+                    for key in ("proc_misc", "proc_modules"):
+                        field = value.get(key)
+                        devices[value["name"]][key] = field if field in (
+                            "LISTED", "NOT_LISTED", "UNAVAILABLE") else "NOT_OBSERVED"
+                    field = value.get("visibility")
+                    devices[value["name"]]["visibility"] = field if field in (
+                        "OPEN_OK_NOT_ACCEPTANCE", "REGISTERED_NODE_MISSING",
+                        "SERVICE_REPORTED_PRESENT_NODE_MISSING",
+                        "MODULE_LISTED_REGISTRATION_UNCONFIRMED",
+                        "HOST_OBSERVATION_REQUIRED", "ACCESS_DENIED",
+                        "OTHER_OR_UNCONFIRMED") else "NOT_OBSERVED"
             if raw.startswith("M7516_PERMISSIONS ") and len(raw) <= 2048:
                 try:
                     value = json.loads(raw[len("M7516_PERMISSIONS "):])
