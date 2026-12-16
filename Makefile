@@ -1863,6 +1863,7 @@ check: check-multigroup-synthetic-inheritance
 # Diagnostics run under the existing Lab 1.0 without new privileges.
 .PHONY: check-lab-device-diagnostics check-lab-kernel-devices
 check-lab-device-diagnostics:
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_nt_mount_broker.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_kernel_devices.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_device_acceptance.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_lab_permissions.py

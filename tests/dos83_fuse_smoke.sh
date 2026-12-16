@@ -22,27 +22,20 @@ mount_type() {
     '
 }
 stop_mount() {
-    if [ -n "$active" ]; then
-        state=0
-        actual=$(mount_type "$active") || state=$?
-        if [ "$state" = 0 ]; then
-            case "$actual" in
-                fuse.nt-m7512-control|fuse.nt-dos83) ;;
-                *) return 1 ;;
-            esac
-            timeout 10s fusermount3 -u "$active" || return 1
-        elif [ "$state" != 1 ]; then return 1; fi
-    fi
+    # NT-Mount owns the daemon and the unmount operation. Never unmount an
+    # arbitrary replacement in the test driver or delete an uncertain view.
     if [ -n "$pid" ]; then
-        kill "$pid" >/dev/null 2>&1 || :
+        kill -TERM "$pid" >/dev/null 2>&1 || :
         n=0
-        while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 40 ]; do
+        while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 320 ]; do
             sleep 0.05
             n=$((n + 1))
         done
-        if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || :; fi
-        wait "$pid" >/dev/null 2>&1 || :
+        if kill -0 "$pid" 2>/dev/null; then return 1; fi
+        broker_rc=0
+        wait "$pid" || broker_rc=$?
         pid=""
+        [ "$broker_rc" = 0 ] || return 1
     fi
     if [ -n "$active" ]; then
         state=0
@@ -51,6 +44,7 @@ stop_mount() {
     fi
     active=""
 }
+
 cleanup() {
     status=$?
     trap - EXIT HUP INT TERM
@@ -120,9 +114,8 @@ wait_mount() {
     return 3
 }
 # Independent kernel/libfuse control, not a substitute for NT mediation.
-control=$(dirname "$daemon")/fuse-mount-control
 active="$tmp/control"
-"$control" "$active" >"$tmp/control.log" 2>&1 &
+python3 scripts/nt-mount-broker.py --kind control --session "$tmp" --daemon "$daemon" >"$tmp/control.log" 2>&1 &
 pid=$!
 mount_rc=0
 wait_mount fuse.nt-m7512-control || mount_rc=$?
@@ -150,7 +143,7 @@ test "$(timeout 10s cat "$active/probe")" = "M7512-FUSE-CONTROL"
 echo "M7512_FUSE_CONTROL PASS real mount and read"
 stop_mount
 active="$tmp/view"
-"$daemon" "$tmp/lower" "$active" -f >"$tmp/fuse.log" 2>&1 &
+python3 scripts/nt-mount-broker.py --kind provider --session "$tmp" --daemon "$daemon" >"$tmp/fuse.log" 2>&1 &
 pid=$!
 if ! wait_mount fuse.nt-dos83; then
     cat "$tmp/fuse.log" >&2
@@ -297,6 +290,7 @@ if command -v bwrap >/dev/null 2>&1; then
         --lower "$tmp/lower" --view "$tmp/view" -- \
         /bin/sh -c 'printf BWRAP > "$1/probe-bwrap.txt"' sh "$tmp/view" 2>"$tmp/bwrap.log"; then
         test -f "$tmp/lower/probe-bwrap.txt"
+        test "$(cat "$tmp/lower/probe-bwrap.txt")" = BWRAP
         if bash scripts/dos83-fuse-confined.sh \
             --lower "$tmp/lower" --view "$tmp/view" -- \
             /bin/sh -c 'printf BAD > "$1/bypass-bwrap.txt"' sh "$tmp/lower"; then
