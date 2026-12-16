@@ -42,8 +42,41 @@ static bool primitives(const struct nt_kernel_event *peer)
     return ok;
 }
 #endif
+static bool identity_contract(void)
+{
+    const char *cases[]={"  42 ntsync\n 43 ntsync_extra\n",
+                        "42 ntsync_extra\n","42 ntsync\n43 ntsync\n",
+                        "42 ntsync extra\n","-1 ntsync\n"};
+    for(size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        FILE *f=tmpfile();
+        if(!f) return false;
+        unsigned int m=0;
+        bool written=fputs(cases[i],f)>=0 && fflush(f)==0;
+        rewind(f);
+        bool parsed=written && nt_kernel_misc_minor(f,&m);
+        fclose(f);
+        if(i==0 ? (!parsed || m!=42) : parsed) return false;
+    }
+    struct stat st={0};
+    st.st_mode=S_IFCHR;
+    st.st_rdev=makedev(10,42);
+    st.st_uid=65534;
+    if(!nt_kernel_misc_matches(&st,42) || nt_kernel_misc_matches(&st,43)) return false;
+    st.st_uid=0;
+    if(!nt_kernel_misc_matches(&st,42)) return false;
+    st.st_rdev=makedev(11,42);
+    if(nt_kernel_misc_matches(&st,42)) return false;
+    st.st_rdev=makedev(10,42);
+    st.st_mode=S_IFREG;
+    return !nt_kernel_misc_matches(&st,42);
+}
 int main(void)
 {
+    if(!identity_contract()) {
+        fputs("FAIL NTSYNC registered-device identity contract\n",stderr);
+        return 1;
+    }
+    puts("PASS NTSYNC synthetic registered-device identity contract");
 #ifndef NT_KERNEL_EVENT_AVAILABLE
     puts("SKIP NTSYNC build UAPI unavailable");
     return 77;
@@ -61,10 +94,10 @@ int main(void)
         fprintf(stderr, "FAIL NTSYNC device open: %s\n", strerror(error));
         return 1;
     }
-    struct stat st;
-    if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || st.st_uid != 0) {
+    if (!nt_kernel_device_identity(fd)) {
+        int error=errno;
         close(fd);
-        fputs("FAIL NTSYNC device identity\n", stderr);
+        fprintf(stderr,"FAIL NTSYNC registered device identity: %s\n",strerror(error));
         return 1;
     }
     struct nt_kernel_event admitted = {fd, -1}, a, b;

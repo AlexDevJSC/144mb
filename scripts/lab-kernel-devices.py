@@ -11,6 +11,20 @@ DEVICES = {"fuse": os.O_RDWR, "ntsync": os.O_RDONLY}
 BLOCKED = {errno.ENOENT, errno.ENODEV, errno.ENXIO, errno.EACCES, errno.EPERM}
 
 
+def registered_misc(name):
+    """Match the exact kernel misc registration, not a namespace UID."""
+    try:
+        lines = Path("/proc/misc").read_text().splitlines()
+        values = [fields[0] for line in lines if len(fields := line.split()) == 2
+                  and fields[1] == name]
+        if len(values) != 1 or not values[0].isascii() or not values[0].isdecimal():
+            return None
+        minor = int(values[0])
+        return (10, minor) if 0 <= minor <= 1048575 else None
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
 def inspect(name):
     flags = DEVICES[name]
     path = "/dev/" + name
@@ -28,18 +42,30 @@ def inspect(name):
         result["sysfs"] = "UNREADABLE"
     try:
         node = os.lstat(path)
-        if not stat.S_ISCHR(node.st_mode) or node.st_uid != 0:
+        result["uid"] = node.st_uid
+        result["gid"] = getattr(node, "st_gid", None)
+        if not stat.S_ISCHR(node.st_mode):
             result["node"] = "REJECTED_TYPE_OR_OWNER"
             return result
-        result["node"] = f"{os.major(node.st_rdev)}:{os.minor(node.st_rdev)}"
+        identity = (os.major(node.st_rdev), os.minor(node.st_rdev))
+        result["node"] = f"{identity[0]}:{identity[1]}"
         if result["sysfs"] not in ("UNKNOWN", "NOT_VISIBLE", "UNREADABLE", result["node"]):
             result["node"] = "REJECTED_SYSFS_MISMATCH"
+            return result
+        # sysfs or exact misc registration is required, even for root-owned
+        # nodes. A service marker alone cannot establish identity.
+        registration = registered_misc(name)
+        if registration is not None and registration != identity:
+            result["node"] = "REJECTED_MISC_MISMATCH"
+            return result
+        if registration is None and result["sysfs"] != result["node"]:
+            result["node"] = "REJECTED_UNVERIFIED_REGISTRATION"
             return result
         fd = os.open(path, flags | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
             actual = os.fstat(fd)
-            if (not stat.S_ISCHR(actual.st_mode) or actual.st_uid != 0
-                    or actual.st_rdev != node.st_rdev):
+            if (not stat.S_ISCHR(actual.st_mode)
+                    or actual.st_rdev != node.st_rdev or actual.st_uid != node.st_uid):
                 result["open"] = "REJECTED_IDENTITY"
             else:
                 result["open"] = "OK"

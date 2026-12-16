@@ -114,6 +114,9 @@ def emit(lines, command_exit, capture_exit):
                 if isinstance(value, dict) and value.get("name") in ("fuse", "ntsync"):
                     devices[value["name"]] = {key: str(value.get(key, "UNKNOWN"))[:80]
                                                for key in ("name", "node", "sysfs", "open", "service")}
+                    for key in ("uid", "gid"):
+                        field = value.get(key)
+                        devices[value["name"]][key] = field if type(field) is int and 0 <= field <= 4294967295 else None
                     # Only fixed diagnostic enums; never treat them as physical PASS.
                     for key in ("proc_misc", "proc_modules"):
                         field = value.get(key)

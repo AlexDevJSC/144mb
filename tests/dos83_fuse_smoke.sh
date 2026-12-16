@@ -137,6 +137,8 @@ if [ "$mount_rc" != 0 ]; then
     fi
     if [ "$mount_rc" = 1 ] && [ "$control_exit" -gt 0 ] && [ "$control_exit" -lt 128 ] &&
        grep -Eq '^fusermount3: (mount failed|failed to open /dev/fuse): (Operation not permitted|Permission denied)$' "$tmp/control.log"; then
+        python3 scripts/fuse-preflight.py --mount-policy
+        echo "M7518_FUSE_CONTROL_DENIED host-comparison-required"
         echo "SKIP P2.3 mounted-FUSE integration (independent control mount permission denied)"
         if [ "$physical_required" = 1 ]; then exit 3; fi
         exit 0

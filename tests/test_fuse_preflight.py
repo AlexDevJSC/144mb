@@ -47,6 +47,28 @@ class Device(unittest.TestCase):
             self.assertEqual(probe.device_status(), (77, "DEVICE_EPERM"))
 
 
+class MountPolicy(unittest.TestCase):
+    def test_no_new_privileges_and_helper(self):
+        helper = SimpleNamespace(st_mode=stat.S_IFREG | stat.S_ISUID | 0o755, st_uid=0)
+        with patch.object(Path, "read_text", return_value="NoNewPrivs: 1\nSeccomp: 2\nCapEff: 0000000000000000\n"), \
+             patch.object(probe.shutil, "which", return_value="/usr/bin/fusermount3"), \
+             patch.object(os, "stat", return_value=helper), \
+             patch.object(os, "statvfs", return_value=SimpleNamespace(f_flag=os.ST_NOSUID)):
+            result = probe.mount_policy()
+            self.assertEqual(result["no_new_privs"], 1)
+            self.assertEqual(result["seccomp"], 2)
+            self.assertFalse(result["cap_sys_admin"])
+            self.assertTrue(result["helper_setuid"])
+            self.assertTrue(result["helper_nosuid"])
+            self.assertTrue(result["helper_trusted"])
+
+    def test_missing_policy_is_unknown(self):
+        with patch.object(Path, "read_text", side_effect=OSError), \
+             patch.object(probe.shutil, "which", return_value=None), \
+             patch.object(os, "stat", side_effect=OSError):
+            self.assertTrue(all(v is None for v in probe.mount_policy().values()))
+
+
 class Helper(unittest.TestCase):
     def test_path(self):
         with patch.object(probe.shutil, "which", return_value="/usr/bin/fusermount3"):
